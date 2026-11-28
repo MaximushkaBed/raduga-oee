@@ -30,7 +30,7 @@ const MAIN: NavItem[] = [
 ]
 const BOTTOM: NavItem[] = [
   { to: '/sources', label: 'Источники', icon: <IconDatabase />, needs: 'sources.metadata.read' },
-  { to: '/settings', label: 'Настройки', icon: <IconSettings />, soon: 'Управление участниками — следующий этап' },
+  { to: '/settings/members', label: 'Настройки', icon: <IconSettings />, needs: 'org.members.read' },
   { to: '/help', label: 'Помощь', icon: <IconHelp />, soon: 'Центр помощи — следующий этап' },
 ]
 

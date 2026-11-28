@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from . import emulator, ingestion, services, streaming
+from . import emulator, ingestion, members, services, streaming
 from . import models as m
 from .auth import COOKIE, OrgContext, create_session, current_user, drop_session, org_context, role_titles, verify_password
 from .config import get_settings
@@ -58,7 +58,7 @@ def me(user: m.User = Depends(current_user), db: Session = Depends(get_db)):
 @router.get("/organizations/{org_slug}/capabilities")
 def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     perms = ["production.read", "evidence.read", "ai.ask", "decisions.confirm", "decisions.propose", "notes.create", "sources.import", "sources.raw.read",
-             "sources.metadata.read", "scenarios.read", "runs.control_own"]
+             "sources.metadata.read", "scenarios.read", "runs.control_own", "org.members.read", "org.members.invite"]
     order = {"import": 0, "stream": 1, "replay": 2}
     sources = sorted(db.scalars(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id)).all(), key=lambda s: (order.get(s.kind, 9), s.slug))
     return {
@@ -325,3 +325,97 @@ def overview(source: str = "training-01", date: str | None = None, ctx: OrgConte
         raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к производственным данным."})
     src = services.get_source(db, ctx, source)
     return services.overview_summary(db, ctx, src, date)
+
+
+# ---------------------------------------------------------------- участники и доступ (экран 17)
+
+
+class AssignmentIn(BaseModel):
+    role: str
+    scope_type: str
+    scope_ids: list[str] = []
+
+
+class AssignmentsIn(BaseModel):
+    assignments: list[AssignmentIn]
+    expected_revision: int
+
+
+class InvitationIn(BaseModel):
+    assignments: list[AssignmentIn]
+    label: str | None = Field(default=None, max_length=128)
+
+
+class AcceptIn(BaseModel):
+    token: str
+
+
+class AcceptNewIn(BaseModel):
+    token: str
+    username: str = Field(max_length=64)
+    display_name: str = Field(max_length=128)
+    password: str = Field(max_length=256)
+
+
+@router.get("/organizations/{org_slug}/members")
+def members_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return members.list_members(db, ctx)
+
+
+@router.put("/organizations/{org_slug}/members/{membership_id}/assignments")
+def members_assign(membership_id: str, body: AssignmentsIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    members.set_assignments(db, ctx, membership_id, [a.model_dump() for a in body.assignments], body.expected_revision)
+    return members.list_members(db, ctx)
+
+
+@router.post("/organizations/{org_slug}/members/{membership_id}/disable")
+def members_disable(membership_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    members.set_status(db, ctx, membership_id, "disabled")
+    return members.list_members(db, ctx)
+
+
+@router.post("/organizations/{org_slug}/members/{membership_id}/enable")
+def members_enable(membership_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    members.set_status(db, ctx, membership_id, "active")
+    return members.list_members(db, ctx)
+
+
+@router.get("/organizations/{org_slug}/members/{membership_id}/audit")
+def members_audit(membership_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return {"data": members.member_audit(db, ctx, membership_id)}
+
+
+@router.get("/organizations/{org_slug}/invitations")
+def invitations_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return {"data": members.list_invitations(db, ctx)}
+
+
+@router.post("/organizations/{org_slug}/invitations", status_code=201)
+def invitations_create(body: InvitationIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    inv, token = members.create_invitation(db, ctx, [a.model_dump() for a in body.assignments], body.label)
+    # Почтового адаптера нет: ссылку честно отдаём для копирования, токен показывается один раз.
+    return {"id": inv.id, "token": token, "path": f"/invite/{token}", "expires_at": services.iso(inv.expires_at), "delivery": "copy_link"}
+
+
+@router.post("/organizations/{org_slug}/invitations/{invitation_id}/revoke")
+def invitations_revoke(invitation_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    members.revoke_invitation(db, ctx, invitation_id)
+    return {"ok": True}
+
+
+@router.get("/invitations/lookup")
+def invitation_lookup(token: str, db: Session = Depends(get_db)):
+    return members.lookup_invitation(db, token)
+
+
+@router.post("/invitations/accept")
+def invitation_accept(body: AcceptIn, user: m.User = Depends(current_user), db: Session = Depends(get_db)):
+    ms = members.accept_as_user(db, body.token, user)
+    return {"organization": db.get(m.Organization, ms.organization_id).slug}
+
+
+@router.post("/invitations/accept-new")
+def invitation_accept_new(body: AcceptNewIn, response: Response, db: Session = Depends(get_db)):
+    user, token = members.accept_new_account(db, body.token, body.username, body.display_name, body.password)
+    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=get_settings().cookie_secure, max_age=get_settings().session_days * 86400)
+    return {"username": user.username}

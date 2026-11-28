@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
 import { api, ApiError } from '../shared/api'
 import { IconLogo } from '../shared/icons'
@@ -7,6 +7,8 @@ import { IconLogo } from '../shared/icons'
 export function LoginPage() {
   const { refresh } = useSession()
   const navigate = useNavigate()
+  const location = useLocation()
+  const from = (location.state as { from?: string } | null)?.from
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -19,7 +21,7 @@ export function LoginPage() {
     try {
       await api.post('/api/v1/auth/login', { username, password })
       await refresh()
-      navigate('/', { replace: true })
+      navigate(from && from.startsWith('/') && !from.startsWith('//') ? from : '/', { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Не удалось войти.')
     } finally {

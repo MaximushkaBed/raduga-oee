@@ -4,6 +4,8 @@ import { useSession } from './app/session'
 import { LoginPage } from './features/LoginPage'
 import { OverviewPage } from './features/OverviewPage'
 import { SummaryPage } from './features/SummaryPage'
+import { MembersPage } from './features/MembersPage'
+import { InvitePage } from './features/InvitePage'
 import { EventsIndex, EventsPage } from './features/EventsPage'
 import { ShiftsPage } from './features/ShiftsPage'
 import { SourcesPage } from './features/SourcesPage'
@@ -26,6 +28,7 @@ function Landing() {
   if (!me?.organizations.length) return <Shell crumbs={[]}><Empty title="Нет организации" text="Ваша учётная запись ещё не добавлена ни в одну организацию." /></Shell>
   if (caps?.permissions['decisions.confirm']?.any) return <Navigate to="/events?status=pending" replace />
   if (caps?.permissions['production.read']?.any) return <Navigate to="/overview" replace />
+  if (caps?.permissions['org.members.read']?.any) return <Navigate to="/settings/members" replace />
   if (caps?.permissions['sources.metadata.read']?.any) return <Navigate to="/sources" replace />
   return <Shell crumbs={[]}><Empty title="Нет доступных разделов" text="Обратитесь к владельцу организации за назначением роли." /></Shell>
 }
@@ -34,6 +37,9 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/invite/:token" element={<InvitePage />} />
+      <Route path="/settings" element={<Navigate to="/settings/members" replace />} />
+      <Route path="/settings/members" element={<RequireAuth><MembersPage /></RequireAuth>} />
       <Route path="/" element={<RequireAuth><Landing /></RequireAuth>} />
       <Route path="/overview" element={<RequireAuth><SummaryPage /></RequireAuth>} />
       <Route path="/shifts" element={<RequireAuth><ShiftsPage /></RequireAuth>} />

@@ -62,7 +62,9 @@ class Membership(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     status: Mapped[str] = mapped_column(String(16), default="active")  # active / disabled
-    assignments: Mapped[list[RoleAssignment]] = relationship(back_populates="membership", lazy="selectin")
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # версия назначений для expected_revision
+    created_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utcnow, nullable=True)
+    assignments: Mapped[list[RoleAssignment]] = relationship(back_populates="membership", lazy="selectin", cascade="all, delete-orphan")
 
 
 class RoleAssignment(Base):
@@ -317,3 +319,39 @@ class SimulationRun(Base):
 
     # Оптимистическая блокировка: команда пользователя и фоновый тик не перетирают друг друга.
     __mapper_args__ = {"version_id_col": revision}
+
+
+
+# ---------------------------------------------------------------- участники и доступ (экран 17)
+
+
+class Invitation(Base):
+    """Одноразовая ссылка с ограниченным сроком; хранится только хеш токена."""
+
+    __tablename__ = "invitations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    label: Mapped[str | None] = mapped_column(String(128))
+    assignments: Mapped[list] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    accepted_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class AccessAudit(Base):
+    """История административных изменений доступа без содержимого производственных записей."""
+
+    __tablename__ = "access_audit"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    membership_id: Mapped[str | None] = mapped_column(ForeignKey("memberships.id"))
+    invitation_id: Mapped[str | None] = mapped_column(ForeignKey("invitations.id"))
+    action: Mapped[str] = mapped_column(String(32))
+    before: Mapped[dict | list | None] = mapped_column(JSON)
+    after: Mapped[dict | list | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
