@@ -94,6 +94,11 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
             ))}
           </div>
           <div className="topbar-right">
+            {me?.organizations[0]?.assignments.length ? (
+              <span className="role-chip" title="Ваши роли в организации">
+                {Array.from(new Set(me.organizations[0].assignments.map((a) => a.role_title))).join(' · ')}
+              </span>
+            ) : null}
             <button className="avatar" onClick={() => setMenu((v) => !v)} aria-haspopup="menu" aria-expanded={menu} title={me?.user.display_name}>
               {initials}
             </button>

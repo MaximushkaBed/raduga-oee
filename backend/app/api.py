@@ -317,3 +317,11 @@ def create_note(body: NoteIn, ctx: OrgContext = Depends(org_context), db: Sessio
 @router.post("/organizations/{org_slug}/notes/{note_id}/revisions", status_code=201)
 def revise_note(note_id: str, body: NoteRevisionIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     return services.revise_note(db, ctx, note_id, body.comment, body.start, body.end, body.expected_revision)
+
+
+@router.get("/organizations/{org_slug}/overview")
+def overview(source: str = "training-01", date: str | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    if not ctx.can_any("production.read"):
+        raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к производственным данным."})
+    src = services.get_source(db, ctx, source)
+    return services.overview_summary(db, ctx, src, date)

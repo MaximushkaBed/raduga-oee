@@ -712,3 +712,110 @@ def revise_note(db: Session, ctx: OrgContext, note_id: str, comment: str, start:
         db.rollback()
         raise HTTPException(409, {"code": "version_conflict", "message": "Заметка изменилась. Обновите данные."}) from None
     return {"note_id": new.id, "record_id": new.record_id, "revision": new.revision}
+
+
+# ---------------------------------------------------------------- сводка руководителя (экран 16)
+
+
+def overview_summary(db: Session, ctx: OrgContext, source: m.DataSource, day: str | None) -> dict:
+    """Сводка разрешённых станков за день. Детали разных изделий не суммируются; OEE не усредняется.
+
+    Общие числа — только сопоставимые: количество станков и смен, смены ниже задания (по полным данным),
+    суммарные машинные минуты простоя. Неполные смены показываются отдельно и не считаются «ниже задания».
+    """
+    allowed = ctx.machines_with("production.read")
+    all_shifts = [
+        sh
+        for sh in db.scalars(select(m.Shift).where(m.Shift.organization_id == ctx.org.id, m.Shift.source_id == source.id).order_by(m.Shift.start))
+        if sh.machine.external_id in allowed
+    ]
+    dates = sorted({sh.start.astimezone(_tz()).date().isoformat() for sh in all_shifts})
+    if day is None:
+        day = dates[-1] if dates else None
+    elif day not in dates and dates:
+        raise HTTPException(404, {"code": "no_shifts_for_date", "message": "За эту дату нет доступных смен.", "details": {"dates": dates}})
+    shifts = [sh for sh in all_shifts if sh.start.astimezone(_tz()).date().isoformat() == day]
+
+    rows = []
+    for sh in shifts:
+        inp = shift_input(db, sh)
+        calc = metrics.compute(inp)
+        events = shift_events(db, sh)
+        pending = [e for e in events if current_decision(db, e) is None]
+        episodes = metrics.slowdown_episodes(inp)
+        rows.append(
+            {
+                "shift_id": sh.id,
+                "shift": sh.external_id,
+                "machine": sh.machine.external_id,
+                "product": sh.product,
+                "complete": calc["complete"],
+                "open": calc["open"],
+                "incomplete_reasons": calc["incomplete_reasons"],
+                "good": calc["good"],
+                "target_good": sh.target_good,
+                "fulfillment": calc["fulfillment"],
+                "shortfall": calc["shortfall"],
+                "oee": calc["oee"],
+                "stop_seconds": calc["stop_seconds"],
+                "no_signal_seconds": calc["no_signal_seconds"],
+                "stops": len(events),
+                "pending_events": len(pending),
+                "slowdown_episodes": len(episodes),
+                "slowdown_units": calc["losses"]["slowdown_units"] if calc["losses"] else None,
+            }
+        )
+    rows.sort(key=lambda r: (r["machine"], r["shift"]))
+
+    below = [r for r in rows if r["complete"] and r["shortfall"] and r["shortfall"] > 0]
+    incomplete = [r for r in rows if not r["complete"]]
+    attention = []
+    worst = min(below, key=lambda r: r["fulfillment"], default=None)
+    if worst:
+        parts = []
+        if worst["stops"]:
+            parts.append("остановки")
+        if worst["slowdown_episodes"]:
+            parts.append("замедления")
+        attention.append(
+            {
+                "kind": "below_target",
+                "machine": worst["machine"],
+                "shift": worst["shift"],
+                "shift_id": worst["shift_id"],
+                "title": f"{worst['machine']}: ниже выполнение задания",
+                "text": f"Проверьте {' и '.join(parts)}." if parts else "Проверьте смену.",
+            }
+        )
+    for r in incomplete:
+        if r["open"]:
+            text = "Смена ещё идёт: итог появится после закрытия."
+        elif r["no_signal_seconds"]:
+            text = f"Нет связи {round(r['no_signal_seconds'] / 60)} мин — итоговый OEE и выполнение задания неизвестны."
+        else:
+            text = "Сводка качества неполная — итоговые показатели неизвестны."
+        attention.append({"kind": "incomplete", "machine": r["machine"], "shift": r["shift"], "shift_id": r["shift_id"], "title": f"{r['machine']}: неполные данные", "text": text})
+
+    pending_total = sum(r["pending_events"] for r in rows)
+    first_pending = next((r["shift_id"] for r in rows if r["pending_events"]), None)
+    return {
+        "context": {"organization": ctx.org.slug, "source": source.slug, "source_title": source.title, "date": day, "dates": dates, "view": "machines"},
+        "as_of": iso(utcnow()),
+        "totals": {
+            "machines": len({r["machine"] for r in rows}),
+            "shifts": len(rows),
+            "below_target": len(below),
+            "incomplete": len(incomplete),
+            # машинные минуты простоя складываются корректно; детали разных изделий — нет
+            "downtime_machine_seconds": sum(r["stop_seconds"] for r in rows),
+            "products": sorted({r["product"] for r in rows}),
+        },
+        "machines": rows,
+        "attention": attention,
+        "pending_events": {"count": pending_total, "first_shift_id": first_pending},
+        "all_shifts": [
+            {"shift_id": sh.id, "shift": sh.external_id, "machine": sh.machine.external_id, "date": sh.start.astimezone(_tz()).date().isoformat(), "product": sh.product}
+            for sh in all_shifts
+        ],
+        "permissions": {"decide": ctx.can_any("decisions.confirm")},
+    }

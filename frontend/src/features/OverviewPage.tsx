@@ -1,28 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { CATEGORY_TITLES, date, int, minutes, pct, range, timeSec } from '../shared/format'
 import { IconArrow, IconChevron, IconSpark } from '../shared/icons'
-import type { Analysis, EventRow, ShiftSummary } from '../shared/types'
+import type { Analysis, EventRow } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { CyclesChart, OutputChart, shiftChartProps, StateBar, StateLegend } from './charts'
-import { Empty, ErrorBox, Loading } from './common'
+import { ErrorBox, Loading } from './common'
 import { ShiftPicker } from './ShiftPicker'
-
-/** /overview — открывает первую доступную смену выбранного источника. */
-export function OverviewRedirect() {
-  const { org } = useSession()
-  const [search] = useSearchParams()
-  const source = useSourceParam(search)
-  const shifts = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source })}`)), [org, source])
-  if (shifts.error) return <Shell crumbs={['Обзор']}><ErrorBox error={shifts.error} /></Shell>
-  if (!shifts.data) return <Shell crumbs={['Обзор']}><Loading /></Shell>
-  const first = shifts.data.data[0]
-  if (!first) return <Shell crumbs={['Обзор']}><Empty title="Нет доступных смен" text="Импортируйте данные в разделе «Источники» или проверьте свою область доступа." /></Shell>
-  return <Navigate to={`/shifts/${first.id}${qs({ source })}`} replace />
-}
 
 type Tab = 'cycles' | 'states' | 'output'
 

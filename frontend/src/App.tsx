@@ -2,7 +2,8 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useSession } from './app/session'
 import { LoginPage } from './features/LoginPage'
-import { OverviewPage, OverviewRedirect } from './features/OverviewPage'
+import { OverviewPage } from './features/OverviewPage'
+import { SummaryPage } from './features/SummaryPage'
 import { EventsIndex, EventsPage } from './features/EventsPage'
 import { ShiftsPage } from './features/ShiftsPage'
 import { SourcesPage } from './features/SourcesPage'
@@ -34,7 +35,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<RequireAuth><Landing /></RequireAuth>} />
-      <Route path="/overview" element={<RequireAuth><OverviewRedirect /></RequireAuth>} />
+      <Route path="/overview" element={<RequireAuth><SummaryPage /></RequireAuth>} />
       <Route path="/shifts" element={<RequireAuth><ShiftsPage /></RequireAuth>} />
       <Route path="/shifts/:shiftId" element={<RequireAuth><OverviewPage /></RequireAuth>} />
       <Route path="/shifts/:shiftId/cycles" element={<RequireAuth><EpisodePage /></RequireAuth>} />
