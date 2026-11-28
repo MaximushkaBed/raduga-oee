@@ -1,0 +1,264 @@
+{
+  "base_path": "/api/v1",
+  "status": "proposed contracts, not existing server",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/me",
+      "permission": "authenticated",
+      "purpose": "Текущая личность, членства и доступные организации"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/capabilities",
+      "permission": "membership",
+      "purpose": "Текущие разрешения и области для UI"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/overview",
+      "permission": "production.read",
+      "purpose": "Сводка разрешённых станков и неполнота"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/shifts",
+      "permission": "production.read",
+      "purpose": "Фильтры source/machine/date/status, курсор"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/shifts/{shift}/analysis",
+      "permission": "production.read",
+      "purpose": "Расчёт, полнота, основания и текущие решения"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/shifts/{shift}/cycles",
+      "permission": "evidence.read",
+      "purpose": "Циклы, выбранный интервал и пагинация"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/shifts/{shift}/episodes",
+      "permission": "production.read",
+      "purpose": "Эпизоды замедления с методикой обнаружения"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/events",
+      "permission": "production.read",
+      "purpose": "Очередь и фильтры статуса"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/events/{event}",
+      "permission": "evidence.read",
+      "purpose": "Свидетельства, оценка ИИ, решение и версии"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/events/{event}/assessments",
+      "permission": "ai.ask",
+      "purpose": "Поставить реальный анализ в worker; 202"
+    },
+    {
+      "method": "PUT",
+      "path": "/organizations/{org}/events/{event}/decision",
+      "permission": "decisions.confirm",
+      "purpose": "Категория, комментарий и expected_version"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/events/{event}/proposals",
+      "permission": "decisions.propose",
+      "purpose": "Предложение без окончательного статуса"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/notes",
+      "permission": "notes.create",
+      "purpose": "Наблюдение с контекстом и авторством"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/notes/{note}/revisions",
+      "permission": "notes.revise_own",
+      "purpose": "Новая версия своей заметки"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/sources",
+      "permission": "sources.metadata.read",
+      "purpose": "Доступные источники и метаданные"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/sources/{source}/records",
+      "permission": "sources.raw.read",
+      "purpose": "Исходные записи с фильтром и правами"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/imports/preview",
+      "permission": "sources.import",
+      "purpose": "Multipart CSV, черновик, проверка, checksum"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/imports/{batch}/commit",
+      "permission": "sources.import",
+      "purpose": "Атомарное принятие проверенного пакета"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/scenario-drafts",
+      "permission": "scenarios.create",
+      "purpose": "Описание и исходный контекст"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/scenario-drafts/{draft}/generate",
+      "permission": "scenarios.create",
+      "purpose": "Сформировать и проверить spec; 202"
+    },
+    {
+      "method": "PATCH",
+      "path": "/organizations/{org}/scenario-drafts/{draft}",
+      "permission": "scenarios.create",
+      "purpose": "Уточнить свой черновик и revision"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/scenario-drafts/{draft}/publish",
+      "permission": "scenarios.create",
+      "purpose": "Неизменяемая версия после проверки"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/scenario-comparisons",
+      "permission": "scenarios.create",
+      "purpose": "Детерминированный расчёт с явными допущениями"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/scenarios/{scenario}/runs",
+      "permission": "runs.control_own",
+      "purpose": "Создать отдельный run/source и запустить"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/runs/{run}",
+      "permission": "scenarios.read",
+      "purpose": "Разрешённый текущий snapshot"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/runs/{run}/commands",
+      "permission": "runs.control_own",
+      "purpose": "Команда владельца прогона с revision"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/forecasts",
+      "permission": "scenarios.read",
+      "purpose": "Доступные сохранённые прогнозы"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/forecasts/{forecast}",
+      "permission": "scenarios.read",
+      "purpose": "Issued прогноз и созревшая evaluation"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/forecasts",
+      "permission": "scenarios.create",
+      "purpose": "Выпуск прогноза по допустимому cutoff; 202"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/assistant/threads",
+      "permission": "ai.ask",
+      "purpose": "Диалог с исходным контекстом"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/assistant/threads/{thread}/messages",
+      "permission": "ai.ask",
+      "purpose": "Вопрос, вызовы разрешённых tools, ссылки; 202/stream"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/connections",
+      "permission": "connections.self.manage",
+      "purpose": "Только подключения текущего пользователя"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/connections/{connection}/verify",
+      "permission": "connections.self.manage",
+      "purpose": "Проверить собственное активное соединение"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/connections/{connection}/revoke",
+      "permission": "connections.self.manage",
+      "purpose": "Отозвать собственный grant"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/members",
+      "permission": "org.members.read",
+      "purpose": "Состав участников и назначений"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/invitations",
+      "permission": "org.members.invite",
+      "purpose": "Приглашение с назначаемыми разрешёнными ролями"
+    },
+    {
+      "method": "PUT",
+      "path": "/organizations/{org}/members/{member}/assignments",
+      "permission": "org.roles.basic/privileged",
+      "purpose": "Проверить уровень назначаемых ролей и revision"
+    },
+    {
+      "method": "POST",
+      "path": "/organizations/{org}/members/{member}/disable",
+      "permission": "org.members.disable",
+      "purpose": "С учётом ограничений владельца"
+    },
+    {
+      "method": "GET",
+      "path": "/organizations/{org}/stream",
+      "permission": "scoped read",
+      "purpose": "SSE только разрешённых сущностей"
+    },
+    {
+      "method": "GET",
+      "path": "/help/articles",
+      "permission": "help.read/public-help",
+      "purpose": "Каталог и поиск статей"
+    },
+    {
+      "method": "POST",
+      "path": "/demo/sessions",
+      "permission": "demo guest or demos.use",
+      "purpose": "Отдельная копия и токен учебной области"
+    },
+    {
+      "method": "GET",
+      "path": "/demo/sessions/{session}",
+      "permission": "owned demo",
+      "purpose": "Прогресс и данные только своей копии"
+    },
+    {
+      "method": "POST",
+      "path": "/demo/sessions/{session}/steps/{step}/complete",
+      "permission": "owned demo",
+      "purpose": "Проверка predicate, а не доверие UI"
+    }
+  ]
+}

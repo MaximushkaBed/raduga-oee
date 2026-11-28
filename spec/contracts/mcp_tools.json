@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "organization": "resolved from verified grant, never model-supplied",
+  "tools": [
+    {
+      "name": "get_workspace_context",
+      "description": "Доступный контекст сотрудника",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_production_summary",
+      "description": "Сводка за период",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "machine_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_shifts",
+      "description": "Найти смены",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "source_id"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "machine_id": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_shift_analysis",
+      "description": "Расчёт и полнота смены",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "shift_id"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "shift_id": {
+            "type": "string"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_event_evidence",
+      "description": "Исходные записи и решение",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "event_id"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "search_confirmed_cases",
+      "description": "Похожие подтверждённые случаи",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "machine_id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_forecast_report",
+      "description": "Сохранённый прогноз и его проверка",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "forecast_id"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "forecast_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

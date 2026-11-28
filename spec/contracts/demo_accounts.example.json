@@ -1,0 +1,132 @@
+{
+  "status": "Proposed development seed, no production credentials",
+  "organization": {
+    "id": "raduga-demo",
+    "title": "Радуга KDR"
+  },
+  "area": {
+    "id": "plastics",
+    "title": "Пластмассы",
+    "machines": [
+      "TPA-01",
+      "TPA-02"
+    ]
+  },
+  "accounts": [
+    {
+      "username": "sergey",
+      "display_name": "Сергей Волков",
+      "email": "sergey@example.test",
+      "assignments": [
+        {
+          "role": "owner",
+          "scope_type": "organization",
+          "scope_ids": []
+        },
+        {
+          "role": "master",
+          "scope_type": "area",
+          "scope_ids": [
+            "plastics"
+          ]
+        }
+      ]
+    },
+    {
+      "username": "anna",
+      "display_name": "Анна Морозова",
+      "email": "anna@example.test",
+      "assignments": [
+        {
+          "role": "manager",
+          "scope_type": "organization",
+          "scope_ids": []
+        }
+      ]
+    },
+    {
+      "username": "dmitry",
+      "display_name": "Дмитрий Соколов",
+      "email": "dmitry@example.test",
+      "assignments": [
+        {
+          "role": "operator",
+          "scope_type": "machine",
+          "scope_ids": [
+            "TPA-01"
+          ]
+        }
+      ]
+    },
+    {
+      "username": "irina",
+      "display_name": "Ирина Ким",
+      "email": "irina@example.test",
+      "assignments": [
+        {
+          "role": "analyst",
+          "scope_type": "area",
+          "scope_ids": [
+            "plastics"
+          ]
+        }
+      ]
+    },
+    {
+      "username": "alexey",
+      "display_name": "Алексей Петров",
+      "email": "alexey@example.test",
+      "assignments": [
+        {
+          "role": "admin",
+          "scope_type": "organization",
+          "scope_ids": []
+        }
+      ]
+    },
+    {
+      "username": "maintenance",
+      "display_name": "Учебный наладчик",
+      "email": "maintenance@example.test",
+      "assignments": [
+        {
+          "role": "maintenance",
+          "scope_type": "area",
+          "scope_ids": [
+            "plastics"
+          ]
+        }
+      ]
+    },
+    {
+      "username": "quality",
+      "display_name": "Учебный ОТК",
+      "email": "quality@example.test",
+      "assignments": [
+        {
+          "role": "quality",
+          "scope_type": "area",
+          "scope_ids": [
+            "plastics"
+          ]
+        }
+      ]
+    },
+    {
+      "username": "viewer",
+      "display_name": "Учебный наблюдатель",
+      "email": "viewer@example.test",
+      "assignments": [
+        {
+          "role": "viewer",
+          "scope_type": "area",
+          "scope_ids": [
+            "plastics"
+          ]
+        }
+      ]
+    }
+  ],
+  "passwords": "Set during development seeding through environment or one-time generation; never shared hardcoded production passwords",
+  "cross_tenant_test": "Create organization B and a separate clone of S01 with different internal IDs and B-only evidence. Verify that A users cannot read an existing B object."
+}

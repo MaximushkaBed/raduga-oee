@@ -1,0 +1,44 @@
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { useSession } from './app/session'
+import { LoginPage } from './features/LoginPage'
+import { OverviewPage, OverviewRedirect } from './features/OverviewPage'
+import { EventsIndex, EventsPage } from './features/EventsPage'
+import { ShiftsPage } from './features/ShiftsPage'
+import { SourcesPage } from './features/SourcesPage'
+import { Shell } from './app/Shell'
+import { Empty, Loading } from './features/common'
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { me, loading } = useSession()
+  const loc = useLocation()
+  if (loading) return <Loading />
+  if (!me) return <Navigate to="/login" state={{ from: loc.pathname + loc.search }} replace />
+  return <>{children}</>
+}
+
+/** Начальный экран по роли: производственные роли — обзор, мастер — очередь, администратор — источники. */
+function Landing() {
+  const { caps, me } = useSession()
+  if (!me?.organizations.length) return <Shell crumbs={[]}><Empty title="Нет организации" text="Ваша учётная запись ещё не добавлена ни в одну организацию." /></Shell>
+  if (caps?.permissions['decisions.confirm']?.any) return <Navigate to="/events?status=pending" replace />
+  if (caps?.permissions['production.read']?.any) return <Navigate to="/overview" replace />
+  if (caps?.permissions['sources.metadata.read']?.any) return <Navigate to="/sources" replace />
+  return <Shell crumbs={[]}><Empty title="Нет доступных разделов" text="Обратитесь к владельцу организации за назначением роли." /></Shell>
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/" element={<RequireAuth><Landing /></RequireAuth>} />
+      <Route path="/overview" element={<RequireAuth><OverviewRedirect /></RequireAuth>} />
+      <Route path="/shifts" element={<RequireAuth><ShiftsPage /></RequireAuth>} />
+      <Route path="/shifts/:shiftId" element={<RequireAuth><OverviewPage /></RequireAuth>} />
+      <Route path="/events" element={<RequireAuth><EventsIndex /></RequireAuth>} />
+      <Route path="/events/:eventId" element={<RequireAuth><EventsPage /></RequireAuth>} />
+      <Route path="/sources" element={<RequireAuth><SourcesPage /></RequireAuth>} />
+      <Route path="*" element={<RequireAuth><Shell crumbs={[]}><Empty title="Страница не найдена" text="Проверьте адрес или вернитесь к обзору." /></Shell></RequireAuth>} />
+    </Routes>
+  )
+}

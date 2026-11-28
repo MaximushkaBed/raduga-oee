@@ -1,0 +1,109 @@
+"""Арифметика смен против spec/contracts/expected_metrics.json и контрольных примеров (D02–D13)."""
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from app import metrics
+from app import models as m
+from app import db as dbmod
+from app.services import shift_input
+
+EXPECTED = json.loads((Path(__file__).resolve().parents[2] / "spec" / "contracts" / "expected_metrics.json").read_text(encoding="utf-8"))
+
+
+def _shift(external_id: str):
+    s = dbmod.session_factory()()
+    org = s.scalar(select(m.Organization).where(m.Organization.slug == "raduga-demo"))
+    sh = s.scalar(select(m.Shift).where(m.Shift.organization_id == org.id, m.Shift.external_id == external_id))
+    return s, sh
+
+
+@pytest.mark.parametrize("exp", EXPECTED["shifts"], ids=lambda e: e["shift"])
+def test_all_shifts_match_expected(exp):
+    s, sh = _shift(exp["shift"])
+    c = metrics.compute(shift_input(s, sh))
+    s.close()
+    assert sh.machine.external_id == exp["machine"]
+    for key in ("run_seconds", "stop_seconds", "no_signal_seconds", "good", "rejected", "produced", "planned_seconds", "coverage"):
+        assert c[key] == pytest.approx(exp[key]), key
+    assert c["quality_scope"] == exp["quality_scope"]
+    for key in ("availability", "performance", "quality", "oee", "fulfillment"):
+        if exp[key] is None:
+            assert c[key] is None, key
+        else:
+            assert c[key] == pytest.approx(exp[key]), key
+
+
+def test_s01_control_values():
+    s, sh = _shift("S01")
+    inp = shift_input(s, sh)
+    s.close()
+    c = metrics.compute(inp)
+    assert (c["planned_seconds"], c["run_seconds"], c["stop_seconds"]) == (27000, 24000, 3000)
+    assert (c["produced"], c["rejected"], c["good"], c["target_good"], c["shortfall"]) == (1440, 72, 1368, 1500, 132)
+    assert c["oee"] == pytest.approx(0.76)
+    assert c["fulfillment"] == pytest.approx(0.912)
+    L = c["losses"]
+    assert (L["max_units"], L["stops_units"], L["slowdown_units"], L["scrap_units"], L["total_units"]) == pytest.approx((1800, 200, 160, 72, 432))
+    assert len(inp.cycles) == 720
+
+
+def test_s01_slowdown_episodes():
+    s, sh = _shift("S01")
+    eps = metrics.slowdown_episodes(shift_input(s, sh))
+    s.close()
+    assert len(eps) == 4
+    first = eps[0]
+    local = timezone(timedelta(hours=5))
+    assert first["start"].astimezone(local).strftime("%H:%M:%S") == "08:43:30"
+    assert first["end"].astimezone(local).strftime("%H:%M:%S") == "09:23:30"
+    assert (first["cycles"], first["produced"], first["loss_seconds"], first["loss_units"]) == (60, 120, 600, 40)
+    assert [e["start"].astimezone(local).strftime("%H:%M") for e in eps] == ["08:43", "10:52", "12:59", "14:59"]
+
+
+def test_s08_shortfall_one_despite_rounding():
+    s, sh = _shift("S08")
+    c = metrics.compute(shift_input(s, sh))
+    s.close()
+    assert c["good"] == 3649 and c["shortfall"] == 1
+    assert round(c["fulfillment"] * 100, 1) == 100.0
+
+
+def test_s10_incomplete_has_no_full_metrics():
+    s, sh = _shift("S10")
+    c = metrics.compute(shift_input(s, sh))
+    s.close()
+    assert not c["complete"]
+    assert set(c["incomplete_reasons"]) == {"no_signal", "quality_partial_scope"}
+    assert c["no_signal_seconds"] == 6000
+    assert c["coverage"] == pytest.approx(350 / 450)
+    assert c["oee"] is None and c["fulfillment"] is None and c["shortfall"] is None and c["losses"] is None
+    assert c["good"] == 2757
+
+
+def test_tpa02_ideal_time_per_unit():
+    s, sh = _shift("S02")
+    c = metrics.compute(shift_input(s, sh))
+    s.close()
+    assert (c["ideal_cycle_s"], c["active_cavities"], c["ideal_seconds_per_unit"]) == (24, 4, 6)
+
+
+def test_zero_denominators_are_undefined_not_zero():
+    t0 = datetime(2026, 11, 1, 3, tzinfo=timezone.utc)
+    shift = metrics.ShiftIn(
+        start=t0, end=t0 + timedelta(hours=1), planned_seconds=3600, ideal_cycle_s=30, active_cavities=2, target_good=0,
+        states=[metrics.StateIn("X", t0, t0 + timedelta(hours=1), "STOP")], breaks=[], quality=metrics.QualityIn("whole_shift", 0, 0),
+    )
+    c = metrics.compute(shift)
+    assert c["performance"] is None and c["quality"] is None
+    assert c["oee"] == 0  # весь период известен и годных достоверно ноль
+    assert c["fulfillment"] is None  # задание 0 — выполнение не определено
+
+
+def test_category_minutes_keep_total():
+    cats = metrics.category_minutes([(1800, "other"), (1200, None)])
+    assert cats["other"] == 1800 and cats["pending"] == 1200 and cats["total"] == 3000

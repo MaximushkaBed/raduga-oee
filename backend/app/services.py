@@ -1,0 +1,473 @@
+"""Прикладной слой: сборка смены, анализ, очередь остановок, свидетельства, оценка ИИ и решение мастера.
+
+API (и в будущем помощник/MCP) вызывают только эти функции, расчёты не дублируются.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from functools import lru_cache
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from . import ai, metrics
+from . import models as m
+from .auth import OrgContext
+from .config import get_settings
+from .db import session_factory, utcnow
+
+CATEGORY_TITLES = {"failure": "Поломка", "changeover": "Переналадка", "material_wait": "Ожидание сырья", "other": "Иное"}
+
+
+@lru_cache
+def _tz() -> ZoneInfo:
+    return ZoneInfo(get_settings().display_tz)
+
+
+def iso(dt: datetime | None) -> str | None:
+    return dt.astimezone(_tz()).isoformat() if dt else None
+
+
+def not_found(what: str = "Объект не найден."):
+    return HTTPException(404, {"code": "not_found", "message": what})
+
+
+# ---------------------------------------------------------------- источники и смены
+
+
+def get_source(db: Session, ctx: OrgContext, slug: str) -> m.DataSource:
+    src = db.scalar(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id, m.DataSource.slug == slug))
+    if src is None:
+        raise not_found("Источник не найден.")
+    return src
+
+
+def get_shift(db: Session, ctx: OrgContext, shift_id: str, permission: str = "production.read") -> m.Shift:
+    sh = db.get(m.Shift, shift_id)
+    # Чужая организация и станок вне области дают одинаковый 404: не раскрываем существование.
+    if sh is None or sh.organization_id != ctx.org.id or not ctx.can(permission, sh.machine.external_id):
+        raise not_found("Смена не найдена.")
+    return sh
+
+
+def latest_quality(db: Session, shift: m.Shift) -> m.QualitySummary | None:
+    return db.scalar(select(m.QualitySummary).where(m.QualitySummary.shift_id == shift.id).order_by(m.QualitySummary.revision.desc()).limit(1))
+
+
+def shift_input(db: Session, shift: m.Shift, with_cycles: bool = True) -> metrics.ShiftIn:
+    states = db.scalars(select(m.StateObservation).where(m.StateObservation.shift_id == shift.id).order_by(m.StateObservation.start)).all()
+    breaks = db.scalars(select(m.PlannedBreak).where(m.PlannedBreak.shift_id == shift.id)).all()
+    q = latest_quality(db, shift)
+    cycles = []
+    if with_cycles:
+        cycles = [
+            metrics.CycleIn(c.cycle_no, c.end, c.duration_s, c.produced)
+            for c in db.scalars(select(m.Cycle).where(m.Cycle.shift_id == shift.id).order_by(m.Cycle.cycle_no))
+        ]
+    return metrics.ShiftIn(
+        start=shift.start,
+        end=shift.end,
+        planned_seconds=shift.planned_seconds,
+        ideal_cycle_s=shift.ideal_cycle_s,
+        active_cavities=shift.active_cavities,
+        target_good=shift.target_good,
+        states=[metrics.StateIn(s.record_id, s.start, s.end, s.state) for s in states],
+        breaks=[metrics.Interval(b.start, b.end) for b in breaks],
+        quality=metrics.QualityIn(q.scope, q.produced, q.rejected) if q else None,
+        cycles=cycles,
+    )
+
+
+def shift_summary(db: Session, shift: m.Shift, source: m.DataSource) -> dict:
+    calc = metrics.compute(shift_input(db, shift))
+    return {
+        "id": shift.id,
+        "external_id": shift.external_id,
+        "machine": shift.machine.external_id,
+        "product": shift.product,
+        "source": source.slug,
+        "start": iso(shift.start),
+        "end": iso(shift.end),
+        "date": shift.start.astimezone(_tz()).date().isoformat(),
+        "complete": calc["complete"],
+        "incomplete_reasons": calc["incomplete_reasons"],
+        "good": calc["good"],
+        "target_good": shift.target_good,
+        "fulfillment": calc["fulfillment"],
+        "oee": calc["oee"],
+        "no_signal_seconds": calc["no_signal_seconds"],
+        "pending_events": pending_count(db, shift),
+    }
+
+
+def list_shifts(db: Session, ctx: OrgContext, source: m.DataSource, machine: str | None = None) -> list[dict]:
+    allowed = ctx.machines_with("production.read")
+    q = select(m.Shift).where(m.Shift.organization_id == ctx.org.id, m.Shift.source_id == source.id).order_by(m.Shift.start, m.Shift.external_id)
+    out = []
+    for sh in db.scalars(q):
+        mx = sh.machine.external_id
+        if mx not in allowed or (machine and mx != machine):
+            continue
+        out.append(shift_summary(db, sh, source))
+    return out
+
+
+def shift_analysis(db: Session, ctx: OrgContext, shift: m.Shift) -> dict:
+    inp = shift_input(db, shift)
+    calc = metrics.compute(inp)
+    episodes = metrics.slowdown_episodes(inp)
+    source = db.get(m.DataSource, shift.source_id)
+    events = [event_row(db, e) for e in shift_events(db, shift)]
+    cats = metrics.category_minutes([((e["end_dt"] - e["start_dt"]).total_seconds(), e["decision"]["category"] if e["decision"] else None) for e in events])
+    for e in events:
+        e.pop("start_dt"), e.pop("end_dt")
+    return {
+        "context": {
+            "organization": ctx.org.slug,
+            "source": source.slug,
+            "source_title": source.title,
+            "machine": shift.machine.external_id,
+            "shift": shift.external_id,
+            "shift_id": shift.id,
+            "product": shift.product,
+            "date": shift.start.astimezone(_tz()).date().isoformat(),
+            "start": iso(shift.start),
+            "end": iso(shift.end),
+            "timezone": get_settings().display_tz,
+        },
+        "as_of": iso(utcnow()),
+        "status": "completed" if shift.end <= utcnow() else "open",
+        "metrics": calc,
+        "basis": basis(calc),
+        "episodes": [{**ep, "start": iso(ep["start"]), "end": iso(ep["end"]), "evidence_ids": interval_evidence_ids(db, shift, ep["start"], ep["end"])} for ep in episodes],
+        "states": [{"record_id": s.record_id, "start": iso(s.start), "end": iso(s.end), "state": s.state} for s in inp.states],
+        "breaks": [{"start": iso(b.start), "end": iso(b.end)} for b in inp.breaks],
+        "cycles": [{"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced} for c in inp.cycles],
+        "events": events,
+        "downtime_by_category_seconds": cats,
+        "permissions": {
+            "decide": ctx.can("decisions.confirm", shift.machine.external_id),
+            "ask_ai": ctx.can("ai.ask", shift.machine.external_id),
+            "raw_read": ctx.can("sources.raw.read", shift.machine.external_id),
+        },
+    }
+
+
+def interval_evidence_ids(db: Session, shift: m.Shift, start: datetime, end: datetime) -> list[str]:
+    """Сообщения и заметки, относящиеся к интервалу; более поздние записи не подставляются как причина."""
+    msgs = db.scalars(
+        select(m.ControllerMessage.record_id).where(m.ControllerMessage.shift_id == shift.id, m.ControllerMessage.time >= start, m.ControllerMessage.time < end)
+    ).all()
+    notes = db.scalars(
+        select(m.MasterNote.record_id).where(m.MasterNote.shift_id == shift.id, m.MasterNote.start < end, m.MasterNote.end > start).distinct()
+    ).all()
+    return [*msgs, *notes]
+
+
+def basis(c: dict) -> dict | None:
+    """Основания коэффициентов с исходными величинами и единицами — для раскрытия формулы OEE."""
+    if not c["complete"]:
+        return None
+    t = c["ideal_seconds_per_unit"]
+    return {
+        "availability": {"formula": "A = Tработы / Tплан", "numerator_seconds": c["run_seconds"], "denominator_seconds": c["planned_seconds"]},
+        "performance": {
+            "formula": "P = Произведено × tизд / Tработы",
+            "produced_units": c["produced"],
+            "ideal_seconds_per_unit": t,
+            "run_seconds": c["run_seconds"],
+        },
+        "quality": {"formula": "Q = Годные / Произведено", "good_units": c["good"], "produced_units": c["produced"]},
+        "oee": {"formula": "OEE = A × P × Q = Годные × tизд / Tплан", "good_units": c["good"], "ideal_seconds_per_unit": t, "planned_seconds": c["planned_seconds"]},
+    }
+
+
+# ---------------------------------------------------------------- события
+
+
+def shift_events(db: Session, shift: m.Shift) -> list[m.StopEvent]:
+    return list(db.scalars(select(m.StopEvent).where(m.StopEvent.shift_id == shift.id).order_by(m.StopEvent.start)))
+
+
+def current_decision(db: Session, event: m.StopEvent) -> m.MasterDecision | None:
+    return db.scalar(select(m.MasterDecision).where(m.MasterDecision.event_id == event.id).order_by(m.MasterDecision.revision.desc()).limit(1))
+
+
+def latest_assessment(db: Session, event: m.StopEvent) -> m.CauseAssessment | None:
+    return db.scalar(select(m.CauseAssessment).where(m.CauseAssessment.event_id == event.id).order_by(m.CauseAssessment.created_at.desc()).limit(1))
+
+
+def review_status(decision: m.MasterDecision | None, assessment: m.CauseAssessment | None) -> str:
+    if decision is not None:
+        return "confirmed"
+    if assessment is not None and assessment.status == "needs_clarification":
+        return "needs_clarification"
+    return "pending"
+
+
+def pending_count(db: Session, shift: m.Shift) -> int:
+    return sum(1 for e in shift_events(db, shift) if current_decision(db, e) is None)
+
+
+def evidence_for(db: Session, event: m.StopEvent) -> list[dict]:
+    """Сообщения того же станка и смены с time ∈ [start,end) и заметки с пересечением интервала."""
+    msgs = db.scalars(
+        select(m.ControllerMessage)
+        .where(m.ControllerMessage.shift_id == event.shift_id, m.ControllerMessage.time >= event.start, m.ControllerMessage.time < event.end)
+        .order_by(m.ControllerMessage.time)
+    ).all()
+    latest_rev = (
+        select(m.MasterNote.record_id, func.max(m.MasterNote.revision).label("rev")).where(m.MasterNote.shift_id == event.shift_id).group_by(m.MasterNote.record_id).subquery()
+    )
+    notes = db.scalars(
+        select(m.MasterNote)
+        .join(latest_rev, (m.MasterNote.record_id == latest_rev.c.record_id) & (m.MasterNote.revision == latest_rev.c.rev))
+        .where(m.MasterNote.shift_id == event.shift_id, m.MasterNote.start < event.end, m.MasterNote.end > event.start)
+        .order_by(m.MasterNote.start)
+    ).all()
+    out = [{"record_id": x.record_id, "kind": "controller_message", "schema": "messages", "time": iso(x.time), "text": x.message} for x in msgs]
+    out += [
+        {"record_id": n.record_id, "kind": "master_note", "schema": "notes", "start": iso(n.start), "end": iso(n.end), "text": n.comment, "revision": n.revision}
+        for n in notes
+    ]
+    return out
+
+
+def assessment_input(db: Session, event: m.StopEvent) -> ai.AssessmentInput:
+    sh = event.shift
+    stop = {
+        "event_record_id": event.state_record_id,
+        "machine": sh.machine.external_id,
+        "shift": sh.external_id,
+        "product": sh.product,
+        "start": iso(event.start),
+        "end": iso(event.end),
+        "duration_minutes": (event.end - event.start).total_seconds() / 60,
+    }
+    records = [{k: v for k, v in r.items() if k in ("record_id", "kind", "time", "start", "end", "text")} for r in evidence_for(db, event)]
+    return ai.AssessmentInput(stop=stop, records=records)
+
+
+def assessment_dict(db: Session, a: m.CauseAssessment | None, event: m.StopEvent) -> dict | None:
+    if a is None:
+        return None
+    return {
+        "id": a.id,
+        "status": a.status,
+        "category": a.category,
+        "category_title": CATEGORY_TITLES.get(a.category) if a.category else None,
+        "explanation": a.explanation,
+        "evidence_ids": a.evidence_ids,
+        "conflict": a.conflict,
+        "provider": a.provider,
+        "model": a.model,
+        "served_model": a.served_model,
+        "prompt_version": a.prompt_version,
+        "error": {"code": a.error_code, "message": a.error_message} if a.status == "error" else None,
+        "created_at": iso(a.created_at),
+        "finished_at": iso(a.finished_at),
+        # Устаревшая оценка: свидетельства изменились после анализа.
+        "stale": a.status not in ("running", "error") and a.input_hash != assessment_input(db, event).input_hash(),
+    }
+
+
+def decision_dict(d: m.MasterDecision | None) -> dict | None:
+    if d is None:
+        return None
+    return {
+        "id": d.id,
+        "revision": d.revision,
+        "category": d.category,
+        "category_title": CATEGORY_TITLES[d.category],
+        "comment": d.comment,
+        "author": d.author.display_name,
+        "created_at": iso(d.created_at),
+        "based_on_assessment_id": d.based_on_assessment_id,
+    }
+
+
+def event_row(db: Session, e: m.StopEvent) -> dict:
+    d = current_decision(db, e)
+    a = latest_assessment(db, e)
+    return {
+        "id": e.id,
+        "record_id": e.state_record_id,
+        "shift_id": e.shift_id,
+        "shift": e.shift.external_id,
+        "machine": e.shift.machine.external_id,
+        "start": iso(e.start),
+        "end": iso(e.end),
+        "start_dt": e.start,
+        "end_dt": e.end,
+        "duration_seconds": (e.end - e.start).total_seconds(),
+        "review_status": review_status(d, a),
+        "assessment": assessment_dict(db, a, e),
+        "decision": decision_dict(d),
+    }
+
+
+def get_event(db: Session, ctx: OrgContext, event_id: str, permission: str = "evidence.read") -> m.StopEvent:
+    e = db.get(m.StopEvent, event_id)
+    if e is None or e.organization_id != ctx.org.id or not ctx.can(permission, e.shift.machine.external_id):
+        raise not_found("Событие не найдено.")
+    return e
+
+
+def list_events(db: Session, ctx: OrgContext, source: m.DataSource, shift_id: str | None, status: str | None) -> list[dict]:
+    allowed = ctx.machines_with("production.read")
+    q = select(m.StopEvent).where(m.StopEvent.organization_id == ctx.org.id, m.StopEvent.source_id == source.id)
+    if shift_id:
+        q = q.where(m.StopEvent.shift_id == shift_id)
+    out = []
+    for e in db.scalars(q.order_by(m.StopEvent.start)):
+        if e.shift.machine.external_id not in allowed:
+            continue
+        row = event_row(db, e)
+        row.pop("start_dt"), row.pop("end_dt")
+        if status and status != "all" and row["review_status"] != status:
+            continue
+        out.append(row)
+    return out
+
+
+def event_detail(db: Session, ctx: OrgContext, e: m.StopEvent) -> dict:
+    row = event_row(db, e)
+    row.pop("start_dt"), row.pop("end_dt")
+    mx = e.shift.machine.external_id
+    history = db.scalars(select(m.MasterDecision).where(m.MasterDecision.event_id == e.id).order_by(m.MasterDecision.revision)).all()
+    assessments = db.scalars(select(m.CauseAssessment).where(m.CauseAssessment.event_id == e.id).order_by(m.CauseAssessment.created_at)).all()
+    states = db.scalars(select(m.StateObservation).where(m.StateObservation.shift_id == e.shift_id).order_by(m.StateObservation.start)).all()
+    return {
+        **row,
+        "source": db.get(m.DataSource, e.source_id).slug,
+        "product": e.shift.product,
+        "evidence": evidence_for(db, e),
+        "states": [{"record_id": s.record_id, "start": iso(s.start), "end": iso(s.end), "state": s.state} for s in states],
+        "decision_history": [decision_dict(d) for d in history],
+        "assessment_history": [assessment_dict(db, a, e) for a in assessments],
+        "version": history[-1].revision if history else 0,
+        "permissions": {
+            "decide": ctx.can("decisions.confirm", mx),
+            "ask_ai": ctx.can("ai.ask", mx),
+            "raw_read": ctx.can("sources.raw.read", mx),
+        },
+    }
+
+
+# ---------------------------------------------------------------- оценка ИИ
+
+
+def start_assessment(db: Session, ctx: OrgContext, e: m.StopEvent) -> m.CauseAssessment:
+    ctx.require("ai.ask", e.shift.machine.external_id)
+    running = db.scalar(select(m.CauseAssessment).where(m.CauseAssessment.event_id == e.id, m.CauseAssessment.status == "running"))
+    if running is not None:
+        return running
+    inp = assessment_input(db, e)
+    provider, model = ai.provider_info()
+    a = m.CauseAssessment(
+        event_id=e.id,
+        status="running",
+        provider=provider,
+        model=model,
+        prompt_version=ai.PROMPT_VERSION,
+        input_hash=inp.input_hash(),
+        input_record_ids=[r["record_id"] for r in inp.records],
+        created_by=ctx.user.id,
+    )
+    db.add(a)
+    db.commit()
+    return a
+
+
+def execute_assessment(assessment_id: str) -> None:
+    """Выполняется в фоне отдельной сессией БД; результат или ошибка сохраняются в ту же запись."""
+    db = session_factory()()
+    try:
+        a = db.get(m.CauseAssessment, assessment_id)
+        if a is None or a.status != "running":
+            return
+        e = db.get(m.StopEvent, a.event_id)
+        inp = assessment_input(db, e)
+        try:
+            res = ai.run_assessment(inp)
+            a.status = res.status
+            a.category = res.category
+            a.explanation = res.explanation
+            a.evidence_ids = res.evidence_ids
+            a.conflict = res.conflict
+            a.raw_output = res.raw_output
+            a.served_model = res.served_model
+            a.request_id = res.request_id
+        except ai.AssessmentError as err:
+            a.status = "error"
+            a.error_code = err.code
+            a.error_message = err.message
+            a.raw_output = err.raw_output
+            a.request_id = err.request_id
+        except Exception as err:  # noqa: BLE001 - любая иная ошибка фиксируется как ошибка анализа
+            a.status = "error"
+            a.error_code = "internal_error"
+            a.error_message = f"Внутренняя ошибка анализа: {type(err).__name__}"
+        a.finished_at = utcnow()
+        db.commit()
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------- решение мастера
+
+
+def save_decision(
+    db: Session, ctx: OrgContext, e: m.StopEvent, category: str, comment: str | None, expected_version: int, idempotency_key: str | None
+) -> dict:
+    ctx.require("decisions.confirm", e.shift.machine.external_id)
+    if category not in CATEGORY_TITLES:
+        raise HTTPException(422, {"code": "invalid_category", "message": "Неизвестная категория причины."})
+    if idempotency_key:
+        prev = db.scalar(
+            select(m.MasterDecision).where(
+                m.MasterDecision.event_id == e.id, m.MasterDecision.author_user_id == ctx.user.id, m.MasterDecision.idempotency_key == idempotency_key
+            )
+        )
+        if prev is not None:
+            return decision_response(db, ctx, e, replayed=True)
+    current = current_decision(db, e)
+    version = current.revision if current else 0
+    if expected_version != version:
+        raise HTTPException(409, {"code": "version_conflict", "message": "Запись изменилась. Обновите данные.", "details": {"current_version": version}})
+    a = latest_assessment(db, e)
+    db.add(
+        m.MasterDecision(
+            event_id=e.id,
+            revision=version + 1,
+            category=category,
+            comment=(comment or "").strip() or None,
+            based_on_assessment_id=a.id if a and a.status not in ("running", "error") else None,
+            author_user_id=ctx.user.id,
+            idempotency_key=idempotency_key,
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, {"code": "version_conflict", "message": "Запись изменилась. Обновите данные."}) from None
+    return decision_response(db, ctx, e)
+
+
+def decision_response(db: Session, ctx: OrgContext, e: m.StopEvent, replayed: bool = False) -> dict:
+    shift = e.shift
+    calc = metrics.compute(shift_input(db, shift, with_cycles=False))
+    events = shift_events(db, shift)
+    cats = metrics.category_minutes([((x.end - x.start).total_seconds(), (current_decision(db, x).category if current_decision(db, x) else None)) for x in events])
+    return {
+        "decision": decision_dict(current_decision(db, e)),
+        "replayed": replayed,
+        "pending_count": sum(1 for x in events if current_decision(db, x) is None),
+        "downtime_by_category_seconds": cats,
+        "invariants": {"stop_seconds": calc["stop_seconds"], "oee": calc["oee"]},
+    }

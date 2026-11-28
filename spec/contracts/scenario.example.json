@@ -1,0 +1,24 @@
+{
+  "name": "Постепенное замедление",
+  "machine_id": "TPA-01",
+  "duration_days": 21,
+  "timezone": "Asia/Almaty",
+  "schedule": {
+    "shifts_per_day": 1,
+    "start_local": "08:00",
+    "duration_minutes": 480,
+    "break_offset_minutes": 230,
+    "break_minutes": 30
+  },
+  "baseline": {
+    "ideal_cycle_s": 30,
+    "active_cavities": 2,
+    "target_good": 1500
+  },
+  "effects": {
+    "cycle_multiplier_end": 1.25,
+    "reject_rate": 0.05,
+    "raw_material_delays": true,
+    "signal_gaps": true
+  }
+}

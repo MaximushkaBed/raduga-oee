@@ -1,0 +1,178 @@
+"""Вертикальный путь S01 через API, ИИ на fixture-клиенте и права (A01–A09, R01–R08)."""
+
+import json
+
+import pytest
+
+from app import ai
+
+ORG = "/api/v1/organizations/raduga-demo"
+
+
+class FakeModel:
+    provider, model = "test", "fixture"
+
+    def __init__(self, output):
+        self.output = output
+        self.seen = None
+
+    def assess(self, inp):
+        self.seen = inp
+        out = self.output(inp) if callable(self.output) else self.output
+        return out, json.dumps(out, ensure_ascii=False), "fixture", None
+
+
+@pytest.fixture
+def fake_model():
+    def use(output):
+        fm = FakeModel(output)
+        ai.set_client_override(fm)
+        return fm
+
+    yield use
+    ai.set_client_override(None)
+
+
+def _s01(c, org=ORG):
+    shifts = c.get(f"{org}/shifts", params={"source": "training-01"}).json()["data"]
+    return next(s for s in shifts if s["external_id"] == "S01")
+
+
+def _d0(c, org=ORG):
+    sh = _s01(c, org)
+    events = c.get(f"{org}/events", params={"source": "training-01", "shift": sh["id"]}).json()["data"]
+    return sh, next(e for e in events if e["record_id"] == "S01-D0")
+
+
+def test_unauthenticated_is_rejected(app_):
+    from fastapi.testclient import TestClient
+
+    assert TestClient(app_).get(f"{ORG}/shifts", params={"source": "training-01"}).status_code == 401
+
+
+def test_s01_analysis_numbers(as_user):
+    c = as_user("sergey")
+    sh = _s01(c)
+    a = c.get(f"{ORG}/shifts/{sh['id']}/analysis").json()
+    mt = a["metrics"]
+    assert (mt["planned_seconds"], mt["run_seconds"], mt["stop_seconds"]) == (27000, 24000, 3000)
+    assert (mt["good"], mt["shortfall"], mt["rejected"]) == (1368, 132, 72)
+    assert mt["oee"] == pytest.approx(0.76)
+    assert a["basis"]["oee"]["good_units"] == 1368
+    assert len(a["episodes"]) == 4 and len(a["events"]) == 2
+    assert a["context"]["start"].endswith("+05:00")
+
+
+def test_s10_listed_as_incomplete(as_user):
+    c = as_user("anna")
+    s10 = next(s for s in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if s["external_id"] == "S10")
+    assert s10["complete"] is False and s10["oee"] is None and s10["no_signal_seconds"] == 6000
+
+
+def test_event_evidence_is_one_stop_with_two_records(as_user):
+    c = as_user("sergey")
+    _, d0 = _d0(c)
+    e = c.get(f"{ORG}/events/{d0['id']}").json()
+    assert e["duration_seconds"] == 1800
+    assert [r["record_id"] for r in e["evidence"]] == ["S01-A0", "S01-N0"]
+    assert e["review_status"] == "pending"
+
+
+def test_raw_record_opens_in_source(as_user):
+    c = as_user("sergey")
+    r = c.get(f"{ORG}/sources/training-01/records", params={"schema": "messages", "record_id": "S01-A0"}).json()["data"][0]
+    assert r["filename"] == "messages.csv" and r["row"] == 2 and r["payload"]["message"].startswith("Зафиксировано")
+
+
+def test_assessment_with_model_fixture(as_user, fake_model):
+    fm = fake_model({"status": "proposed", "category": "failure", "explanation": "Падение давления согласуется с устранённой течью.",
+                     "evidence_ids": ["S01-A0", "S01-N0"], "conflict": False})
+    c = as_user("sergey")
+    _, d0 = _d0(c)
+    r = c.post(f"{ORG}/events/{d0['id']}/assessments")
+    assert r.status_code == 202
+    e = c.get(f"{ORG}/events/{d0['id']}").json()
+    assert e["assessment"]["status"] == "proposed" and e["assessment"]["category"] == "failure"
+    assert e["assessment"]["prompt_version"] == ai.PROMPT_VERSION
+    assert {x["record_id"] for x in fm.seen.records} == {"S01-A0", "S01-N0"}
+
+
+def test_unknown_evidence_id_is_rejected(as_user, fake_model):
+    fake_model({"status": "proposed", "category": "failure", "explanation": "x", "evidence_ids": ["S01-A9"], "conflict": False})
+    c = as_user("sergey")
+    _, d0 = _d0(c)
+    c.post(f"{ORG}/events/{d0['id']}/assessments")
+    a = c.get(f"{ORG}/events/{d0['id']}").json()["assessment"]
+    assert a["status"] == "error" and a["error"]["code"] == "invalid_output" and a["category"] is None
+
+
+def test_model_disabled_is_honest_error(as_user):
+    c = as_user("sergey")
+    _, d0 = _d0(c)
+    c.post(f"{ORG}/events/{d0['id']}/assessments")
+    a = c.get(f"{ORG}/events/{d0['id']}").json()["assessment"]
+    assert a["status"] == "error" and a["error"]["code"] == "not_configured"
+
+
+def test_decision_flow_versions_idempotency_and_invariants(as_user):
+    c = as_user("sergey")
+    sh, d0 = _d0(c)
+    url = f"{ORG}/events/{d0['id']}/decision"
+    version = c.get(f"{ORG}/events/{d0['id']}").json()["version"]
+    r = c.put(url, json={"category": "other", "comment": "Уточнено мастером", "expected_version": version}, headers={"Idempotency-Key": "k-1"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["decision"]["category"] == "other" and body["decision"]["author"] == "Сергей Волков"
+    cats = body["downtime_by_category_seconds"]
+    assert cats["other"] == 1800 and cats["pending"] == 1200 and cats["total"] == 3000
+    assert body["invariants"]["stop_seconds"] == 3000 and body["invariants"]["oee"] == pytest.approx(0.76)
+    # повтор с тем же ключом — без второго эффекта
+    again = c.put(url, json={"category": "other", "comment": "Уточнено мастером", "expected_version": version}, headers={"Idempotency-Key": "k-1"})
+    assert again.status_code == 200 and again.json()["replayed"] and again.json()["decision"]["revision"] == version + 1
+    # устаревшая версия — 409
+    stale = c.put(url, json={"category": "failure", "expected_version": version})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "version_conflict"
+    # решение сохранено и видно в анализе смены
+    a = c.get(f"{ORG}/shifts/{sh['id']}/analysis").json()
+    assert a["metrics"]["oee"] == pytest.approx(0.76)
+    assert next(e for e in a["events"] if e["id"] == d0["id"])["review_status"] == "confirmed"
+
+
+def test_operator_cannot_decide_but_reads_own_machine(as_user):
+    c = as_user("dmitry")
+    sh, d0 = _d0(c)
+    assert c.get(f"{ORG}/shifts/{sh['id']}/analysis").status_code == 200
+    r = c.put(f"{ORG}/events/{d0['id']}/decision", json={"category": "failure", "expected_version": 99})
+    assert r.status_code == 403
+
+
+def test_operator_does_not_see_other_machine(as_user):
+    c = as_user("dmitry")
+    shifts = c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"]
+    assert {s["machine"] for s in shifts} == {"TPA-01"}
+    manager = as_user("anna")
+    s02 = next(s for s in manager.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if s["external_id"] == "S02")
+    assert c.get(f"{ORG}/shifts/{s02['id']}/analysis").status_code == 404
+
+
+def test_admin_without_production_role(as_user):
+    admin = as_user("alexey")
+    assert admin.get(f"{ORG}/shifts", params={"source": "training-01"}).status_code == 403
+    sh, d0 = _d0(as_user("sergey"))
+    assert admin.get(f"{ORG}/events/{d0['id']}").status_code == 404
+    assert admin.post(f"{ORG}/events/{d0['id']}/assessments").status_code == 404
+
+
+def test_manager_reads_but_cannot_confirm(as_user):
+    c = as_user("anna")
+    _, d0 = _d0(c)
+    assert c.get(f"{ORG}/events/{d0['id']}").json()["permissions"]["decide"] is False
+    assert c.put(f"{ORG}/events/{d0['id']}/decision", json={"category": "failure", "expected_version": 0}).status_code == 403
+
+
+def test_other_company_is_isolated(as_user):
+    b = as_user("bob")
+    _, d0_a = _d0(as_user("sergey"))
+    assert b.get(f"{ORG}/shifts", params={"source": "training-01"}).status_code == 404
+    assert b.get(f"/api/v1/organizations/org-b/events/{d0_a['id']}").status_code == 404
+    assert b.put(f"/api/v1/organizations/org-b/events/{d0_a['id']}/decision", json={"category": "other", "expected_version": 0}).status_code == 404

@@ -1,0 +1,34 @@
+{
+  "colors": {
+    "canvas": "#F6F6F2",
+    "surface": "#FFFFFF",
+    "ink": "#202321",
+    "muted": "#6D706D",
+    "divider": "#DDDFD9",
+    "lime": "#DAEF8A",
+    "cobalt": "#5263E0",
+    "warning": "#D89B47",
+    "stopped": "#CB5D57",
+    "chart_dark": "#202522",
+    "history_mint": "#BFE4DA",
+    "forecast_lime": "#D5EF66"
+  },
+  "radii": {
+    "input": 8,
+    "panel": 12
+  },
+  "spacing": [
+    4,
+    8,
+    12,
+    16,
+    24,
+    32
+  ],
+  "text": {
+    "body_px": 14,
+    "table_numbers": "tabular-nums",
+    "locale": "ru-RU"
+  },
+  "notes": "Design starting points, not mandatory pixel geometry; final references 01 and 06 determine identity."
+}

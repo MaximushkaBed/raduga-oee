@@ -1,0 +1,77 @@
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Shell } from '../app/Shell'
+import { useSession, useSourceParam } from '../app/session'
+import { api, orgUrl, qs } from '../shared/api'
+import { date, int, minutes, pct } from '../shared/format'
+import type { ShiftSummary } from '../shared/types'
+import { useAsync } from '../shared/useAsync'
+import { ErrorBox, Loading } from './common'
+
+export function ShiftsPage() {
+  const { org } = useSession()
+  const [search] = useSearchParams()
+  const source = useSourceParam(search)
+  const navigate = useNavigate()
+  const { data, error } = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source })}`)), [org, source])
+  const rows = data?.data ?? []
+  const machines = new Set(rows.map((r) => r.machine))
+  const incomplete = rows.filter((r) => !r.complete).length
+
+  return (
+    <Shell crumbs={['Смены']}>
+      <div className="page-head">
+        <div>
+          <h1>Смены</h1>
+          <div className="subtitle">Производственные смены и их результаты</div>
+        </div>
+      </div>
+      {error && <ErrorBox error={error} />}
+      {!data && !error && <Loading />}
+      {data && (
+        <section className="panel">
+          <div className="muted small summary-line">
+            {rows.length} смен · {machines.size} станк{machines.size === 1 ? '' : 'а'} · {incomplete} с неполными данными
+          </div>
+          <table className="table clickable">
+            <thead>
+              <tr>
+                <th>Смена</th>
+                <th>Дата</th>
+                <th>Станок</th>
+                <th>Изделие</th>
+                <th className="num">Годные / задание</th>
+                <th className="num">Выполнение</th>
+                <th className="num">OEE</th>
+                <th>Данные</th>
+                <th>Остановки</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.id} onClick={() => navigate(`/shifts/${s.id}${qs({ source })}`)}>
+                  <td>
+                    <a href={`/shifts/${s.id}${qs({ source })}`} onClick={(e) => e.preventDefault()}>
+                      {s.external_id}
+                    </a>
+                  </td>
+                  <td>{date(s.date)}</td>
+                  <td>{s.machine}</td>
+                  <td>{s.product}</td>
+                  <td className="num">
+                    {int(s.good)}
+                    {!s.complete && '*'} / {int(s.target_good)}
+                  </td>
+                  <td className="num">{pct(s.fulfillment, 1)}</td>
+                  <td className="num">{pct(s.oee, 1)}</td>
+                  <td>{s.complete ? 'Полные' : <span className="text-warn">Частичные · {minutes(s.no_signal_seconds)} без связи</span>}</td>
+                  <td>{s.pending_events > 0 ? `${s.pending_events} на проверке` : <span className="muted">разобраны</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {incomplete > 0 && <div className="footnote">* Годные только по зарегистрированной части смены; полный OEE и выполнение задания неизвестны.</div>}
+        </section>
+      )}
+    </Shell>
+  )
+}

@@ -1,0 +1,283 @@
+"""Доменная модель. Все производственные таблицы привязаны к organization_id и source_id."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, Float
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base, UTCDateTime, utcnow
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+# ---------------------------------------------------------------- доступ
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    display_name: Mapped[str] = mapped_column(String(128))
+    email: Mapped[str | None] = mapped_column(String(256))
+    password_hash: Mapped[str] = mapped_column(String(256))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    title: Mapped[str] = mapped_column(String(128))
+
+
+class Area(Base):
+    __tablename__ = "areas"
+    __table_args__ = (UniqueConstraint("organization_id", "slug"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    slug: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(128))
+
+
+class Machine(Base):
+    __tablename__ = "machines"
+    __table_args__ = (UniqueConstraint("organization_id", "external_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    area_id: Mapped[str] = mapped_column(ForeignKey("areas.id"))
+    external_id: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(128))
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+    __table_args__ = (UniqueConstraint("user_id", "organization_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active / disabled
+    assignments: Mapped[list[RoleAssignment]] = relationship(back_populates="membership", lazy="selectin")
+
+
+class RoleAssignment(Base):
+    __tablename__ = "role_assignments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    membership_id: Mapped[str] = mapped_column(ForeignKey("memberships.id"))
+    role: Mapped[str] = mapped_column(String(32))
+    scope_type: Mapped[str] = mapped_column(String(16))  # organization / area / machine
+    scope_ids: Mapped[list] = mapped_column(JSON, default=list)  # slug участка или external_id станка
+    membership: Mapped[Membership] = relationship(back_populates="assignments")
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+# ---------------------------------------------------------------- происхождение
+
+
+class DataSource(Base):
+    __tablename__ = "data_sources"
+    __table_args__ = (UniqueConstraint("organization_id", "slug"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    slug: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(16), default="import")  # import / replay / simulation / demo
+
+
+class ImportBatch(Base):
+    __tablename__ = "import_batches"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
+    status: Mapped[str] = mapped_column(String(16), default="preview")  # preview / committed / rejected
+    checksum: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    committed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    report: Mapped[dict] = mapped_column(JSON, default=dict)
+    files: Mapped[list[SourceFile]] = relationship(back_populates="batch", lazy="selectin")
+
+
+class SourceFile(Base):
+    __tablename__ = "source_files"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id"))
+    filename: Mapped[str] = mapped_column(String(256))
+    schema: Mapped[str] = mapped_column(String(32))
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
+    batch: Mapped[ImportBatch] = relationship(back_populates="files")
+
+
+class RawRecord(Base):
+    """Неизменяемый оригинал строки CSV. Повтор с тем же payload не дублируется, иной payload — конфликт."""
+
+    __tablename__ = "raw_records"
+    __table_args__ = (UniqueConstraint("organization_id", "source_id", "schema", "record_key"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
+    batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id"))
+    schema: Mapped[str] = mapped_column(String(32))
+    record_key: Mapped[str] = mapped_column(String(256))
+    filename: Mapped[str] = mapped_column(String(256))
+    row_number: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[dict] = mapped_column(JSON)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+
+
+# ---------------------------------------------------------------- наблюдения
+
+
+class Shift(Base):
+    __tablename__ = "shifts"
+    __table_args__ = (UniqueConstraint("organization_id", "source_id", "machine_id", "external_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
+    machine_id: Mapped[str] = mapped_column(ForeignKey("machines.id"))
+    external_id: Mapped[str] = mapped_column(String(64))
+    product: Mapped[str] = mapped_column(String(128))
+    start: Mapped[datetime] = mapped_column(UTCDateTime)
+    end: Mapped[datetime] = mapped_column(UTCDateTime)
+    planned_seconds: Mapped[int] = mapped_column(Integer)
+    ideal_cycle_s: Mapped[float] = mapped_column(Float)
+    active_cavities: Mapped[int] = mapped_column(Integer)
+    target_good: Mapped[int] = mapped_column(Integer)
+    machine: Mapped[Machine] = relationship(lazy="joined")
+
+
+class StateObservation(Base):
+    __tablename__ = "state_observations"
+    __table_args__ = (UniqueConstraint("shift_id", "record_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    record_id: Mapped[str] = mapped_column(String(64))
+    start: Mapped[datetime] = mapped_column(UTCDateTime)
+    end: Mapped[datetime] = mapped_column(UTCDateTime)
+    state: Mapped[str] = mapped_column(String(16))
+
+
+class Cycle(Base):
+    __tablename__ = "cycles"
+    __table_args__ = (UniqueConstraint("shift_id", "cycle_no"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    cycle_no: Mapped[int] = mapped_column(Integer)
+    end: Mapped[datetime] = mapped_column(UTCDateTime)
+    duration_s: Mapped[float] = mapped_column(Float)
+    produced: Mapped[int] = mapped_column(Integer)
+
+
+class ControllerMessage(Base):
+    __tablename__ = "controller_messages"
+    __table_args__ = (UniqueConstraint("shift_id", "record_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    record_id: Mapped[str] = mapped_column(String(64))
+    time: Mapped[datetime] = mapped_column(UTCDateTime)
+    message: Mapped[str] = mapped_column(Text)
+
+
+class MasterNote(Base):
+    __tablename__ = "master_notes"
+    __table_args__ = (UniqueConstraint("shift_id", "record_id", "revision"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    record_id: Mapped[str] = mapped_column(String(64))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    start: Mapped[datetime] = mapped_column(UTCDateTime)
+    end: Mapped[datetime] = mapped_column(UTCDateTime)
+    comment: Mapped[str] = mapped_column(Text)
+    origin: Mapped[str] = mapped_column(String(16), default="import")  # import / user
+    author_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class QualitySummary(Base):
+    __tablename__ = "quality_summaries"
+    __table_args__ = (UniqueConstraint("shift_id", "revision"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    scope: Mapped[str] = mapped_column(String(32))
+    produced: Mapped[int] = mapped_column(Integer)
+    rejected: Mapped[int] = mapped_column(Integer)
+
+
+class PlannedBreak(Base):
+    __tablename__ = "planned_breaks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    start: Mapped[datetime] = mapped_column(UTCDateTime)
+    end: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+# ---------------------------------------------------------------- разбор
+
+
+class StopEvent(Base):
+    __tablename__ = "stop_events"
+    __table_args__ = (UniqueConstraint("shift_id", "state_record_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
+    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    state_record_id: Mapped[str] = mapped_column(String(64))
+    start: Mapped[datetime] = mapped_column(UTCDateTime)
+    end: Mapped[datetime] = mapped_column(UTCDateTime)
+    shift: Mapped[Shift] = relationship(lazy="joined")
+
+
+class CauseAssessment(Base):
+    __tablename__ = "cause_assessments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    event_id: Mapped[str] = mapped_column(ForeignKey("stop_events.id"))
+    status: Mapped[str] = mapped_column(String(32))  # running / proposed / needs_clarification / insufficient_evidence / error
+    category: Mapped[str | None] = mapped_column(String(32))
+    explanation: Mapped[str | None] = mapped_column(Text)
+    evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+    conflict: Mapped[bool | None] = mapped_column(Boolean)
+    provider: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(64))
+    served_model: Mapped[str | None] = mapped_column(String(64))
+    prompt_version: Mapped[str] = mapped_column(String(32))
+    input_hash: Mapped[str] = mapped_column(String(64))
+    input_record_ids: Mapped[list] = mapped_column(JSON, default=list)
+    raw_output: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    request_id: Mapped[str | None] = mapped_column(String(128))
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class MasterDecision(Base):
+    __tablename__ = "master_decisions"
+    __table_args__ = (
+        UniqueConstraint("event_id", "revision"),
+        UniqueConstraint("event_id", "author_user_id", "idempotency_key"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    event_id: Mapped[str] = mapped_column(ForeignKey("stop_events.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    category: Mapped[str] = mapped_column(String(32))
+    comment: Mapped[str | None] = mapped_column(Text)
+    based_on_assessment_id: Mapped[str | None] = mapped_column(ForeignKey("cause_assessments.id"))
+    author_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    author: Mapped[User] = relationship(lazy="joined")
