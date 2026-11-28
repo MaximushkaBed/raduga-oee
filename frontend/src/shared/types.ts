@@ -29,8 +29,23 @@ export interface ShiftSummary {
   pending_events: number
 }
 
+export interface LiveMetrics {
+  as_of: string
+  planned_elapsed_seconds: number
+  unrecorded_seconds: number
+  produced_cycles: number
+  availability: number | null
+  performance: number | null
+  pace_units_per_hour: number | null
+  current_state: string | null
+  current_state_since: string | null
+  progress: number | null
+}
+
 export interface Metrics {
   complete: boolean
+  open: boolean
+  live: LiveMetrics | null
   incomplete_reasons: string[]
   diagnostics: string[]
   planned_seconds: number
@@ -72,7 +87,7 @@ export interface Episode {
   evidence_ids: string[]
 }
 
-export interface StateRow { record_id: string; start: string; end: string; state: string }
+export interface StateRow { record_id: string; start: string; end: string; state: string; open?: boolean }
 
 export interface Assessment {
   id: string
@@ -154,3 +169,33 @@ export interface Analysis {
 }
 
 export interface RawRecord { schema: string; record_key: string; filename: string; row: number; payload: Record<string, string>; batch_id: string }
+
+export interface RunInfo {
+  id: string
+  status: 'running' | 'paused' | 'completed' | 'failed'
+  speed: number
+  speeds: number[]
+  engine_version: string
+  virtual_start: string
+  virtual_end: string
+  virtual_now: string
+  progress: number
+  events_delivered: number
+  events_total: number
+  source: { slug: string; title: string }
+  template: { shift_id: string; shift: string; machine: string; source: string }
+  replay_shift_id: string | null
+  owner: string
+  can_control: boolean
+  created_at: string
+  finished_at: string | null
+  error: string | null
+  counts?: Record<string, number>
+  feed?: { seq: number; type: string; title: string; text: string; available_at: string; record_id?: string }[]
+  last_cycle?: { no: number; end: string; duration_s: number; produced: number } | null
+  comparison?: {
+    keys: Record<string, { replay: number | null; template: number | null }>
+    stop_events: { replay: number; template: number }
+    identical: boolean
+  }
+}

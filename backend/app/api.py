@@ -4,8 +4,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTT
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
-from . import ingestion, services
+from . import emulator, ingestion, services, streaming
 from . import models as m
 from .auth import COOKIE, OrgContext, create_session, current_user, drop_session, org_context, role_titles, verify_password
 from .config import get_settings
@@ -54,8 +55,10 @@ def me(user: m.User = Depends(current_user), db: Session = Depends(get_db)):
 
 @router.get("/organizations/{org_slug}/capabilities")
 def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    perms = ["production.read", "evidence.read", "ai.ask", "decisions.confirm", "decisions.propose", "notes.create", "sources.import", "sources.raw.read", "sources.metadata.read"]
-    sources = db.scalars(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id)).all()
+    perms = ["production.read", "evidence.read", "ai.ask", "decisions.confirm", "decisions.propose", "notes.create", "sources.import", "sources.raw.read",
+             "sources.metadata.read", "scenarios.read", "runs.control_own"]
+    order = {"import": 0, "stream": 1, "replay": 2}
+    sources = sorted(db.scalars(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id)).all(), key=lambda s: (order.get(s.kind, 9), s.slug))
     return {
         "organization": {"slug": ctx.org.slug, "title": ctx.org.title},
         "roles": sorted(ctx.roles),
@@ -204,3 +207,77 @@ def import_commit(batch_id: str, ctx: OrgContext = Depends(org_context), db: Ses
     except ingestion.ImportError_ as e:
         raise HTTPException(409, {"code": "import_rejected", "message": "Пакет не принят: есть ошибки или конфликты.", "details": str(e)}) from None
     return {"batch_id": batch.id, "status": "committed", "report": report}
+
+
+# ---------------------------------------------------------------- эмулятор ТПА
+
+
+class RunIn(BaseModel):
+    template_shift_id: str
+    speed: float = 600
+
+
+class CommandIn(BaseModel):
+    action: str
+    speed: float | None = None
+
+
+@router.post("/organizations/{org_slug}/runs", status_code=201)
+def create_run(body: RunIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    tpl = services.get_shift(db, ctx, body.template_shift_id)
+    ctx.require("runs.control_own", tpl.machine.external_id)
+    run = emulator.create_run(db, ctx.org, tpl, body.speed, ctx.user.id)
+    return services.run_dict(db, ctx, run)
+
+
+@router.get("/organizations/{org_slug}/runs")
+def list_runs(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    if not ctx.can_any("scenarios.read"):
+        raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к сценариям."})
+    out = []
+    for run in db.scalars(select(m.SimulationRun).where(m.SimulationRun.organization_id == ctx.org.id).order_by(m.SimulationRun.created_at.desc())):
+        tpl = db.get(m.Shift, run.template_shift_id)
+        if ctx.can("scenarios.read", tpl.machine.external_id):
+            out.append(services.run_dict(db, ctx, run, with_feed=False))
+    return {"data": out}
+
+
+@router.get("/organizations/{org_slug}/runs/{run_id}")
+def get_run(run_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return services.run_dict(db, ctx, services.get_run(db, ctx, run_id))
+
+
+@router.post("/organizations/{org_slug}/runs/{run_id}/commands")
+def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    run = services.get_run(db, ctx, run_id)
+    tpl = db.get(m.Shift, run.template_shift_id)
+    if run.created_by != ctx.user.id or not ctx.can("runs.control_own", tpl.machine.external_id):
+        raise HTTPException(403, {"code": "forbidden", "message": "Управлять прогоном может только его владелец."})
+    try:
+        emulator.command(db, run, body.action, body.speed)
+    except StaleDataError:
+        db.rollback()
+        raise HTTPException(409, {"code": "version_conflict", "message": "Прогон изменился. Повторите команду."}) from None
+    return services.run_dict(db, ctx, db.get(m.SimulationRun, run_id))
+
+
+class StreamIn(BaseModel):
+    events: list[dict]
+
+
+@router.post("/organizations/{org_slug}/streams/{source}/events")
+def stream_events(source: str, body: StreamIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Вход для внешнего потока событий станка (формат строк как в CSV + state_change/shift_end)."""
+    src = services.get_source(db, ctx, source)
+    if src.kind != "stream":
+        raise HTTPException(409, {"code": "source_not_stream", "message": "Этот источник не принимает поток событий."})
+    for ev in body.events:
+        mx = (ev.get("row") or {}).get("machine_id")
+        ctx.require("sources.import", mx)
+    try:
+        stats = streaming.ingest_events(db, ctx.org, src, body.events)
+        db.commit()
+    except streaming.StreamError as e:
+        db.rollback()
+        raise HTTPException(422, {"code": "event_rejected", "message": "Событие отклонено.", "details": e.as_dict()}) from None
+    return stats

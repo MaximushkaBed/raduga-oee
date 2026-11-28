@@ -18,7 +18,8 @@ EXPECTED = json.loads((Path(__file__).resolve().parents[2] / "spec" / "contracts
 def _shift(external_id: str):
     s = dbmod.session_factory()()
     org = s.scalar(select(m.Organization).where(m.Organization.slug == "raduga-demo"))
-    sh = s.scalar(select(m.Shift).where(m.Shift.organization_id == org.id, m.Shift.external_id == external_id))
+    src = s.scalar(select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01"))
+    sh = s.scalar(select(m.Shift).where(m.Shift.source_id == src.id, m.Shift.external_id == external_id))
     return s, sh
 
 

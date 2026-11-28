@@ -11,6 +11,7 @@ sys.path.insert(0, str(BACKEND))
 _tmp = tempfile.mkdtemp(prefix="raduga-test-")
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", f"sqlite:///{Path(_tmp, 'test.db').as_posix()}")
 os.environ["AI_PROVIDER"] = "disabled"
+os.environ["REPLAY_ENGINE"] = "off"  # в тестах часы двигаются детерминированно вручную
 os.environ["DEMO_PASSWORD"] = "test-password-123"
 
 from alembic import command  # noqa: E402

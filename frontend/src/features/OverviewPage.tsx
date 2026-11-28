@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
-import { CATEGORY_TITLES, date, int, minutes, pct, range } from '../shared/format'
+import { CATEGORY_TITLES, date, int, minutes, pct, range, timeSec } from '../shared/format'
 import { IconArrow, IconChevron, IconSpark } from '../shared/icons'
 import type { Analysis, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
@@ -35,7 +35,14 @@ export function OverviewPage() {
   const tab = (search.get('tab') as Tab) || 'cycles'
   const [episode, setEpisode] = useState<number | null>(search.get('episode') ? Number(search.get('episode')) : null)
   const [showFormula, setShowFormula] = useState(false)
-  const { data: a, error } = useAsync(() => api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)), [org, shiftId])
+  const { data: a, error, reload } = useAsync(() => api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)), [org, shiftId])
+  const isOpen = a?.status === 'open'
+  useEffect(() => {
+    // идущая смена (эмулятор или поток): обновляем по мере поступления событий
+    if (!isOpen) return
+    const t = setInterval(() => void reload(true), 2000)
+    return () => clearInterval(t)
+  }, [isOpen, reload])
 
   useEffect(() => setEpisode(search.get('episode') ? Number(search.get('episode')) : null), [shiftId, search])
 
@@ -71,7 +78,13 @@ export function OverviewPage() {
         <ShiftPicker org={org!} source={source} current={a.context} onPick={(id) => navigate(`/shifts/${id}${qs({ source })}`)} />
       </div>
 
-      {!mt.complete && (
+      {mt.open && mt.live && (
+        <div className="alert alert-info" role="status">
+          <strong>Смена идёт.</strong> Данные на {timeSec(mt.live.as_of)} ({a.context.source_title}); показатели за прошедшую часть: доступность{' '}
+          {pct(mt.live.availability, 1)}, производительность {pct(mt.live.performance, 1)}. Брак, OEE и выполнение задания станут известны в конце смены.
+        </div>
+      )}
+      {!mt.complete && !mt.open && (
         <div className="alert alert-warn" role="status">
           <strong>Неполные данные.</strong>{' '}
           {mt.no_signal_seconds > 0 && <>Нет связи {minutes(mt.no_signal_seconds)}, покрытие {pct(mt.coverage, 1)}. </>}

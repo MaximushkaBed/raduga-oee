@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,8 +11,18 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import router
 from .config import get_settings
+from .emulator import engine
 
-app = FastAPI(title="Радуга OEE", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if os.environ.get("REPLAY_ENGINE", "on") != "off":
+        engine.start()  # продвигает прогоны эмулятора в фоне; состояние в БД, после рестарта продолжит
+    yield
+    engine.stop()
+
+
+app = FastAPI(title="Радуга OEE", version="0.2.0", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
 app.include_router(router)
 
 

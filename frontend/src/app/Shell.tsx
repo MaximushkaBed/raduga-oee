@@ -26,7 +26,7 @@ const MAIN: NavItem[] = [
   { to: '/shifts', label: 'Смены', icon: <IconCalendar />, needs: 'production.read' },
   { to: '/events', label: 'События', icon: <IconBell />, needs: 'production.read' },
   { to: '/forecast', label: 'Прогноз', icon: <IconTrend />, soon: 'Прогноз появится на этапе симуляции' },
-  { to: '/scenarios', label: 'Сценарии', icon: <IconLayers />, soon: 'Сценарии появятся на этапе симуляции' },
+  { to: '/scenarios', label: 'Сценарии', icon: <IconLayers />, needs: 'scenarios.read' },
 ]
 const BOTTOM: NavItem[] = [
   { to: '/sources', label: 'Источники', icon: <IconDatabase />, needs: 'sources.metadata.read' },

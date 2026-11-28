@@ -23,7 +23,7 @@ class Interval:
 class StateIn:
     record_id: str
     start: datetime
-    end: datetime
+    end: datetime | None  # None — состояние продолжается на момент as_of
     state: str
 
 
@@ -54,6 +54,19 @@ class ShiftIn:
     breaks: list[Interval]
     quality: QualityIn | None
     cycles: list[CycleIn] = field(default_factory=list)
+    as_of: datetime | None = None  # момент доступной истории для идущей смены (виртуальные часы эмулятора)
+
+    @property
+    def is_open(self) -> bool:
+        return any(st.end is None for st in self.states) or (self.as_of is not None and self.as_of < self.end)
+
+    @property
+    def horizon(self) -> datetime:
+        """Граница известного: as_of для идущей смены, иначе конец смены."""
+        if self.as_of is not None:
+            return min(self.as_of, self.end)
+        ends = [st.end for st in self.states if st.end is not None]
+        return self.end if not any(st.end is None for st in self.states) else max(ends + [st.start for st in self.states])
 
 
 def _clip(a: Interval, w: Interval) -> Interval | None:
@@ -94,15 +107,18 @@ def _subtract(iv: Interval, holes: list[Interval]) -> list[Interval]:
 
 
 def state_seconds(shift: ShiftIn) -> dict[str, float]:
-    """Секунды каждого состояния в плановом времени (окно смены без согласованных перерывов)."""
-    window = Interval(shift.start, shift.end)
+    """Секунды каждого состояния в плановом времени (окно смены без согласованных перерывов).
+
+    Продолжающееся состояние учитывается до границы известного (as_of), будущее не домысливается.
+    """
+    window = Interval(shift.start, shift.horizon)
     out: dict[str, float] = {}
     for kind in ("RUN", "STOP", "NO_SIGNAL", "BREAK"):
         pieces: list[Interval] = []
         for st in shift.states:
             if st.state != kind:
                 continue
-            clipped = _clip(Interval(st.start, st.end), window)
+            clipped = _clip(Interval(st.start, st.end or shift.horizon), window)
             if clipped is None:
                 continue
             if kind == "BREAK":
@@ -130,6 +146,10 @@ def compute(shift: ShiftIn) -> dict:
     good = (q.produced - q.rejected) if q else None
 
     reasons: list[str] = []
+    live = None
+    if shift.is_open:
+        reasons.append("shift_open")
+        live = _live(shift, secs, per_unit)
     if t_unknown > 0:
         reasons.append("no_signal")
     if q is None:
@@ -170,6 +190,8 @@ def compute(shift: ShiftIn) -> dict:
 
     return {
         "complete": complete,
+        "open": shift.is_open,
+        "live": live,
         "incomplete_reasons": reasons,
         "diagnostics": diagnostics,
         "planned_seconds": t_plan,
@@ -195,6 +217,27 @@ def compute(shift: ShiftIn) -> dict:
         "shortfall": shortfall,
         "overrun": overrun,
         "losses": losses,
+    }
+
+
+def _live(shift: ShiftIn, secs: dict[str, float], per_unit: float) -> dict:
+    """Показатели идущей смены на границе известного: только прошедшая часть, без будущего и без брака."""
+    horizon = shift.horizon
+    elapsed = _union_seconds(_subtract(Interval(shift.start, horizon), shift.breaks)) if horizon > shift.start else 0.0
+    known = secs["RUN"] + secs["STOP"] + secs["NO_SIGNAL"]
+    produced = sum(c.produced for c in shift.cycles)
+    current = next((st for st in shift.states if st.end is None), None)
+    return {
+        "as_of": horizon,
+        "planned_elapsed_seconds": elapsed,
+        "unrecorded_seconds": max(elapsed - known, 0.0),
+        "produced_cycles": produced,
+        "availability": _ratio(secs["RUN"], elapsed),
+        "performance": _ratio(produced * per_unit, secs["RUN"]) if secs["RUN"] > 0 else None,
+        "pace_units_per_hour": _ratio(produced * 3600, secs["RUN"]) if secs["RUN"] > 0 else None,
+        "current_state": current.state if current else None,
+        "current_state_since": current.start if current else None,
+        "progress": _ratio(elapsed, shift.planned_seconds),
     }
 
 

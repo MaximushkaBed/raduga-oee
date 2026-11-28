@@ -19,7 +19,8 @@ def _ctx():
 
 
 def _count(s, model, org):
-    return s.scalar(select(func.count()).select_from(model).join(m.Shift, model.shift_id == m.Shift.id).where(m.Shift.organization_id == org.id))
+    src = s.scalar(select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01"))
+    return s.scalar(select(func.count()).select_from(model).join(m.Shift, model.shift_id == m.Shift.id).where(m.Shift.source_id == src.id))
 
 
 def test_full_source_counts():

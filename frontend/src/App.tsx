@@ -6,6 +6,7 @@ import { OverviewPage, OverviewRedirect } from './features/OverviewPage'
 import { EventsIndex, EventsPage } from './features/EventsPage'
 import { ShiftsPage } from './features/ShiftsPage'
 import { SourcesPage } from './features/SourcesPage'
+import { RunPage, ScenariosPage } from './features/EmulatorPage'
 import { Shell } from './app/Shell'
 import { Empty, Loading } from './features/common'
 
@@ -37,6 +38,8 @@ export default function App() {
       <Route path="/shifts/:shiftId" element={<RequireAuth><OverviewPage /></RequireAuth>} />
       <Route path="/events" element={<RequireAuth><EventsIndex /></RequireAuth>} />
       <Route path="/events/:eventId" element={<RequireAuth><EventsPage /></RequireAuth>} />
+      <Route path="/scenarios" element={<RequireAuth><ScenariosPage /></RequireAuth>} />
+      <Route path="/scenarios/runs/:runId" element={<RequireAuth><RunPage /></RequireAuth>} />
       <Route path="/sources" element={<RequireAuth><SourcesPage /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><Shell crumbs={[]}><Empty title="Страница не найдена" text="Проверьте адрес или вернитесь к обзору." /></Shell></RequireAuth>} />
     </Routes>

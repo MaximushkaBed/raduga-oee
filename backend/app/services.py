@@ -58,6 +58,20 @@ def latest_quality(db: Session, shift: m.Shift) -> m.QualitySummary | None:
     return db.scalar(select(m.QualitySummary).where(m.QualitySummary.shift_id == shift.id).order_by(m.QualitySummary.revision.desc()).limit(1))
 
 
+def source_clock(db: Session, source_id: str) -> datetime | None:
+    """Граница доступной истории источника: виртуальные часы прогона эмулятора; для импорта — нет границы."""
+    run = db.scalar(select(m.SimulationRun).where(m.SimulationRun.source_id == source_id))
+    return run.virtual_now if run else None
+
+
+def state_rows(states, horizon: datetime) -> list[dict]:
+    """Продолжающееся состояние отображается до границы известного и помечается open."""
+    return [
+        {"record_id": s.record_id, "start": iso(s.start), "end": iso(s.end or max(horizon, s.start)), "state": s.state, "open": s.end is None}
+        for s in states
+    ]
+
+
 def shift_input(db: Session, shift: m.Shift, with_cycles: bool = True) -> metrics.ShiftIn:
     states = db.scalars(select(m.StateObservation).where(m.StateObservation.shift_id == shift.id).order_by(m.StateObservation.start)).all()
     breaks = db.scalars(select(m.PlannedBreak).where(m.PlannedBreak.shift_id == shift.id)).all()
@@ -79,6 +93,7 @@ def shift_input(db: Session, shift: m.Shift, with_cycles: bool = True) -> metric
         breaks=[metrics.Interval(b.start, b.end) for b in breaks],
         quality=metrics.QualityIn(q.scope, q.produced, q.rejected) if q else None,
         cycles=cycles,
+        as_of=source_clock(db, shift.source_id),
     )
 
 
@@ -94,6 +109,7 @@ def shift_summary(db: Session, shift: m.Shift, source: m.DataSource) -> dict:
         "end": iso(shift.end),
         "date": shift.start.astimezone(_tz()).date().isoformat(),
         "complete": calc["complete"],
+        "open": calc["open"],
         "incomplete_reasons": calc["incomplete_reasons"],
         "good": calc["good"],
         "target_good": shift.target_good,
@@ -140,11 +156,11 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: m.Shift) -> dict:
             "timezone": get_settings().display_tz,
         },
         "as_of": iso(utcnow()),
-        "status": "completed" if shift.end <= utcnow() else "open",
-        "metrics": calc,
+        "status": "open" if inp.is_open else "completed",
+        "metrics": {**calc, "live": _live_iso(calc["live"])},
         "basis": basis(calc),
         "episodes": [{**ep, "start": iso(ep["start"]), "end": iso(ep["end"]), "evidence_ids": interval_evidence_ids(db, shift, ep["start"], ep["end"])} for ep in episodes],
-        "states": [{"record_id": s.record_id, "start": iso(s.start), "end": iso(s.end), "state": s.state} for s in inp.states],
+        "states": state_rows(inp.states, inp.horizon),
         "breaks": [{"start": iso(b.start), "end": iso(b.end)} for b in inp.breaks],
         "cycles": [{"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced} for c in inp.cycles],
         "events": events,
@@ -166,6 +182,12 @@ def interval_evidence_ids(db: Session, shift: m.Shift, start: datetime, end: dat
         select(m.MasterNote.record_id).where(m.MasterNote.shift_id == shift.id, m.MasterNote.start < end, m.MasterNote.end > start).distinct()
     ).all()
     return [*msgs, *notes]
+
+
+def _live_iso(live: dict | None) -> dict | None:
+    if live is None:
+        return None
+    return {**live, "as_of": iso(live["as_of"]), "current_state_since": iso(live["current_state_since"])}
 
 
 def basis(c: dict) -> dict | None:
@@ -346,7 +368,7 @@ def event_detail(db: Session, ctx: OrgContext, e: m.StopEvent) -> dict:
         "source": db.get(m.DataSource, e.source_id).slug,
         "product": e.shift.product,
         "evidence": evidence_for(db, e),
-        "states": [{"record_id": s.record_id, "start": iso(s.start), "end": iso(s.end), "state": s.state} for s in states],
+        "states": state_rows(states, source_clock(db, e.source_id) or e.shift.end),
         "decision_history": [decision_dict(d) for d in history],
         "assessment_history": [assessment_dict(db, a, e) for a in assessments],
         "version": history[-1].revision if history else 0,
@@ -471,3 +493,105 @@ def decision_response(db: Session, ctx: OrgContext, e: m.StopEvent, replayed: bo
         "downtime_by_category_seconds": cats,
         "invariants": {"stop_seconds": calc["stop_seconds"], "oee": calc["oee"]},
     }
+
+
+# ---------------------------------------------------------------- прогоны эмулятора
+
+FEED_TITLES = {
+    "shifts": "Смена открыта, задание получено",
+    "planned_breaks": "График перерыва",
+    "state_changes": "Состояние станка",
+    "messages": "Сообщение станка",
+    "notes": "Запись мастера",
+    "quality": "Сводка ОТК за смену",
+    "shift_end": "Смена закрыта",
+}
+STATE_RU = {"RUN": "работа", "STOP": "остановка", "BREAK": "перерыв", "NO_SIGNAL": "нет связи"}
+
+
+def _feed_text(r: m.RawRecord) -> str:
+    p = r.payload
+    if r.schema == "shifts":
+        return f"{p['product']}, задание {p['target_good']} годных, цикл {p['ideal_cycle_s']} с × {p['active_cavities']} гнезда"
+    if r.schema == "state_changes":
+        return f"→ {STATE_RU.get(p['state'], p['state'])} ({p['record_id']})"
+    if r.schema in ("messages",):
+        return p["message"]
+    if r.schema == "notes":
+        return p["comment"]
+    if r.schema == "quality":
+        return f"произведено {p['produced']}, брак {p['rejected']}"
+    if r.schema == "planned_breaks":
+        return f"{p['start'][11:16]}–{p['end'][11:16]}"
+    return ""
+
+
+def get_run(db: Session, ctx: OrgContext, run_id: str) -> m.SimulationRun:
+    run = db.get(m.SimulationRun, run_id)
+    if run is None or run.organization_id != ctx.org.id:
+        raise not_found("Прогон не найден.")
+    tpl = db.get(m.Shift, run.template_shift_id)
+    if not ctx.can("scenarios.read", tpl.machine.external_id):
+        raise not_found("Прогон не найден.")
+    return run
+
+
+def run_dict(db: Session, ctx: OrgContext, run: m.SimulationRun, with_feed: bool = True) -> dict:
+    from .emulator import SPEEDS
+
+    tpl = db.get(m.Shift, run.template_shift_id)
+    src = db.get(m.DataSource, run.source_id)
+    replay_shift = db.scalar(select(m.Shift).where(m.Shift.source_id == src.id))
+    total = (run.virtual_end - run.virtual_start).total_seconds()
+    out = {
+        "id": run.id,
+        "status": run.status,
+        "speed": run.speed,
+        "speeds": list(SPEEDS),
+        "engine_version": run.engine_version,
+        "virtual_start": iso(run.virtual_start),
+        "virtual_end": iso(run.virtual_end),
+        "virtual_now": iso(run.virtual_now),
+        "progress": (run.virtual_now - run.virtual_start).total_seconds() / total if total else 1.0,
+        "events_delivered": run.cursor,
+        "events_total": run.events_total,
+        "source": {"slug": src.slug, "title": src.title},
+        "template": {"shift_id": tpl.id, "shift": tpl.external_id, "machine": tpl.machine.external_id, "source": db.get(m.DataSource, tpl.source_id).slug},
+        "replay_shift_id": replay_shift.id if replay_shift else None,
+        "owner": db.get(m.User, run.created_by).display_name,
+        "can_control": run.created_by == ctx.user.id and ctx.can("runs.control_own", tpl.machine.external_id),
+        "created_at": iso(run.created_at),
+        "finished_at": iso(run.finished_at),
+        "error": run.error,
+    }
+    if with_feed:
+        counts = dict(
+            db.execute(select(m.RawRecord.schema, func.count()).where(m.RawRecord.source_id == src.id).group_by(m.RawRecord.schema)).all()
+        )
+        rows = db.scalars(
+            select(m.RawRecord).where(m.RawRecord.source_id == src.id, m.RawRecord.schema != "cycles").order_by(m.RawRecord.seq.desc()).limit(40)
+        ).all()
+        last_cycle = db.scalar(select(m.RawRecord).where(m.RawRecord.source_id == src.id, m.RawRecord.schema == "cycles").order_by(m.RawRecord.seq.desc()).limit(1))
+        out["counts"] = counts
+        out["feed"] = [
+            {"seq": r.seq, "type": r.schema, "title": FEED_TITLES.get(r.schema, r.schema), "text": _feed_text(r), "available_at": iso(r.available_at), "record_id": r.payload.get("record_id")}
+            for r in rows
+        ]
+        out["last_cycle"] = (
+            {"no": int(last_cycle.payload["cycle_no"]), "end": last_cycle.payload["end"], "duration_s": float(last_cycle.payload["duration_s"]), "produced": int(last_cycle.payload["produced"])}
+            if last_cycle
+            else None
+        )
+        if run.status == "completed" and replay_shift is not None:
+            a = metrics.compute(shift_input(db, replay_shift))
+            b = metrics.compute(shift_input(db, tpl))
+            keys = ("produced", "rejected", "good", "run_seconds", "stop_seconds", "availability", "performance", "quality", "oee", "shortfall")
+            out["comparison"] = {
+                "keys": {k: {"replay": a[k], "template": b[k]} for k in keys},
+                "stop_events": {
+                    "replay": len(shift_events(db, replay_shift)),
+                    "template": len(shift_events(db, tpl)),
+                },
+                "identical": all(a[k] == b[k] for k in keys),
+            }
+    return out

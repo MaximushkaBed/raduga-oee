@@ -129,13 +129,17 @@ class RawRecord(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
-    batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id"))
+    batch_id: Mapped[str | None] = mapped_column(ForeignKey("import_batches.id"), nullable=True)  # None — потоковое событие
     schema: Mapped[str] = mapped_column(String(32))
     record_key: Mapped[str] = mapped_column(String(256))
     filename: Mapped[str] = mapped_column(String(256))
     row_number: Mapped[int] = mapped_column(Integer)
     payload: Mapped[dict] = mapped_column(JSON)
     payload_hash: Mapped[str] = mapped_column(String(64))
+    # Три времени из architecture.md: событие в payload, доступность сведений и фактическая запись на сервер.
+    available_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    ingested_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, default=utcnow)
+    seq: Mapped[int | None] = mapped_column(Integer, nullable=True)  # порядок поступления в потоке
 
 
 # ---------------------------------------------------------------- наблюдения
@@ -166,7 +170,8 @@ class StateObservation(Base):
     shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
     record_id: Mapped[str] = mapped_column(String(64))
     start: Mapped[datetime] = mapped_column(UTCDateTime)
-    end: Mapped[datetime] = mapped_column(UTCDateTime)
+    # None — состояние ещё продолжается (поток событий): конец станет известен при смене состояния.
+    end: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     state: Mapped[str] = mapped_column(String(16))
 
 
@@ -281,3 +286,34 @@ class MasterDecision(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     author: Mapped[User] = relationship(lazy="joined")
+
+
+# ---------------------------------------------------------------- эмулятор
+
+
+class SimulationRun(Base):
+    """Прогон эмулятора: воспроизведение смены-шаблона в отдельный источник по виртуальным часам."""
+
+    __tablename__ = "simulation_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"), unique=True)
+    template_shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
+    kind: Mapped[str] = mapped_column(String(16), default="replay")
+    engine_version: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))  # running / paused / completed / failed
+    speed: Mapped[float] = mapped_column(Float)
+    virtual_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    virtual_end: Mapped[datetime] = mapped_column(UTCDateTime)
+    virtual_now: Mapped[datetime] = mapped_column(UTCDateTime)
+    cursor: Mapped[int] = mapped_column(Integer, default=0)
+    events_total: Mapped[int] = mapped_column(Integer)
+    last_wall: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    error: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    # Оптимистическая блокировка: команда пользователя и фоновый тик не перетирают друг друга.
+    __mapper_args__ = {"version_id_col": revision}

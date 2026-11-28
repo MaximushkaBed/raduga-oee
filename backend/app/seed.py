@@ -44,6 +44,7 @@ def seed_demo(password: str) -> m.Organization:
         for mx in spec["area"]["machines"]:
             _get_or_create(db, m.Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx})
         _get_or_create(db, m.DataSource, organization_id=org.id, slug="training-01", defaults={"title": "Учебный набор", "kind": "import"})
+        _get_or_create(db, m.DataSource, organization_id=org.id, slug="stream-01", defaults={"title": "Поток со станка (HTTP)", "kind": "stream"})
         for acc in spec["accounts"]:
             user = db.scalar(select(m.User).where(m.User.username == acc["username"]))
             if user is None:

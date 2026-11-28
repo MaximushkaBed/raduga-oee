@@ -1,0 +1,168 @@
+"""Поток событий от станка: события приходят по одному в порядке возникновения.
+
+Формат строк тот же, что в участнических CSV, плюс два потоковых типа:
+- state_change — станок перешёл в состояние (record_id, start, state); предыдущее состояние закрывается этим моментом;
+- shift_end — смена закончилась (end); закрывается последнее открытое состояние.
+
+Повтор события с тем же ключом и содержимым не создаёт дубля; тот же ключ с иным содержимым — конфликт.
+Используется эмулятором ТПА и HTTP-входом для внешних источников.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import ingestion
+from . import models as m
+from .db import utcnow
+
+STREAM_TYPES = {
+    "shift": "shifts",
+    "planned_break": "planned_breaks",
+    "state_change": "state_changes",
+    "cycle": "cycles",
+    "message": "messages",
+    "note": "notes",
+    "quality": "quality",
+    "shift_end": "shift_end",
+}
+KEYS = {
+    "shift": ("machine_id", "shift_id"),
+    "planned_break": ("machine_id", "shift_id", "start"),
+    "state_change": ("machine_id", "shift_id", "record_id"),
+    "cycle": ("machine_id", "shift_id", "cycle_no"),
+    "message": ("machine_id", "shift_id", "record_id"),
+    "note": ("machine_id", "shift_id", "record_id"),
+    "quality": ("machine_id", "shift_id"),
+    "shift_end": ("machine_id", "shift_id"),
+}
+
+
+class StreamError(Exception):
+    def __init__(self, index: int, code: str, field: str | None = None):
+        super().__init__(f"event {index}: {code}")
+        self.index, self.code, self.field = index, code, field
+
+    def as_dict(self):
+        return {"event": self.index, "code": self.code, "field": self.field}
+
+
+def _parse(etype: str, row: dict[str, str], index: int) -> dict:
+    if etype in ("shift", "planned_break", "cycle", "message", "note", "quality"):
+        an = ingestion.Analysis()
+        parsed = ingestion._parse_row(STREAM_TYPES[etype], row, an, "stream", index)
+        if parsed is None:
+            e = an.errors[0]
+            raise StreamError(index, e["code"], e["field"])
+        return parsed
+    out: dict = {}
+    try:
+        out["machine_id"] = row["machine_id"].strip()
+        out["shift_id"] = row["shift_id"].strip()
+        if etype == "state_change":
+            out["record_id"] = row["record_id"].strip()
+            out["state"] = row["state"].strip()
+            out["start"] = ingestion._parse_dt(row["start"])
+            if out["state"] not in ingestion.STATES:
+                raise StreamError(index, "unknown_state", "state")
+        else:
+            out["end"] = ingestion._parse_dt(row["end"])
+    except KeyError as k:
+        raise StreamError(index, "required", str(k).strip("'")) from None
+    except ValueError:
+        raise StreamError(index, "invalid_datetime") from None
+    return out
+
+
+def _stop_event(db: Session, org_id: str, source_id: str, st: m.StateObservation):
+    if st.state == "STOP" and st.end is not None:
+        db.add(m.StopEvent(organization_id=org_id, source_id=source_id, shift_id=st.shift_id, state_record_id=st.record_id, start=st.start, end=st.end))
+
+
+def _close_open_state(db: Session, org_id: str, source_id: str, shift_id: str, at: datetime, index: int):
+    open_state = db.scalar(select(m.StateObservation).where(m.StateObservation.shift_id == shift_id, m.StateObservation.end.is_(None)))
+    if open_state is None:
+        return
+    if at < open_state.start:
+        raise StreamError(index, "state_out_of_order", "start")
+    open_state.end = at
+    db.flush()
+    _stop_event(db, org_id, source_id, open_state)
+
+
+def ingest_events(db: Session, org: m.Organization, source: m.DataSource, events: list[dict], available_at: list[datetime] | None = None) -> dict:
+    """Принимает пачку событий атомарно (вызывающий делает commit). Возвращает счётчики."""
+    machines = {mc.external_id: mc for mc in db.scalars(select(m.Machine).where(m.Machine.organization_id == org.id))}
+    seq = db.scalar(select(func.max(m.RawRecord.seq)).where(m.RawRecord.source_id == source.id)) or 0
+    stats = {"accepted": 0, "duplicate": 0}
+    now = utcnow()
+    for i, ev in enumerate(events):
+        etype, row = ev.get("type"), ev.get("row")
+        if etype not in STREAM_TYPES or not isinstance(row, dict):
+            raise StreamError(i, "unknown_event_type", "type")
+        row = {k: str(v) for k, v in row.items()}
+        p = _parse(etype, row, i)
+        if p["machine_id"] not in machines:
+            raise StreamError(i, "unknown_machine", "machine_id")
+        key = "|".join(row[f].strip() for f in KEYS[etype])
+        payload_hash = ingestion.sha256(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+        prev = db.scalar(
+            select(m.RawRecord).where(
+                m.RawRecord.organization_id == org.id, m.RawRecord.source_id == source.id, m.RawRecord.schema == STREAM_TYPES[etype], m.RawRecord.record_key == key
+            )
+        )
+        if prev is not None:
+            if prev.payload_hash != payload_hash:
+                raise StreamError(i, "conflict_existing_key")
+            stats["duplicate"] += 1
+            continue
+
+        shift = db.scalar(
+            select(m.Shift).where(
+                m.Shift.source_id == source.id, m.Shift.machine_id == machines[p["machine_id"]].id, m.Shift.external_id == p["shift_id"]
+            )
+        )
+        if etype == "shift":
+            if shift is not None:
+                raise StreamError(i, "conflict_existing_key")
+            shift = m.Shift(
+                organization_id=org.id, source_id=source.id, machine_id=machines[p["machine_id"]].id, external_id=p["shift_id"], product=p["product"],
+                start=p["start"], end=p["end"], planned_seconds=p["planned_seconds"], ideal_cycle_s=p["ideal_cycle_s"],
+                active_cavities=p["active_cavities"], target_good=p["target_good"],
+            )
+            db.add(shift)
+            db.flush()
+        elif shift is None:
+            raise StreamError(i, "unknown_shift", "shift_id")
+        elif etype == "planned_break":
+            db.add(m.PlannedBreak(shift_id=shift.id, start=p["start"], end=p["end"]))
+        elif etype == "state_change":
+            if not (shift.start <= p["start"] < shift.end):
+                raise StreamError(i, "outside_shift_window", "start")
+            _close_open_state(db, org.id, source.id, shift.id, p["start"], i)
+            db.add(m.StateObservation(shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=None, state=p["state"]))
+        elif etype == "cycle":
+            db.add(m.Cycle(shift_id=shift.id, cycle_no=p["cycle_no"], end=p["end"], duration_s=p["duration_s"], produced=p["produced"]))
+        elif etype == "message":
+            db.add(m.ControllerMessage(shift_id=shift.id, record_id=p["record_id"], time=p["time"], message=p["message"]))
+        elif etype == "note":
+            db.add(m.MasterNote(shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=p["end"], comment=p["comment"], origin="import"))
+        elif etype == "quality":
+            db.add(m.QualitySummary(shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]))
+        elif etype == "shift_end":
+            _close_open_state(db, org.id, source.id, shift.id, p["end"], i)
+
+        seq += 1
+        db.add(
+            m.RawRecord(
+                organization_id=org.id, source_id=source.id, batch_id=None, schema=STREAM_TYPES[etype], record_key=key, filename="stream",
+                row_number=seq, payload=row, payload_hash=payload_hash, available_at=(available_at[i] if available_at else now), ingested_at=now, seq=seq,
+            )
+        )
+        db.flush()
+        stats["accepted"] += 1
+    return stats
