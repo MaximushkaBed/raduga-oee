@@ -6,6 +6,9 @@ import { OverviewPage } from './features/OverviewPage'
 import { SummaryPage } from './features/SummaryPage'
 import { MembersPage } from './features/MembersPage'
 import { InvitePage } from './features/InvitePage'
+import { ScenarioNewPage } from './features/ScenarioNewPage'
+import { ForecastPage, ForecastsPage } from './features/ForecastPage'
+import { ComparePage } from './features/ComparePage'
 import { EventsIndex, EventsPage } from './features/EventsPage'
 import { ShiftsPage } from './features/ShiftsPage'
 import { SourcesPage } from './features/SourcesPage'
@@ -48,6 +51,10 @@ export default function App() {
       <Route path="/events" element={<RequireAuth><EventsIndex /></RequireAuth>} />
       <Route path="/events/:eventId" element={<RequireAuth><EventsPage /></RequireAuth>} />
       <Route path="/scenarios" element={<RequireAuth><ScenariosPage /></RequireAuth>} />
+      <Route path="/scenarios/new" element={<RequireAuth><ScenarioNewPage /></RequireAuth>} />
+      <Route path="/scenarios/compare" element={<RequireAuth><ComparePage /></RequireAuth>} />
+      <Route path="/forecasts" element={<RequireAuth><ForecastsPage /></RequireAuth>} />
+      <Route path="/forecasts/:forecastId" element={<RequireAuth><ForecastPage /></RequireAuth>} />
       <Route path="/scenarios/runs/:runId" element={<RequireAuth><RunPage /></RequireAuth>} />
       <Route path="/sources" element={<RequireAuth><SourcesPage /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><Shell crumbs={[]}><Empty title="Страница не найдена" text="Проверьте адрес или вернитесь к обзору." /></Shell></RequireAuth>} />

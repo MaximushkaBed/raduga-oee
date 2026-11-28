@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from . import emulator, ingestion, members, services, streaming
+from . import emulator, ingestion, members, scenarios, services, streaming
 from . import models as m
 from .auth import COOKIE, OrgContext, create_session, current_user, drop_session, org_context, role_titles, verify_password
 from .config import get_settings
@@ -58,7 +58,7 @@ def me(user: m.User = Depends(current_user), db: Session = Depends(get_db)):
 @router.get("/organizations/{org_slug}/capabilities")
 def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     perms = ["production.read", "evidence.read", "ai.ask", "decisions.confirm", "decisions.propose", "notes.create", "sources.import", "sources.raw.read",
-             "sources.metadata.read", "scenarios.read", "runs.control_own", "org.members.read", "org.members.invite"]
+             "sources.metadata.read", "scenarios.read", "scenarios.create", "runs.control_own", "org.members.read", "org.members.invite"]
     order = {"import": 0, "stream": 1, "replay": 2}
     sources = sorted(db.scalars(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id)).all(), key=lambda s: (order.get(s.kind, 9), s.slug))
     return {
@@ -70,11 +70,11 @@ def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(g
 
 
 @router.get("/organizations/{org_slug}/shifts")
-def shifts(source: str, machine: str | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def shifts(source: str, machine: str | None = None, until: datetime | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     if not ctx.can_any("production.read"):
         raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к производственным данным."})
     src = services.get_source(db, ctx, source)
-    return {"data": services.list_shifts(db, ctx, src, machine)}
+    return {"data": services.list_shifts(db, ctx, src, machine, until)}
 
 
 @router.get("/organizations/{org_slug}/shifts/{shift_id}/analysis")
@@ -238,8 +238,7 @@ def list_runs(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_
         raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к сценариям."})
     out = []
     for run in db.scalars(select(m.SimulationRun).where(m.SimulationRun.organization_id == ctx.org.id).order_by(m.SimulationRun.created_at.desc())):
-        tpl = db.get(m.Shift, run.template_shift_id)
-        if ctx.can("scenarios.read", tpl.machine.external_id):
+        if ctx.can("scenarios.read", services.run_machine(db, run)):
             out.append(services.run_dict(db, ctx, run, with_feed=False))
     return {"data": out}
 
@@ -252,8 +251,7 @@ def get_run(run_id: str, ctx: OrgContext = Depends(org_context), db: Session = D
 @router.post("/organizations/{org_slug}/runs/{run_id}/commands")
 def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     run = services.get_run(db, ctx, run_id)
-    tpl = db.get(m.Shift, run.template_shift_id)
-    if run.created_by != ctx.user.id or not ctx.can("runs.control_own", tpl.machine.external_id):
+    if run.created_by != ctx.user.id or not ctx.can("runs.control_own", services.run_machine(db, run)):
         raise HTTPException(403, {"code": "forbidden", "message": "Управлять прогоном может только его владелец."})
     try:
         emulator.command(db, run, body.action, body.speed)
@@ -419,3 +417,116 @@ def invitation_accept_new(body: AcceptNewIn, response: Response, db: Session = D
     user, token = members.accept_new_account(db, body.token, body.username, body.display_name, body.password)
     response.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=get_settings().cookie_secure, max_age=get_settings().session_days * 86400)
     return {"username": user.username}
+
+
+
+# ---------------------------------------------------------------- сценарии, прогоны по сценарию, прогнозы
+
+
+class DraftIn(BaseModel):
+    name: str = Field(max_length=120)
+    machine_id: str
+    duration_days: int = 21
+    schedule: str = "day"
+    description: str = Field(default="", max_length=2000)
+
+
+class DraftPatchIn(BaseModel):
+    expected_revision: int
+    name: str | None = Field(default=None, max_length=120)
+    duration_days: int | None = None
+    description: str | None = Field(default=None, max_length=2000)
+    schedule: dict | None = None
+    baseline: dict | None = None
+    effects: dict | None = None
+
+
+class ScenarioRunIn(BaseModel):
+    speed: float = 5000
+    seed: int | None = None
+    start_date: str | None = None
+
+
+class ComparisonIn(BaseModel):
+    shift_id: str
+    target_cycle_s: float | None = None
+
+
+def _draft_out(db, d):
+    return scenarios.draft_dict(db, d)
+
+
+@router.get("/organizations/{org_slug}/machines/{machine_id}/baseline")
+def machine_baseline(machine_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return scenarios.machine_baseline(db, ctx, machine_id)
+
+
+@router.post("/organizations/{org_slug}/scenario-drafts", status_code=201)
+def draft_create(body: DraftIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    d = scenarios.create_draft(db, ctx, body.name, body.machine_id, body.duration_days, body.schedule, body.description)
+    return _draft_out(db, d)
+
+
+@router.get("/organizations/{org_slug}/scenario-drafts/{draft_id}")
+def draft_get(draft_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return _draft_out(db, scenarios._draft(db, ctx, draft_id))
+
+
+@router.post("/organizations/{org_slug}/scenario-drafts/{draft_id}/generate")
+def draft_generate(draft_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return _draft_out(db, scenarios.generate(db, ctx, draft_id))
+
+
+@router.patch("/organizations/{org_slug}/scenario-drafts/{draft_id}")
+def draft_patch(draft_id: str, body: DraftPatchIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    changes = body.model_dump(exclude_none=True, exclude={"expected_revision"})
+    return _draft_out(db, scenarios.patch(db, ctx, draft_id, changes, body.expected_revision))
+
+
+@router.post("/organizations/{org_slug}/scenario-drafts/{draft_id}/publish", status_code=201)
+def draft_publish(draft_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    v = scenarios.publish(db, ctx, draft_id)
+    return {"version_id": v.id, "version": v.version}
+
+
+@router.get("/organizations/{org_slug}/scenarios")
+def scenario_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    if not ctx.can_any("scenarios.read"):
+        raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к сценариям."})
+    return {"data": scenarios.list_scenarios(db, ctx)}
+
+
+@router.post("/organizations/{org_slug}/scenarios/{version_id}/runs", status_code=201)
+def scenario_run(version_id: str, body: ScenarioRunIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    run = scenarios.start_run(db, ctx, version_id, body.speed, body.seed, body.start_date)
+    return services.run_dict(db, ctx, run)
+
+
+@router.get("/organizations/{org_slug}/runs/{run_id}/forecast-view")
+def run_forecast_view(run_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    run = services.get_run(db, ctx, run_id)
+    if run.kind != "scenario":
+        raise HTTPException(409, {"code": "not_scenario", "message": "Прогноз строится для прогонов по сценарию."})
+    return services.forecast_view(db, ctx, run)
+
+
+@router.get("/organizations/{org_slug}/forecasts")
+def forecasts_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    if not ctx.can_any("scenarios.read"):
+        raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к прогнозам."})
+    return {"data": services.list_forecasts(db, ctx)}
+
+
+@router.get("/organizations/{org_slug}/forecasts/{forecast_id}")
+def forecast_get(forecast_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    f = services.get_forecast(db, ctx, forecast_id)
+    run = db.get(m.SimulationRun, f.run_id)
+    return {"forecast": services.forecast_dict(db, f), "run": services.run_dict(db, ctx, run, with_feed=False), "view": services.forecast_view(db, ctx, run)}
+
+
+@router.post("/organizations/{org_slug}/scenario-comparisons")
+def scenario_comparison(body: ComparisonIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    sh = services.get_shift(db, ctx, body.shift_id)
+    if not ctx.can("scenarios.read", sh.machine.external_id):
+        raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к сценариям."})
+    return scenarios.comparison(db, ctx, sh, body.target_cycle_s)

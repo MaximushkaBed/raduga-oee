@@ -9,6 +9,7 @@ import type { Analysis, RunInfo, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { CyclesChart, shiftChartProps, StateBar, StateLegend } from './charts'
 import { ErrorBox, Loading } from './common'
+import { ScenarioRunView } from './ScenarioRunView'
 
 const RUN_STATUS: Record<string, string> = { running: 'Идёт', paused: 'Пауза', completed: 'Смена завершена', failed: 'Ошибка' }
 
@@ -47,6 +48,7 @@ export function ScenariosPage() {
           <div className="subtitle">Эмулятор термопластавтомата: смена воспроизводится ускоренно, события поступают в систему по мере «работы» станка</div>
         </div>
       </div>
+      <ScenarioList />
       <section className="panel emu-intro">
         <h2>Эмулятор ТПА</h2>
         <p className="muted">
@@ -108,7 +110,7 @@ export function ScenariosPage() {
                     <Link to={`/scenarios/runs/${r.id}`}>{r.source.title}</Link>
                   </td>
                   <td>
-                    {r.template.shift} · {r.template.machine}
+                    {r.kind === 'scenario' ? `${r.scenario?.name} · ${r.machine}` : `${r.template?.shift} · ${r.machine}`}
                   </td>
                   <td>{RUN_STATUS[r.status]}</td>
                   <td>
@@ -169,7 +171,7 @@ export function RunPage() {
   }
 
   async function restart() {
-    if (!run.data) return
+    if (!run.data?.template) return
     setBusy(true)
     try {
       const r = await api.post<RunInfo>(orgUrl(org!, '/runs'), { template_shift_id: run.data.template.shift_id, speed: run.data.speed })
@@ -184,6 +186,7 @@ export function RunPage() {
   if (run.error) return <Shell crumbs={['Сценарии']}><ErrorBox error={run.error} /></Shell>
   if (!run.data) return <Shell crumbs={['Сценарии']}><Loading /></Shell>
   const r = run.data
+  if (r.kind === 'scenario') return <ScenarioRunView r={r} org={org!} setRun={run.setData} />
   const a = analysis.data
   const lm = a?.metrics.live
   const mt = a?.metrics
@@ -193,9 +196,9 @@ export function RunPage() {
     <Shell crumbs={[<Link key="s" to="/scenarios">Сценарии</Link>, r.source.title]}>
       <div className="page-head">
         <div>
-          <h1>Эмулятор {r.template.machine}</h1>
+          <h1>Эмулятор {r.machine}</h1>
           <div className="subtitle">
-            Воспроизведение смены {r.template.shift} в источник «{r.source.title}» · запустил {r.owner}
+            Воспроизведение смены {r.template?.shift} в источник «{r.source.title}» · запустил {r.owner}
           </div>
         </div>
         <span className={`pill run-status run-${r.status}`}>
@@ -315,7 +318,7 @@ export function RunPage() {
           {r.comparison && (
             <div className="compare">
               <h3>
-                Итог прогона и исходная {r.template.shift}{' '}
+                Итог прогона и исходная {r.template?.shift}{' '}
                 {r.comparison.identical ? <span className="status status-ok"><i /> совпадают</span> : <span className="text-stop">есть расхождения</span>}
               </h3>
               <table className="table compact">
@@ -383,3 +386,104 @@ const COMPARE_ROWS: [string, string, (v: number | null) => string][] = [
   ['quality', 'Качество', p1],
   ['oee', 'OEE', p1],
 ]
+
+
+interface ScenarioRow {
+  id: string
+  draft_id: string
+  version: number
+  name: string
+  machine_id: string
+  duration_days: number
+  effects: { cycle_multiplier_end: number; reject_rate: number; raw_material_delays: boolean; signal_gaps: boolean }
+  effects_origin: string
+  author: string
+  created_at: string
+  runs: number
+  own_draft: boolean
+}
+
+function ScenarioList() {
+  const { org, caps } = useSession()
+  const navigate = useNavigate()
+  const list = useAsync(() => api.get<{ data: ScenarioRow[] }>(orgUrl(org!, '/scenarios')), [org])
+  const canCreate = caps?.permissions['scenarios.create']?.any
+  const canRun = caps?.permissions['runs.control_own']?.any
+  const [err, setErr] = useState<string | null>(null)
+
+  async function run(id: string) {
+    setErr(null)
+    try {
+      const r = await api.post<RunInfo>(orgUrl(org!, `/scenarios/${id}/runs`), { speed: 5000 })
+      navigate(`/scenarios/runs/${r.id}`)
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Не удалось запустить.')
+    }
+  }
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Сценарии на несколько дней</h2>
+        {canCreate && (
+          <Link className="btn btn-primary" to="/scenarios/new">
+            + Новый сценарий
+          </Link>
+        )}
+      </div>
+      <p className="muted small">Синтетические смены по проверенным условиям: виртуальные часы, прогноз на следующую смену и его проверка по факту.</p>
+      {err && <div className="alert alert-error">{err}</div>}
+      {list.data && list.data.data.length === 0 && <p className="muted">{canCreate ? 'Создайте первый сценарий.' : 'Сценариев пока нет.'}</p>}
+      {list.data && list.data.data.length > 0 && (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Сценарий</th>
+              <th>Станок</th>
+              <th>Дней</th>
+              <th>Условия</th>
+              <th>Автор</th>
+              <th className="num">Прогонов</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.data.data.map((x) => (
+              <tr key={x.id}>
+                <td>
+                  <b>{x.name}</b> <span className="muted small">v{x.version}{x.effects_origin === 'ai' ? ' · с ИИ' : ''}</span>
+                </td>
+                <td>{x.machine_id}</td>
+                <td>{x.duration_days}</td>
+                <td className="small">
+                  {[
+                    x.effects.cycle_multiplier_end > 1 ? `цикл до ×${x.effects.cycle_multiplier_end}` : null,
+                    x.effects.raw_material_delays ? 'перебои сырья' : null,
+                    x.effects.signal_gaps ? 'пропуски связи' : null,
+                    `брак ${(x.effects.reject_rate * 100).toFixed(0)}%`,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                </td>
+                <td>{x.author}</td>
+                <td className="num">{x.runs}</td>
+                <td className="row-actions">
+                  {canRun && (
+                    <button className="link" onClick={() => run(x.id)}>
+                      Запустить
+                    </button>
+                  )}
+                  {x.own_draft && (
+                    <Link className="link" to={`/scenarios/new?draft=${x.draft_id}`}>
+                      Изменить условия
+                    </Link>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  )
+}

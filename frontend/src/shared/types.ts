@@ -185,7 +185,10 @@ export interface RunInfo {
   events_delivered: number
   events_total: number
   source: { slug: string; title: string }
-  template: { shift_id: string; shift: string; machine: string; source: string }
+  kind: 'replay' | 'scenario'
+  machine: string
+  template: { shift_id: string; shift: string; machine: string; source: string } | null
+  scenario: ScenarioInfo | null
   replay_shift_id: string | null
   owner: string
   can_control: boolean
@@ -200,4 +203,84 @@ export interface RunInfo {
     stop_events: { replay: number; template: number }
     identical: boolean
   }
+}
+
+export interface ScenarioSpec {
+  name: string
+  machine_id: string
+  duration_days: number
+  timezone: string
+  schedule: { shifts_per_day: number; start_local: string; duration_minutes: number; break_offset_minutes: number; break_minutes: number }
+  baseline: { ideal_cycle_s: number; active_cavities: number; target_good: number }
+  effects: { cycle_multiplier_end: number; reject_rate: number; raw_material_delays: boolean; signal_gaps: boolean }
+}
+
+export interface ScenarioInfo {
+  version_id: string
+  draft_id: string
+  version: number
+  name: string
+  spec: ScenarioSpec
+  description: string
+  effects_origin: 'manual' | 'ai'
+  seed: number
+  start_date: string
+  generator_version: string
+  days_total: number
+  days_done: number
+  day_now: number
+  next_shift: { shift: string; start: string; end: string } | null
+}
+
+export interface Draft {
+  id: string
+  description: string
+  spec: ScenarioSpec
+  validation: { ok: boolean; errors: { field: string; message: string }[]; warnings: { field: string; message: string }[] }
+  effects_origin: 'manual' | 'ai'
+  ai_explanation: string | null
+  ai_error: string | null
+  ai_model: string | null
+  revision: number
+  versions: { id: string; version: number; created_at: string }[]
+}
+
+export interface ForecastEval {
+  status: 'evaluated' | 'deferred'
+  actual_good: number | null
+  abs_error: number | null
+  in_range: boolean | null
+  reason: string | null
+  evaluated_at: string
+}
+
+export interface ForecastInfo {
+  id: string
+  run_id: string
+  issued_at: string
+  cutoff: string
+  target_shift: string
+  target_start: string
+  target_end: string
+  target_good: number
+  target_shift_id: string | null
+  model_version: string
+  predicted_good: number
+  range_low: number
+  range_high: number
+  n_observations: number
+  basis: { method: string; inputs: string[]; slope_per_shift: number; residual_sd: number; excluded_incomplete: string[] }
+  evaluation: ForecastEval | null
+}
+
+export interface ForecastView {
+  as_of: string
+  observations: { shift: string; shift_id: string; date: string; good: number | null; complete: boolean; target_good: number; incomplete_reasons: string[] }[]
+  forecasts: ForecastInfo[]
+  current: ForecastInfo | null
+  summary: { issued: number; evaluated: number; in_range: number; deferred: number; pending: number; mean_abs_error: number | null }
+  history_needed: number
+  min_history: number
+  model_version: string
+  factors: { kind: string; text: string }[]
 }

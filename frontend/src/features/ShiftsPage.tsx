@@ -12,7 +12,8 @@ export function ShiftsPage() {
   const [search] = useSearchParams()
   const source = useSourceParam(search)
   const navigate = useNavigate()
-  const { data, error } = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source })}`)), [org, source])
+  const until = search.get('until')
+  const { data, error } = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source, until })}`)), [org, source, until])
   const rows = data?.data ?? []
   const machines = new Set(rows.map((r) => r.machine))
   const incomplete = rows.filter((r) => !r.complete).length
@@ -22,7 +23,9 @@ export function ShiftsPage() {
       <div className="page-head">
         <div>
           <h1>Смены</h1>
-          <div className="subtitle">Производственные смены и их результаты</div>
+          <div className="subtitle">
+            Производственные смены и их результаты{until ? ` · история с отсечкой ${until.slice(8, 10)}.${until.slice(5, 7)} ${until.slice(11, 16)}` : ''}
+          </div>
         </div>
       </div>
       {error && <ErrorBox error={error} />}

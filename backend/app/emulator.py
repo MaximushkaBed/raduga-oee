@@ -41,15 +41,8 @@ class TimedEvent:
     row: dict
 
 
-def template_events(db: Session, shift: m.Shift) -> list[TimedEvent]:
-    """Строит поток событий из исходных строк CSV смены-шаблона (RawRecord), без изменения значений."""
-    raws = db.scalars(select(m.RawRecord).where(m.RawRecord.source_id == shift.source_id)).all()
-    mine = [r for r in raws if r.payload.get("shift_id") == shift.external_id and r.payload.get("machine_id") == shift.machine.external_id]
-    by_schema: dict[str, list[dict]] = {}
-    for r in mine:
-        by_schema.setdefault(r.schema, []).append(dict(r.payload))
-    if not by_schema.get("shifts"):
-        raise HTTPException(422, {"code": "template_without_source_rows", "message": "У смены-шаблона нет исходных строк для воспроизведения."})
+def publish_rows(by_schema: dict[str, list[dict]]) -> list[TimedEvent]:
+    """Модель публикации одной смены: когда система узнаёт о каждой строке (architecture.md, «Три времени»)."""
     srow = by_schema["shifts"][0]
     start, end = ingestion._parse_dt(srow["start"]), ingestion._parse_dt(srow["end"])
     out = [TimedEvent(start, "shift", srow)]
@@ -65,6 +58,36 @@ def template_events(db: Session, shift: m.Shift) -> list[TimedEvent]:
     return out
 
 
+def template_events(db: Session, shift: m.Shift) -> list[TimedEvent]:
+    """Строит поток событий из исходных строк CSV смены-шаблона (RawRecord), без изменения значений."""
+    raws = db.scalars(select(m.RawRecord).where(m.RawRecord.source_id == shift.source_id)).all()
+    mine = [r for r in raws if r.payload.get("shift_id") == shift.external_id and r.payload.get("machine_id") == shift.machine.external_id]
+    by_schema: dict[str, list[dict]] = {}
+    for r in mine:
+        by_schema.setdefault(r.schema, []).append(dict(r.payload))
+    if not by_schema.get("shifts"):
+        raise HTTPException(422, {"code": "template_without_source_rows", "message": "У смены-шаблона нет исходных строк для воспроизведения."})
+    return publish_rows(by_schema)
+
+
+def scenario_product(db: Session, org_id: str, machine_ext: str) -> str:
+    mc = db.scalar(select(m.Machine).where(m.Machine.organization_id == org_id, m.Machine.external_id == machine_ext))
+    sh = db.scalar(select(m.Shift).where(m.Shift.machine_id == mc.id).order_by(m.Shift.start.desc()).limit(1)) if mc else None
+    return sh.product if sh else "Изделие"
+
+
+def scenario_events(db: Session, run: m.SimulationRun) -> list[TimedEvent]:
+    from . import generator
+
+    version = db.get(m.ScenarioVersion, run.scenario_version_id)
+    spec = version.spec
+    product = scenario_product(db, run.organization_id, spec["machine_id"])
+    out: list[TimedEvent] = []
+    for plan in generator.schedule(spec, run.start_date):
+        out += publish_rows(generator.day_rows(spec, run.seed, plan, spec["machine_id"], product))
+    return out
+
+
 _cache: dict[str, list[TimedEvent]] = {}
 _lock = threading.Lock()
 
@@ -72,7 +95,7 @@ _lock = threading.Lock()
 def events_for(db: Session, run: m.SimulationRun) -> list[TimedEvent]:
     with _lock:
         if run.id not in _cache:
-            _cache[run.id] = template_events(db, db.get(m.Shift, run.template_shift_id))
+            _cache[run.id] = scenario_events(db, run) if run.kind == "scenario" else template_events(db, db.get(m.Shift, run.template_shift_id))
         return _cache[run.id]
 
 
@@ -98,6 +121,39 @@ def create_run(db: Session, org: m.Organization, template: m.Shift, speed: float
     return run
 
 
+def create_scenario_run(db: Session, org: m.Organization, version: m.ScenarioVersion, speed: float, seed: int, start_date: str, user_id: str) -> m.SimulationRun:
+    if speed not in SPEEDS:
+        raise HTTPException(422, {"code": "invalid_speed", "message": "Скорость: ×1, ×60, ×600 или ×5000."})
+    n = (db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org.id)) or 0) + 1
+    src = m.DataSource(organization_id=org.id, slug=f"sim-{n:03d}", title=f"{version.spec['name']} · прогон {n}", kind="simulation")
+    db.add(src)
+    db.flush()
+    run = m.SimulationRun(
+        organization_id=org.id, source_id=src.id, scenario_version_id=version.id, seed=seed, start_date=start_date, kind="scenario",
+        engine_version=ENGINE_VERSION, status="running", speed=speed, virtual_start=utcnow(), virtual_end=utcnow(), virtual_now=utcnow(),
+        cursor=0, events_total=0, last_wall=utcnow(), created_by=user_id,
+    )
+    db.add(run)
+    db.flush()
+    evs = scenario_events(db, run)
+    run.virtual_start = run.virtual_now = evs[0].available_at
+    run.virtual_end = evs[-1].available_at
+    run.events_total = len(evs)
+    with _lock:
+        _cache[run.id] = evs
+    advance(db, run, evs[0].available_at)
+    db.commit()
+    return run
+
+
+def _ingest(db: Session, run: m.SimulationRun, batch: list[TimedEvent]) -> None:
+    if not batch:
+        return
+    org = db.get(m.Organization, run.organization_id)
+    src = db.get(m.DataSource, run.source_id)
+    streaming.ingest_events(db, org, src, [{"type": e.type, "row": e.row} for e in batch], [e.available_at for e in batch])
+
+
 def advance(db: Session, run: m.SimulationRun, target: datetime) -> int:
     """Доставляет все события с available_at <= target и переводит часы. Без commit."""
     evs = events_for(db, run)
@@ -106,10 +162,22 @@ def advance(db: Session, run: m.SimulationRun, target: datetime) -> int:
     while j < len(evs) and evs[j].available_at <= target:
         j += 1
     batch = evs[run.cursor : j]
-    if batch:
-        org = db.get(m.Organization, run.organization_id)
-        src = db.get(m.DataSource, run.source_id)
-        streaming.ingest_events(db, org, src, [{"type": e.type, "row": e.row} for e in batch], [e.available_at for e in batch])
+    if run.kind == "scenario":
+        # Пачка режется на границах закрытия смен: прогноз выпускается и проверяется в свой момент,
+        # видя только то, что уже принято к этой отсечке.
+        from . import forecasting
+
+        k = 0
+        for i, e in enumerate(batch):
+            last_at_time = i + 1 == len(batch) or batch[i + 1].available_at > e.available_at
+            if last_at_time and any(x.type == "shift_end" and x.available_at == e.available_at for x in batch[k : i + 1]):
+                _ingest(db, run, batch[k : i + 1])
+                run.virtual_now = max(run.virtual_now, e.available_at)  # часы на момент закрытия смены, не дальше
+                forecasting.on_shift_closed(db, run, e.available_at)
+                k = i + 1
+        _ingest(db, run, batch[k:])
+    else:
+        _ingest(db, run, batch)
     run.cursor = j
     run.virtual_now = max(run.virtual_now, target)
     if run.cursor >= len(evs) and run.virtual_now >= run.virtual_end:
@@ -137,10 +205,10 @@ def tick(db: Session, run: m.SimulationRun, wall_now: datetime | None = None) ->
 
 
 def command(db: Session, run: m.SimulationRun, action: str, speed: float | None = None) -> m.SimulationRun:
-    """Команды владельца прогона: pause, resume, speed, finish."""
+    """Команды владельца прогона: pause, resume, speed, next_shift, finish."""
     if run.status in ("completed", "failed"):
         raise HTTPException(409, {"code": "run_finished", "message": "Прогон уже завершён. Запустите новый."})
-    if action in ("pause", "speed", "finish"):
+    if action in ("pause", "speed", "finish", "next_shift"):
         tick(db, run)  # зафиксировать согласованную границу перед изменением
     if action == "pause":
         run.status = "paused"
@@ -152,7 +220,14 @@ def command(db: Session, run: m.SimulationRun, action: str, speed: float | None 
             raise HTTPException(422, {"code": "invalid_speed", "message": "Скорость: ×1, ×60, ×600 или ×5000."})
         run.speed = speed
     elif action == "finish":
-        advance(db, run, run.virtual_end)  # «до конца смены»: доставить остаток в том же порядке
+        advance(db, run, run.virtual_end)  # «до конца»: доставить остаток в том же порядке
+    elif action == "next_shift":
+        # до конца ближайшей смены, которая ещё не закрыта, затем пауза
+        ends = sorted({e.available_at for e in events_for(db, run) if e.type == "shift_end"})
+        target = next((t for t in ends if t > run.virtual_now), run.virtual_end)
+        advance(db, run, target)
+        if run.status != "completed":
+            run.status = "paused"
     else:
         raise HTTPException(422, {"code": "unknown_command", "message": "Неизвестная команда."})
     db.commit()

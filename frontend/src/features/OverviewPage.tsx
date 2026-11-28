@@ -199,6 +199,11 @@ export function OverviewPage() {
               <button className="link" onClick={() => selectEpisode(1)}>
                 Разобрать замедления <IconArrow />
               </button>
+              {mt.complete && (
+                <Link className="link what-if" to={`/scenarios/compare${qs({ source, shift: shiftId })}`}>
+                  Что, если убрать замедления? <IconArrow />
+                </Link>
+              )}
             </div>
           )}
           {mt.losses ? (

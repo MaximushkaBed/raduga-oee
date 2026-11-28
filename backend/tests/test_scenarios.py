@@ -1,0 +1,232 @@
+"""Сценарии, генератор, прогноз и проверка (acceptance S02–S12, D12)."""
+
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from app import ai, emulator, generator
+from app import db as dbmod
+from app import models as m
+
+ORG = "/api/v1/organizations/raduga-demo"
+
+
+def _draft(c, days=6, name="Тест замедления", description="Цикл растёт, бывают задержки сырья."):
+    r = c.post(f"{ORG}/scenario-drafts", json={"name": name, "machine_id": "TPA-01", "duration_days": days, "description": description})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _patch(c, d, **changes):
+    r = c.patch(f"{ORG}/scenario-drafts/{d['id']}", json={"expected_revision": d["revision"], **changes})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _publish_and_run(c, d, seed=42, speed=5000):
+    v = c.post(f"{ORG}/scenario-drafts/{d['id']}/publish")
+    assert v.status_code == 201, v.text
+    r = c.post(f"{ORG}/scenarios/{v.json()['version_id']}/runs", json={"speed": speed, "seed": seed})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _advance(run_id, target=None, step=None):
+    s = dbmod.session_factory()()
+    run = s.get(m.SimulationRun, run_id)
+    target = target or run.virtual_end
+    if step:
+        t = run.virtual_now
+        while t < target:
+            t = min(t + step, target)
+            emulator.advance(s, run, t)
+            s.commit()
+    else:
+        emulator.advance(s, run, target)
+        s.commit()
+    s.close()
+
+
+def test_draft_without_model_is_honest_and_manual_edit_works(as_user):
+    c = as_user("sergey")
+    d = _draft(c)
+    assert d["spec"]["baseline"] == {"ideal_cycle_s": 30.0, "active_cavities": 2, "target_good": 1500}
+    assert d["validation"]["ok"] is True
+    g = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
+    assert g["ai_error"] and g["effects_origin"] == "manual" and g["spec"]["effects"]["cycle_multiplier_end"] == 1.0
+    d2 = _patch(c, g, effects={"cycle_multiplier_end": 1.25, "raw_material_delays": True})
+    assert d2["spec"]["effects"]["cycle_multiplier_end"] == 1.25 and d2["validation"]["ok"]
+
+
+def test_llm_effects_and_invalid_conditions_block_launch(as_user):
+    c = as_user("sergey")
+    d = _draft(c)
+    ai.set_scenario_override(lambda desc, spec: {"cycle_multiplier_end": 1.2, "reject_rate": 0.05, "raw_material_delays": True, "signal_gaps": False,
+                                                 "explanation": "Цикл к концу вырастет на 20%, будут задержки сырья."})
+    try:
+        g = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
+    finally:
+        ai.set_scenario_override(None)
+    assert g["effects_origin"] == "ai" and g["spec"]["effects"]["cycle_multiplier_end"] == 1.2 and g["ai_explanation"]
+    ai.set_scenario_override(lambda desc, spec: {"cycle_multiplier_end": 7, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": False, "explanation": "x"})
+    try:
+        bad = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
+    finally:
+        ai.set_scenario_override(None)
+    assert not bad["validation"]["ok"] and bad["validation"]["errors"][0]["field"] == "effects.cycle_multiplier_end"
+    pub = c.post(f"{ORG}/scenario-drafts/{d['id']}/publish")
+    assert pub.status_code == 422 and pub.json()["error"]["code"] == "scenario_invalid"
+    assert c.get(f"{ORG}/scenario-drafts/{d['id']}").json()["spec"]["effects"]["cycle_multiplier_end"] == 7  # черновик сохранён
+
+
+def test_capacity_and_schedule_validation(as_user):
+    c = as_user("sergey")
+    d = _draft(c)
+    over = _patch(c, d, baseline={"target_good": 5000})
+    assert any("теоретического максимума смены 1800" in e["message"] for e in over["validation"]["errors"])
+    br = _patch(c, over, baseline={"target_good": 1500}, schedule={"break_offset_minutes": 470, "break_minutes": 30})
+    assert any(e["field"] == "schedule.break_offset_minutes" for e in br["validation"]["errors"])
+
+
+def test_new_version_keeps_old_one(as_user):
+    c = as_user("sergey")
+    d = _draft(c, days=3)
+    v1 = c.post(f"{ORG}/scenario-drafts/{d['id']}/publish").json()
+    d = c.get(f"{ORG}/scenario-drafts/{d['id']}").json()
+    d = _patch(c, d, effects={"reject_rate": 0.1})
+    v2 = c.post(f"{ORG}/scenario-drafts/{d['id']}/publish").json()
+    assert (v1["version"], v2["version"]) == (1, 2)
+    s = dbmod.session_factory()()
+    assert s.get(m.ScenarioVersion, v1["version_id"]).spec["effects"]["reject_rate"] == 0.05
+    s.close()
+
+
+def test_same_seed_same_result_at_any_speed(as_user):
+    c = as_user("sergey")
+    d = _patch(c, _draft(c, days=3), effects={"cycle_multiplier_end": 1.3, "raw_material_delays": True, "signal_gaps": True})
+    a = _publish_and_run(c, d, seed=7, speed=1)
+    b_ = c.post(f"{ORG}/scenarios/{c.get(f'{ORG}/scenarios').json()['data'][0]['id']}/runs", json={"speed": 5000, "seed": 7}).json()
+    _advance(a["id"], step=timedelta(minutes=13))
+    _advance(b_["id"])
+    s = dbmod.session_factory()()
+    res = []
+    for rid in (a["id"], b_["id"]):
+        run = s.get(m.SimulationRun, rid)
+        assert run.status == "completed"
+        res.append(sorted((r.schema, r.record_key, r.payload_hash) for r in s.scalars(select(m.RawRecord).where(m.RawRecord.source_id == run.source_id))))
+    s.close()
+    assert res[0] == res[1]
+
+
+def test_next_shift_pauses_at_shift_end_and_completion(as_user):
+    c = as_user("sergey")
+    run = _publish_and_run(c, _draft(c, days=2))
+    url = f"{ORG}/runs/{run['id']}/commands"
+    r1 = c.post(url, json={"action": "next_shift"}).json()
+    assert r1["status"] == "paused" and r1["virtual_now"].endswith("16:00:00+05:00") and r1["scenario"]["days_done"] == 1
+    r2 = c.post(url, json={"action": "next_shift"}).json()
+    assert r2["status"] == "completed" and r2["scenario"]["days_done"] == 2
+    assert c.post(url, json={"action": "next_shift"}).status_code == 409  # после конца сценария смен не добавляется
+
+
+def test_forecast_issued_at_cutoff_and_evaluated_later(as_user):
+    c = as_user("sergey")
+    d = _patch(c, _draft(c, days=6), effects={"cycle_multiplier_end": 1.25})
+    run = _publish_and_run(c, d, seed=11)
+    url = f"{ORG}/runs/{run['id']}/commands"
+    c.post(url, json={"action": "next_shift"})
+    c.post(url, json={"action": "next_shift"})
+    v = c.get(f"{ORG}/runs/{run['id']}/forecast-view").json()
+    assert v["forecasts"] == [] and v["history_needed"] == 1  # две смены — прогноз ещё не выпускается
+    c.post(url, json={"action": "next_shift"})
+    v = c.get(f"{ORG}/runs/{run['id']}/forecast-view").json()
+    f = v["current"]
+    assert f["target_shift"] == "D04" and f["n_observations"] == 3 and f["cutoff"] == v["as_of"]
+    assert f["range_low"] <= f["predicted_good"] <= f["range_high"] and f["evaluation"] is None
+    assert f["target_shift_id"] is None  # результат целевой смены ещё не наступил
+    issued = dict(f)
+    c.post(url, json={"action": "next_shift"})
+    after = c.get(f"{ORG}/forecasts/{f['id']}").json()["forecast"]
+    for k in ("predicted_good", "range_low", "range_high", "issued_at", "cutoff", "n_observations"):
+        assert after[k] == issued[k], k  # выпущенный прогноз неизменен
+    ev = after["evaluation"]
+    assert ev["status"] == "evaluated" and ev["abs_error"] == abs(ev["actual_good"] - f["predicted_good"]) and after["target_shift_id"]
+
+
+def _seed_with_gap_on_day(day_index: int) -> int:
+    spec = {"name": "x", "machine_id": "TPA-01", "duration_days": 6, "timezone": "Asia/Almaty",
+            "schedule": {"shifts_per_day": 1, "start_local": "08:00", "duration_minutes": 480, "break_offset_minutes": 230, "break_minutes": 30},
+            "baseline": {"ideal_cycle_s": 30.0, "active_cavities": 2, "target_good": 1500},
+            "effects": {"cycle_multiplier_end": 1.0, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": True}}
+    plans = generator.schedule(spec, "2026-11-01")
+    for seed in range(1, 500):
+        scopes = [generator.day_rows(spec, seed, p, "TPA-01", "Корпус")["quality"][0]["scope"] for p in plans[: day_index + 1]]
+        if scopes[-1] == "observed_cycles_only" and all(s == "whole_shift" for s in scopes[:-1]):
+            return seed
+    raise AssertionError("seed not found")
+
+
+def test_incomplete_target_defers_evaluation(as_user):
+    c = as_user("sergey")
+    seed = _seed_with_gap_on_day(3)  # D04 с пропуском связи
+    d = _patch(c, _draft(c, days=6), effects={"signal_gaps": True})
+    run = _publish_and_run(c, d, seed=seed)
+    url = f"{ORG}/runs/{run['id']}/commands"
+    for _ in range(4):
+        c.post(url, json={"action": "next_shift"})
+    v = c.get(f"{ORG}/runs/{run['id']}/forecast-view").json()
+    d04 = next(f for f in v["forecasts"] if f["target_shift"] == "D04")
+    assert d04["evaluation"]["status"] == "deferred" and d04["evaluation"]["abs_error"] is None and d04["evaluation"]["actual_good"] is None
+    assert v["summary"]["evaluated"] == 0 and v["summary"]["deferred"] == 1
+
+
+def test_no_future_through_any_view(as_user):
+    c = as_user("sergey")
+    run = _publish_and_run(c, _draft(c, days=3), seed=5)
+    s = dbmod.session_factory()()
+    r = s.get(m.SimulationRun, run["id"])
+    mid = r.virtual_start + timedelta(days=1, hours=3)  # D02 11:00
+    s.close()
+    _advance(run["id"], mid)
+    info = c.get(f"{ORG}/runs/{run['id']}").json()
+    src = info["source"]["slug"]
+    shifts = c.get(f"{ORG}/shifts", params={"source": src}).json()["data"]
+    assert [x["external_id"] for x in shifts] == ["D01", "D02"]  # D03 ещё не началась
+    d02 = next(x for x in shifts if x["external_id"] == "D02")
+    a = c.get(f"{ORG}/shifts/{d02['id']}/analysis").json()
+    assert a["status"] == "open" and a["metrics"]["quality"] is None
+    assert max(cy["end"] for cy in a["cycles"]) <= info["virtual_now"]
+    assert all(st["end"] <= info["virtual_now"] for st in a["states"])
+    v = c.get(f"{ORG}/runs/{run['id']}/forecast-view").json()
+    assert [o["shift"] for o in v["observations"]] == ["D01"]
+    until = c.get(f"{ORG}/shifts", params={"source": src, "until": info["virtual_now"]}).json()["data"]
+    assert [x["external_id"] for x in until] == ["D01"]
+
+
+def test_without_slowdown_comparison(as_user):
+    c = as_user("anna")
+    s01 = next(x for x in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if x["external_id"] == "S01")
+    r = c.post(f"{ORG}/scenario-comparisons", json={"shift_id": s01["id"]}).json()
+    n = r["scenario"]
+    assert n["produced"] == pytest.approx(1600) and n["rejected"] == pytest.approx(80) and n["good"] == pytest.approx(1520)
+    assert r["delta_good"] == pytest.approx(152) and n["oee"] == pytest.approx(0.844444, abs=1e-5) and n["fulfillment"] == pytest.approx(1520 / 1500)
+    assert n["stop_seconds"] == 3000 and r["condition"]["slow_cycle_s"] == pytest.approx(40)
+    half = c.post(f"{ORG}/scenario-comparisons", json={"shift_id": s01["id"], "target_cycle_s": 35}).json()
+    assert 1368 < half["scenario"]["good"] < 1520
+    assert c.post(f"{ORG}/scenario-comparisons", json={"shift_id": s01["id"], "target_cycle_s": 50}).status_code == 422
+
+
+def test_scenario_permissions(as_user):
+    op = as_user("dmitry")
+    r = op.post(f"{ORG}/scenario-drafts", json={"name": "x", "machine_id": "TPA-01", "duration_days": 3, "description": ""})
+    assert r.status_code == 403
+    viewer = as_user("viewer")
+    lst = viewer.get(f"{ORG}/scenarios").json()["data"]
+    assert lst, "наблюдатель видит сценарии области"
+    assert viewer.post(f"{ORG}/scenarios/{lst[0]['id']}/runs", json={"speed": 5000}).status_code == 403
+    # чужой прогон: отчёт виден, управление — нет
+    runs = viewer.get(f"{ORG}/runs").json()["data"]
+    scen = next(x for x in runs if x["kind"] == "scenario")
+    assert scen["can_control"] is False
+    assert viewer.post(f"{ORG}/runs/{scen['id']}/commands", json={"action": "pause"}).status_code == 403

@@ -300,8 +300,11 @@ class SimulationRun(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"), unique=True)
-    template_shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
-    kind: Mapped[str] = mapped_column(String(16), default="replay")
+    template_shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id"), nullable=True)  # для replay
+    scenario_version_id: Mapped[str | None] = mapped_column(ForeignKey("scenario_versions.id"), nullable=True)  # для scenario
+    seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)  # первый день сценария, YYYY-MM-DD
+    kind: Mapped[str] = mapped_column(String(16), default="replay")  # replay / scenario
     engine_version: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16))  # running / paused / completed / failed
     speed: Mapped[float] = mapped_column(Float)
@@ -355,3 +358,78 @@ class AccessAudit(Base):
     before: Mapped[dict | list | None] = mapped_column(JSON)
     after: Mapped[dict | list | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+
+# ---------------------------------------------------------------- сценарии и прогноз (экраны 05, 06, 07)
+
+
+class ScenarioDraft(Base):
+    """Черновик сценария: описание, условия (spec), результат проверки. Ошибка ввода не теряет черновик."""
+
+    __tablename__ = "scenario_drafts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    description: Mapped[str] = mapped_column(Text, default="")
+    spec: Mapped[dict] = mapped_column(JSON)
+    validation: Mapped[dict] = mapped_column(JSON, default=dict)
+    effects_origin: Mapped[str] = mapped_column(String(16), default="manual")  # manual / ai
+    ai_explanation: Mapped[str | None] = mapped_column(Text)
+    ai_error: Mapped[str | None] = mapped_column(Text)
+    ai_model: Mapped[str | None] = mapped_column(String(64))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ScenarioVersion(Base):
+    """Неизменяемая проверенная версия условий; изменения создают новую версию и новый прогон."""
+
+    __tablename__ = "scenario_versions"
+    __table_args__ = (UniqueConstraint("draft_id", "version"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    draft_id: Mapped[str] = mapped_column(ForeignKey("scenario_drafts.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    schema_version: Mapped[str] = mapped_column(String(16), default="v1")
+    spec: Mapped[dict] = mapped_column(JSON)
+    description: Mapped[str] = mapped_column(Text, default="")
+    effects_origin: Mapped[str] = mapped_column(String(16), default="manual")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Forecast(Base):
+    """Выпущенный прогноз неизменяем: момент выпуска, отсечка входов, цель, версия модели, значение, основания."""
+
+    __tablename__ = "forecasts"
+    __table_args__ = (UniqueConstraint("run_id", "target_shift"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("simulation_runs.id"))
+    issued_at: Mapped[datetime] = mapped_column(UTCDateTime)  # виртуальное время выпуска
+    cutoff: Mapped[datetime] = mapped_column(UTCDateTime)  # входы доступны строго до этой отсечки
+    target_shift: Mapped[str] = mapped_column(String(32))
+    target_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    target_end: Mapped[datetime] = mapped_column(UTCDateTime)
+    target_good: Mapped[int] = mapped_column(Integer)  # заранее известное задание
+    model_version: Mapped[str] = mapped_column(String(32))
+    predicted_good: Mapped[int] = mapped_column(Integer)
+    range_low: Mapped[int] = mapped_column(Integer)
+    range_high: Mapped[int] = mapped_column(Integer)
+    n_observations: Mapped[int] = mapped_column(Integer)
+    basis: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ForecastEvaluation(Base):
+    __tablename__ = "forecast_evaluations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    forecast_id: Mapped[str] = mapped_column(ForeignKey("forecasts.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(16))  # evaluated / deferred
+    actual_good: Mapped[int | None] = mapped_column(Integer)
+    abs_error: Mapped[int | None] = mapped_column(Integer)
+    in_range: Mapped[bool | None] = mapped_column(Boolean)
+    reason: Mapped[str | None] = mapped_column(String(64))
+    evaluated_at: Mapped[datetime] = mapped_column(UTCDateTime)  # виртуальное время проверки

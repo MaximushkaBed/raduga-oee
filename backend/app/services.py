@@ -120,9 +120,11 @@ def shift_summary(db: Session, shift: m.Shift, source: m.DataSource) -> dict:
     }
 
 
-def list_shifts(db: Session, ctx: OrgContext, source: m.DataSource, machine: str | None = None) -> list[dict]:
+def list_shifts(db: Session, ctx: OrgContext, source: m.DataSource, machine: str | None = None, until: datetime | None = None) -> list[dict]:
     allowed = ctx.machines_with("production.read")
     q = select(m.Shift).where(m.Shift.organization_id == ctx.org.id, m.Shift.source_id == source.id).order_by(m.Shift.start, m.Shift.external_id)
+    if until is not None:
+        q = q.where(m.Shift.end <= until)
     out = []
     for sh in db.scalars(q):
         mx = sh.machine.external_id
@@ -544,19 +546,25 @@ def get_run(db: Session, ctx: OrgContext, run_id: str) -> m.SimulationRun:
     run = db.get(m.SimulationRun, run_id)
     if run is None or run.organization_id != ctx.org.id:
         raise not_found("Прогон не найден.")
-    tpl = db.get(m.Shift, run.template_shift_id)
-    if not ctx.can("scenarios.read", tpl.machine.external_id):
+    if not ctx.can("scenarios.read", run_machine(db, run)):
         raise not_found("Прогон не найден.")
     return run
+
+
+def run_machine(db: Session, run: m.SimulationRun) -> str:
+    if run.kind == "scenario":
+        return db.get(m.ScenarioVersion, run.scenario_version_id).spec["machine_id"]
+    return db.get(m.Shift, run.template_shift_id).machine.external_id
 
 
 def run_dict(db: Session, ctx: OrgContext, run: m.SimulationRun, with_feed: bool = True) -> dict:
     from .emulator import SPEEDS
 
-    tpl = db.get(m.Shift, run.template_shift_id)
+    tpl = db.get(m.Shift, run.template_shift_id) if run.template_shift_id else None
     src = db.get(m.DataSource, run.source_id)
-    replay_shift = db.scalar(select(m.Shift).where(m.Shift.source_id == src.id))
+    replay_shift = db.scalar(select(m.Shift).where(m.Shift.source_id == src.id).order_by(m.Shift.start.desc()).limit(1))
     total = (run.virtual_end - run.virtual_start).total_seconds()
+    machine = run_machine(db, run)
     out = {
         "id": run.id,
         "status": run.status,
@@ -570,10 +578,13 @@ def run_dict(db: Session, ctx: OrgContext, run: m.SimulationRun, with_feed: bool
         "events_delivered": run.cursor,
         "events_total": run.events_total,
         "source": {"slug": src.slug, "title": src.title},
-        "template": {"shift_id": tpl.id, "shift": tpl.external_id, "machine": tpl.machine.external_id, "source": db.get(m.DataSource, tpl.source_id).slug},
+        "kind": run.kind,
+        "machine": machine,
+        "template": {"shift_id": tpl.id, "shift": tpl.external_id, "machine": tpl.machine.external_id, "source": db.get(m.DataSource, tpl.source_id).slug} if tpl else None,
+        "scenario": _scenario_info(db, run) if run.kind == "scenario" else None,
         "replay_shift_id": replay_shift.id if replay_shift else None,
         "owner": db.get(m.User, run.created_by).display_name,
-        "can_control": run.created_by == ctx.user.id and ctx.can("runs.control_own", tpl.machine.external_id),
+        "can_control": run.created_by == ctx.user.id and ctx.can("runs.control_own", machine),
         "created_at": iso(run.created_at),
         "finished_at": iso(run.finished_at),
         "error": run.error,
@@ -596,7 +607,7 @@ def run_dict(db: Session, ctx: OrgContext, run: m.SimulationRun, with_feed: bool
             if last_cycle
             else None
         )
-        if run.status == "completed" and replay_shift is not None:
+        if run.kind == "replay" and run.status == "completed" and replay_shift is not None:
             a = metrics.compute(shift_input(db, replay_shift))
             b = metrics.compute(shift_input(db, tpl))
             keys = ("produced", "rejected", "good", "run_seconds", "stop_seconds", "availability", "performance", "quality", "oee", "shortfall")
@@ -819,3 +830,114 @@ def overview_summary(db: Session, ctx: OrgContext, source: m.DataSource, day: st
         ],
         "permissions": {"decide": ctx.can_any("decisions.confirm")},
     }
+
+
+
+# ---------------------------------------------------------------- сценарий и прогноз (экраны 06, 07)
+
+
+def _scenario_info(db: Session, run: m.SimulationRun) -> dict:
+    from . import generator
+
+    ver = db.get(m.ScenarioVersion, run.scenario_version_id)
+    plans = generator.schedule(ver.spec, run.start_date)
+    done = sum(1 for p in plans if p.end <= run.virtual_now)
+    current = next((p for p in plans if p.end > run.virtual_now), None)
+    return {
+        "version_id": ver.id,
+        "draft_id": ver.draft_id,
+        "version": ver.version,
+        "name": ver.spec["name"],
+        "spec": ver.spec,
+        "description": ver.description,
+        "effects_origin": ver.effects_origin,
+        "seed": run.seed,
+        "start_date": run.start_date,
+        "generator_version": generator.GENERATOR_VERSION,
+        "days_total": len(plans),
+        "days_done": done,
+        "day_now": min(done + 1, len(plans)),
+        "next_shift": {"shift": current.shift_id, "start": iso(current.start), "end": iso(current.end)} if current else None,
+    }
+
+
+def _evaluation_dict(ev: m.ForecastEvaluation | None) -> dict | None:
+    if ev is None:
+        return None
+    return {"status": ev.status, "actual_good": ev.actual_good, "abs_error": ev.abs_error, "in_range": ev.in_range, "reason": ev.reason, "evaluated_at": iso(ev.evaluated_at)}
+
+
+def forecast_dict(db: Session, f: m.Forecast) -> dict:
+    ev = db.scalar(select(m.ForecastEvaluation).where(m.ForecastEvaluation.forecast_id == f.id))
+    target_shift = db.scalar(select(m.Shift).join(m.SimulationRun, m.SimulationRun.source_id == m.Shift.source_id).where(m.SimulationRun.id == f.run_id, m.Shift.external_id == f.target_shift))
+    return {
+        "id": f.id,
+        "run_id": f.run_id,
+        "issued_at": iso(f.issued_at),
+        "cutoff": iso(f.cutoff),
+        "target_shift": f.target_shift,
+        "target_start": iso(f.target_start),
+        "target_end": iso(f.target_end),
+        "target_good": f.target_good,
+        # ссылка на результат целевой смены — только после её проверки, чтобы не подталкивать к будущему
+        "target_shift_id": target_shift.id if target_shift is not None and ev is not None else None,
+        "model_version": f.model_version,
+        "predicted_good": f.predicted_good,
+        "range_low": f.range_low,
+        "range_high": f.range_high,
+        "n_observations": f.n_observations,
+        "basis": f.basis,
+        "evaluation": _evaluation_dict(ev),
+    }
+
+
+def forecast_view(db: Session, ctx: OrgContext, run: m.SimulationRun) -> dict:
+    """Наблюдения до текущего момента часов прогона, выпущенные прогнозы и факторы — без будущего."""
+    from . import forecasting
+
+    hist = forecasting.history(db, run.source_id, run.virtual_now)
+    forecasts = db.scalars(select(m.Forecast).where(m.Forecast.run_id == run.id).order_by(m.Forecast.target_start)).all()
+    fd = [forecast_dict(db, f) for f in forecasts]
+    current = next((f for f in reversed(fd) if f["evaluation"] is None), None)
+    checked = [f for f in fd if f["evaluation"] and f["evaluation"]["status"] == "evaluated"]
+    complete = [h for h in hist if h["complete"]]
+    return {
+        "as_of": iso(run.virtual_now),
+        "observations": [
+            {"shift": h["shift"], "shift_id": h["shift_id"], "date": h["start"].astimezone(_tz()).date().isoformat(), "good": h["good"],
+             "complete": h["complete"], "target_good": h["target_good"], "incomplete_reasons": h["incomplete_reasons"]}
+            for h in hist
+        ],
+        "forecasts": fd,
+        "current": current,
+        "summary": {
+            "issued": len(fd),
+            "evaluated": len(checked),
+            "in_range": sum(1 for f in checked if f["evaluation"]["in_range"]),
+            "deferred": sum(1 for f in fd if f["evaluation"] and f["evaluation"]["status"] == "deferred"),
+            "pending": sum(1 for f in fd if f["evaluation"] is None),
+            "mean_abs_error": (sum(f["evaluation"]["abs_error"] for f in checked) / len(checked)) if checked else None,
+        },
+        "history_needed": max(0, forecasting.MIN_HISTORY - len(complete)),
+        "min_history": forecasting.MIN_HISTORY,
+        "model_version": forecasting.MODEL_VERSION,
+        "factors": forecasting.factors(db, run.source_id, run.virtual_now),
+    }
+
+
+def get_forecast(db: Session, ctx: OrgContext, forecast_id: str) -> m.Forecast:
+    f = db.get(m.Forecast, forecast_id)
+    if f is None or f.organization_id != ctx.org.id:
+        raise not_found("Прогноз не найден.")
+    get_run(db, ctx, f.run_id)  # та же проверка области, что у прогона
+    return f
+
+
+def list_forecasts(db: Session, ctx: OrgContext) -> list[dict]:
+    out = []
+    for run in db.scalars(select(m.SimulationRun).where(m.SimulationRun.organization_id == ctx.org.id, m.SimulationRun.kind == "scenario").order_by(m.SimulationRun.created_at.desc())):
+        if not ctx.can("scenarios.read", run_machine(db, run)):
+            continue
+        fs = db.scalars(select(m.Forecast).where(m.Forecast.run_id == run.id).order_by(m.Forecast.target_start)).all()
+        out.append({"run": run_dict(db, ctx, run, with_feed=False), "forecasts": [forecast_dict(db, f) for f in fs]})
+    return out
