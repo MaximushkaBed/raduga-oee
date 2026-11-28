@@ -7,6 +7,7 @@ import { EventsIndex, EventsPage } from './features/EventsPage'
 import { ShiftsPage } from './features/ShiftsPage'
 import { SourcesPage } from './features/SourcesPage'
 import { RunPage, ScenariosPage } from './features/EmulatorPage'
+import { EpisodePage } from './features/EpisodePage'
 import { Shell } from './app/Shell'
 import { Empty, Loading } from './features/common'
 
@@ -36,6 +37,7 @@ export default function App() {
       <Route path="/overview" element={<RequireAuth><OverviewRedirect /></RequireAuth>} />
       <Route path="/shifts" element={<RequireAuth><ShiftsPage /></RequireAuth>} />
       <Route path="/shifts/:shiftId" element={<RequireAuth><OverviewPage /></RequireAuth>} />
+      <Route path="/shifts/:shiftId/cycles" element={<RequireAuth><EpisodePage /></RequireAuth>} />
       <Route path="/events" element={<RequireAuth><EventsIndex /></RequireAuth>} />
       <Route path="/events/:eventId" element={<RequireAuth><EventsPage /></RequireAuth>} />
       <Route path="/scenarios" element={<RequireAuth><ScenariosPage /></RequireAuth>} />

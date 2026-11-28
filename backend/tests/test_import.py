@@ -32,7 +32,7 @@ def test_full_source_counts():
     s01 = s.scalar(select(m.Shift).where(m.Shift.source_id == src.id, m.Shift.external_id == "S01"))
     assert s.scalar(select(func.count()).select_from(m.StopEvent).where(m.StopEvent.shift_id == s01.id)) == 2
     assert s.scalar(select(func.count()).select_from(m.ControllerMessage).where(m.ControllerMessage.shift_id == s01.id)) == 2
-    assert s.scalar(select(func.count()).select_from(m.MasterNote).where(m.MasterNote.shift_id == s01.id)) == 2
+    assert s.scalar(select(func.count()).select_from(m.MasterNote).where(m.MasterNote.shift_id == s01.id, m.MasterNote.origin == "import")) == 2
     s.close()
 
 

@@ -5,7 +5,7 @@ API (и в будущем помощник/MCP) вызывают только э
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -174,14 +174,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: m.Shift) -> dict:
 
 
 def interval_evidence_ids(db: Session, shift: m.Shift, start: datetime, end: datetime) -> list[str]:
-    """Сообщения и заметки, относящиеся к интервалу; более поздние записи не подставляются как причина."""
-    msgs = db.scalars(
-        select(m.ControllerMessage.record_id).where(m.ControllerMessage.shift_id == shift.id, m.ControllerMessage.time >= start, m.ControllerMessage.time < end)
-    ).all()
-    notes = db.scalars(
-        select(m.MasterNote.record_id).where(m.MasterNote.shift_id == shift.id, m.MasterNote.start < end, m.MasterNote.end > start).distinct()
-    ).all()
-    return [*msgs, *notes]
+    return [r["record_id"] for r in interval_evidence(db, shift.id, start, end)]
 
 
 def _live_iso(live: dict | None) -> dict | None:
@@ -235,28 +228,49 @@ def pending_count(db: Session, shift: m.Shift) -> int:
     return sum(1 for e in shift_events(db, shift) if current_decision(db, e) is None)
 
 
-def evidence_for(db: Session, event: m.StopEvent) -> list[dict]:
-    """Сообщения того же станка и смены с time ∈ [start,end) и заметки с пересечением интервала."""
+def interval_evidence(db: Session, shift_id: str, start: datetime, end: datetime, viewer_id: str | None = None) -> list[dict]:
+    """Сообщения станка с time ∈ [start,end) и записи мастера (последняя версия) с пересечением интервала.
+
+    Более поздние или ранние записи не подставляются: интервал определяет, что относится к делу.
+    """
     msgs = db.scalars(
         select(m.ControllerMessage)
-        .where(m.ControllerMessage.shift_id == event.shift_id, m.ControllerMessage.time >= event.start, m.ControllerMessage.time < event.end)
+        .where(m.ControllerMessage.shift_id == shift_id, m.ControllerMessage.time >= start, m.ControllerMessage.time < end)
         .order_by(m.ControllerMessage.time)
     ).all()
     latest_rev = (
-        select(m.MasterNote.record_id, func.max(m.MasterNote.revision).label("rev")).where(m.MasterNote.shift_id == event.shift_id).group_by(m.MasterNote.record_id).subquery()
+        select(m.MasterNote.record_id, func.max(m.MasterNote.revision).label("rev")).where(m.MasterNote.shift_id == shift_id).group_by(m.MasterNote.record_id).subquery()
     )
     notes = db.scalars(
         select(m.MasterNote)
         .join(latest_rev, (m.MasterNote.record_id == latest_rev.c.record_id) & (m.MasterNote.revision == latest_rev.c.rev))
-        .where(m.MasterNote.shift_id == event.shift_id, m.MasterNote.start < event.end, m.MasterNote.end > event.start)
+        .where(m.MasterNote.shift_id == shift_id, m.MasterNote.start < end, m.MasterNote.end > start)
         .order_by(m.MasterNote.start)
     ).all()
-    out = [{"record_id": x.record_id, "kind": "controller_message", "schema": "messages", "time": iso(x.time), "text": x.message} for x in msgs]
-    out += [
-        {"record_id": n.record_id, "kind": "master_note", "schema": "notes", "start": iso(n.start), "end": iso(n.end), "text": n.comment, "revision": n.revision}
-        for n in notes
-    ]
+    out = [{"record_id": x.record_id, "kind": "controller_message", "schema": "messages", "origin": "import", "time": iso(x.time), "text": x.message} for x in msgs]
+    for n in notes:
+        author = db.get(m.User, n.author_user_id) if n.author_user_id else None
+        out.append(
+            {
+                "record_id": n.record_id,
+                "kind": "master_note",
+                "schema": "notes",
+                "origin": n.origin,
+                "note_id": n.id,
+                "start": iso(n.start),
+                "end": iso(n.end),
+                "text": n.comment,
+                "revision": n.revision,
+                "author": author.display_name if author else None,
+                "created_at": iso(n.created_at) if n.origin == "user" else None,
+                "editable": bool(viewer_id and n.author_user_id == viewer_id),
+            }
+        )
     return out
+
+
+def evidence_for(db: Session, event: m.StopEvent, viewer_id: str | None = None) -> list[dict]:
+    return interval_evidence(db, event.shift_id, event.start, event.end, viewer_id)
 
 
 def assessment_input(db: Session, event: m.StopEvent) -> ai.AssessmentInput:
@@ -367,7 +381,7 @@ def event_detail(db: Session, ctx: OrgContext, e: m.StopEvent) -> dict:
         **row,
         "source": db.get(m.DataSource, e.source_id).slug,
         "product": e.shift.product,
-        "evidence": evidence_for(db, e),
+        "evidence": evidence_for(db, e, ctx.user.id),
         "states": state_rows(states, source_clock(db, e.source_id) or e.shift.end),
         "decision_history": [decision_dict(d) for d in history],
         "assessment_history": [assessment_dict(db, a, e) for a in assessments],
@@ -595,3 +609,106 @@ def run_dict(db: Session, ctx: OrgContext, run: m.SimulationRun, with_feed: bool
                 "identical": all(a[k] == b[k] for k in keys),
             }
     return out
+
+
+# ---------------------------------------------------------------- эпизод замедления (экран 04)
+
+
+def episode_detail(db: Session, ctx: OrgContext, shift: m.Shift, index: int) -> dict:
+    inp = shift_input(db, shift)
+    episodes = metrics.slowdown_episodes(inp)
+    ep = next((e for e in episodes if e["index"] == index), None)
+    if ep is None:
+        raise not_found("Эпизод замедления не найден.")
+    cycles = [c for c in inp.cycles if ep["first_cycle_no"] <= c.cycle_no <= ep["last_cycle_no"]]
+    source = db.get(m.DataSource, shift.source_id)
+    mx = shift.machine.external_id
+    pad = timedelta(minutes=10)
+    w_start, w_end = max(ep["start"] - pad, shift.start), min(ep["end"] + pad, inp.horizon)
+    return {
+        "context": {
+            "shift_id": shift.id,
+            "shift": shift.external_id,
+            "machine": mx,
+            "product": shift.product,
+            "active_cavities": shift.active_cavities,
+            "ideal_cycle_s": shift.ideal_cycle_s,
+            "date": shift.start.astimezone(_tz()).date().isoformat(),
+            "source": source.slug,
+            "source_title": source.title,
+            "shift_start": iso(shift.start),
+            "shift_end": iso(shift.end),
+        },
+        "episode": {**ep, "start": iso(ep["start"]), "end": iso(ep["end"])},
+        "total": len(episodes),
+        "prev": index - 1 if index > 1 else None,
+        "next": index + 1 if index < len(episodes) else None,
+        "method": f"Циклы подряд дольше идеального ({shift.ideal_cycle_s:g} с) более чем на {int(metrics.SLOW_THRESHOLD * 100)}%; разрыв в циклах завершает эпизод.",
+        "cycles": [{"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced} for c in cycles],
+        # окрестность для графика: эпизод ± 10 минут в пределах смены и известной истории
+        "window": {"start": iso(w_start), "end": iso(w_end)},
+        "window_cycles": [
+            {"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced}
+            for c in inp.cycles
+            if w_start <= c.end - timedelta(seconds=c.duration_s) and c.end <= w_end
+        ],
+        "evidence": interval_evidence(db, shift.id, ep["start"], ep["end"], ctx.user.id),
+        "permissions": {"notes_create": ctx.can("notes.create", mx), "raw_read": ctx.can("sources.raw.read", mx)},
+    }
+
+
+def _note_bounds(shift: m.Shift, start: datetime, end: datetime):
+    if start.tzinfo is None or end.tzinfo is None:
+        raise HTTPException(422, {"code": "invalid_datetime", "message": "Время наблюдения должно быть со смещением (+05:00)."})
+    if not (shift.start <= start < end <= shift.end):
+        raise HTTPException(422, {"code": "outside_shift_window", "message": "Интервал наблюдения должен лежать внутри смены, начало раньше конца."})
+
+
+def _note_text(comment: str) -> str:
+    text = comment.strip()
+    if not text:
+        raise HTTPException(422, {"code": "required", "message": "Опишите наблюдение."})
+    return text
+
+
+def create_note(db: Session, ctx: OrgContext, shift: m.Shift, start: datetime, end: datetime, comment: str) -> dict:
+    ctx.require("notes.create", shift.machine.external_id)
+    _note_bounds(shift, start, end)
+    text = _note_text(comment)
+    used = db.scalar(
+        select(func.count(func.distinct(m.MasterNote.record_id))).where(m.MasterNote.shift_id == shift.id, m.MasterNote.origin == "user")
+    ) or 0
+    note = m.MasterNote(
+        shift_id=shift.id, record_id=f"{shift.external_id}-U{used + 1}", revision=1, start=start, end=end, comment=text,
+        origin="user", author_user_id=ctx.user.id,
+    )
+    db.add(note)
+    db.commit()
+    return {"note_id": note.id, "record_id": note.record_id, "revision": 1}
+
+
+def revise_note(db: Session, ctx: OrgContext, note_id: str, comment: str, start: datetime | None, end: datetime | None, expected_revision: int) -> dict:
+    """Своя заметка меняется только новой версией; прежняя остаётся, решения мастера не переписываются."""
+    note = db.get(m.MasterNote, note_id)
+    shift = db.get(m.Shift, note.shift_id) if note else None
+    if note is None or shift.organization_id != ctx.org.id or not ctx.can("evidence.read", shift.machine.external_id):
+        raise not_found("Заметка не найдена.")
+    if note.origin != "user" or note.author_user_id != ctx.user.id:
+        raise HTTPException(403, {"code": "forbidden", "message": "Изменить можно только свою заметку."})
+    ctx.require("notes.revise_own", shift.machine.external_id)
+    latest = db.scalar(select(func.max(m.MasterNote.revision)).where(m.MasterNote.shift_id == shift.id, m.MasterNote.record_id == note.record_id))
+    if expected_revision != latest:
+        raise HTTPException(409, {"code": "version_conflict", "message": "Заметка изменилась. Обновите данные.", "details": {"current_revision": latest}})
+    start, end = start or note.start, end or note.end
+    _note_bounds(shift, start, end)
+    new = m.MasterNote(
+        shift_id=shift.id, record_id=note.record_id, revision=latest + 1, start=start, end=end, comment=_note_text(comment),
+        origin="user", author_user_id=ctx.user.id,
+    )
+    db.add(new)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, {"code": "version_conflict", "message": "Заметка изменилась. Обновите данные."}) from None
+    return {"note_id": new.id, "record_id": new.record_id, "revision": new.revision}

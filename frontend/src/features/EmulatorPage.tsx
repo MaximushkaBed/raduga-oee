@@ -7,7 +7,7 @@ import { dateTime, int, minutes, pct, STATE_TITLES, time, timeSec } from '../sha
 import { IconArrow } from '../shared/icons'
 import type { Analysis, RunInfo, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
-import { CyclesChart, StateBar, StateLegend } from './charts'
+import { CyclesChart, shiftChartProps, StateBar, StateLegend } from './charts'
 import { ErrorBox, Loading } from './common'
 
 const RUN_STATUS: Record<string, string> = { running: 'Идёт', paused: 'Пауза', completed: 'Смена завершена', failed: 'Ошибка' }
@@ -295,7 +295,7 @@ export function RunPage() {
           {!a && <p className="muted">Ожидание первых событий…</p>}
           {a && (
             <>
-              <CyclesChart a={a} selected={null} onSelect={() => undefined} />
+              <CyclesChart {...shiftChartProps(a)} />
               <div className="statebar-wrap">
                 <StateBar states={a.states} start={a.context.start} end={a.context.end} />
                 <StateLegend withUnknown={false} />

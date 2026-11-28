@@ -133,6 +133,8 @@ export interface EventRow {
 }
 
 export interface Evidence {
+  origin?: 'import' | 'user'
+  author?: string | null
   record_id: string
   kind: 'controller_message' | 'master_note'
   schema: string

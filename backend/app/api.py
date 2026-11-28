@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Response, UploadFile, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -281,3 +283,37 @@ def stream_events(source: str, body: StreamIn, ctx: OrgContext = Depends(org_con
         db.rollback()
         raise HTTPException(422, {"code": "event_rejected", "message": "Событие отклонено.", "details": e.as_dict()}) from None
     return stats
+
+
+# ---------------------------------------------------------------- эпизоды замедления и наблюдения
+
+
+@router.get("/organizations/{org_slug}/shifts/{shift_id}/episodes/{index}")
+def episode(shift_id: str, index: int, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    sh = services.get_shift(db, ctx, shift_id, permission="evidence.read")
+    return services.episode_detail(db, ctx, sh, index)
+
+
+class NoteIn(BaseModel):
+    shift_id: str
+    start: datetime
+    end: datetime
+    comment: str = Field(max_length=1000)
+
+
+class NoteRevisionIn(BaseModel):
+    comment: str = Field(max_length=1000)
+    start: datetime | None = None
+    end: datetime | None = None
+    expected_revision: int
+
+
+@router.post("/organizations/{org_slug}/notes", status_code=201)
+def create_note(body: NoteIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    sh = services.get_shift(db, ctx, body.shift_id)
+    return services.create_note(db, ctx, sh, body.start, body.end, body.comment)
+
+
+@router.post("/organizations/{org_slug}/notes/{note_id}/revisions", status_code=201)
+def revise_note(note_id: str, body: NoteRevisionIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    return services.revise_note(db, ctx, note_id, body.comment, body.start, body.end, body.expected_revision)

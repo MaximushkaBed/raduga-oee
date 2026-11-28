@@ -231,12 +231,12 @@ function EventDetailView({
             <span className="ev-icon">{r.kind === 'controller_message' ? <IconMachine /> : <IconUser />}</span>
             <div className="ev-body">
               <b>
-                {r.kind === 'controller_message' ? 'Станок' : 'Мастер'} · {r.time ? timeSec(r.time) : `${time(r.start!)}–${time(r.end!)}`}
+                {r.kind === 'controller_message' ? 'Станок' : r.origin === 'user' ? (r.author ?? 'Сотрудник') : 'Мастер'} · {r.time ? timeSec(r.time) : `${time(r.start!)}–${time(r.end!)}`}
               </b>
               <span>{r.text}</span>
               <span className="muted small">{r.record_id}</span>
             </div>
-            {e.permissions.raw_read && (
+            {e.permissions.raw_read && r.origin !== 'user' && (
               <button className="link" onClick={() => openRaw(r.record_id, r.schema)}>
                 Открыть в источнике <IconArrow />
               </button>

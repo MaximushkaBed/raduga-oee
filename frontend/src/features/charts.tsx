@@ -1,6 +1,6 @@
 import { useId, useMemo } from 'react'
 import type { Analysis, Episode, StateRow } from '../shared/types'
-import { int, ms, range, STATE_TITLES, time } from '../shared/format'
+import { int, ms, range, STATE_TITLES, time, timeSec } from '../shared/format'
 
 const W = 820
 
@@ -13,78 +13,102 @@ function hourTicks(start: number, end: number) {
   return out
 }
 
+/** Для короткого окна — пять равных делений с секундами (08:43:30, 08:53:30 …). */
+function windowTicks(start: number, end: number) {
+  return [0, 1, 2, 3, 4].map((i) => start + ((end - start) * i) / 4)
+}
+
+export interface CycleRow {
+  no: number
+  end: string
+  duration_s: number
+  produced: number
+}
+
+export interface CyclesChartProps {
+  start: string
+  end: string
+  cycles: CycleRow[]
+  ideal: number
+  episodes: Pick<Episode, 'index' | 'start' | 'end' | 'avg_duration_s'>[]
+  selected?: number | null
+  onSelect?: (index: number) => void
+  label: string
+}
+
+export const shiftChartProps = (a: Analysis): CyclesChartProps => ({
+  start: a.context.start,
+  end: a.context.end,
+  cycles: a.cycles,
+  ideal: a.metrics.ideal_cycle_s,
+  episodes: a.episodes,
+  label: `Длительность циклов смены ${a.context.shift}`,
+})
+
 /** Длительность циклов по времени их завершения. Линия рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL). */
-export function CyclesChart({
-  a,
-  selected,
-  onSelect,
-}: {
-  a: Analysis
-  selected: number | null
-  onSelect: (index: number) => void
-}) {
+export function CyclesChart({ start, end, cycles, ideal, episodes, selected = null, onSelect, label }: CyclesChartProps) {
   const H = 210
   const pad = { l: 44, r: 12, t: 12, b: 26 }
-  const x0 = ms(a.context.start)
-  const x1 = ms(a.context.end)
-  const ideal = a.metrics.ideal_cycle_s
-  const maxDur = Math.max(ideal, ...a.cycles.map((c) => c.duration_s))
+  const x0 = ms(start)
+  const x1 = ms(end)
+  const short = x1 - x0 <= 3 * 3600_000
+  const maxDur = Math.max(ideal, ...cycles.map((c) => c.duration_s))
   const yMin = ideal * 0.75
   const yMax = maxDur * 1.15
-  const sx = (t: number) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r)
+  const sx = (t: number) => pad.l + ((Math.min(Math.max(t, x0), x1) - x0) / (x1 - x0)) * (W - pad.l - pad.r)
   const sy = (v: number) => pad.t + (1 - (v - yMin) / (yMax - yMin)) * (H - pad.t - pad.b)
 
   const path = useMemo(() => {
     let d = ''
     let prevEnd: number | null = null
-    for (const c of a.cycles) {
-      const end = ms(c.end)
-      const start = end - c.duration_s * 1000
-      const gap = prevEnd === null || Math.abs(start - prevEnd) > 1000
-      // ступенька: цикл занимает отрезок [start, end] на своей длительности
-      d += `${gap ? 'M' : 'L'}${sx(start).toFixed(1)},${sy(c.duration_s).toFixed(1)}L${sx(end).toFixed(1)},${sy(c.duration_s).toFixed(1)}`
-      prevEnd = end
+    for (const c of cycles) {
+      const e = ms(c.end)
+      const s0 = e - c.duration_s * 1000
+      if (e < x0 || s0 > x1) continue
+      const gap = prevEnd === null || Math.abs(s0 - prevEnd) > 1000
+      // ступенька: цикл занимает отрезок [начало, завершение] на своей длительности
+      d += `${gap ? 'M' : 'L'}${sx(s0).toFixed(1)},${sy(c.duration_s).toFixed(1)}L${sx(e).toFixed(1)},${sy(c.duration_s).toFixed(1)}`
+      prevEnd = e
     }
     return d
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [a])
+  }, [cycles, start, end, ideal])
 
-  const yTicks = Array.from(new Set([ideal, ...a.episodes.map((e) => Math.round(e.avg_duration_s))])).sort((p, q) => p - q)
+  const yTicks = Array.from(new Set([ideal, ...episodes.map((e) => Math.round(e.avg_duration_s))])).sort((p, q) => p - q)
+  const xTicks = short ? windowTicks(x0, x1) : hourTicks(x0, x1)
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`Длительность циклов смены ${a.context.shift}, идеальный цикл ${ideal} с`}>
-      {a.episodes.map((e) => (
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`${label}, идеальный цикл ${ideal} с`}>
+      {episodes.map((e) => (
         <rect
           key={e.index}
-          className={`episode-band${selected === e.index ? ' selected' : ''}`}
+          className={`episode-band${selected === e.index ? ' selected' : ''}${onSelect ? '' : ' static'}`}
           x={sx(ms(e.start))}
           y={pad.t}
           width={Math.max(2, sx(ms(e.end)) - sx(ms(e.start)))}
           height={H - pad.t - pad.b}
-          onClick={() => onSelect(e.index)}
-          tabIndex={0}
-          role="button"
-          aria-label={`Замедление ${e.index}: ${range(e.start, e.end)}`}
-          onKeyDown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && onSelect(e.index)}
+          onClick={onSelect ? () => onSelect(e.index) : undefined}
+          tabIndex={onSelect ? 0 : undefined}
+          role={onSelect ? 'button' : undefined}
+          aria-label={onSelect ? `Замедление ${e.index}: ${range(e.start, e.end)}` : undefined}
+          onKeyDown={onSelect ? (ev) => (ev.key === 'Enter' || ev.key === ' ') && onSelect(e.index) : undefined}
         />
       ))}
       <line x1={pad.l} x2={pad.l} y1={pad.t} y2={H - pad.b} className="axis" />
       <line x1={pad.l} x2={W - pad.r} y1={H - pad.b} y2={H - pad.b} className="axis" />
       {yTicks.map((v) => (
-        <g key={v}>
-          <text x={pad.l - 8} y={sy(v) + 4} textAnchor="end" className="tick">
-            {v} с
-          </text>
-        </g>
+        <text key={v} x={pad.l - 8} y={sy(v) + 4} textAnchor="end" className="tick">
+          {v} с
+        </text>
       ))}
       <line x1={pad.l} x2={W - pad.r} y1={sy(ideal)} y2={sy(ideal)} className="ideal-line" />
       <text x={W - pad.r - 4} y={sy(ideal) + 16} textAnchor="end" className="tick">
         Идеальный цикл · {ideal} с
       </text>
       <path d={path} className="cycle-line" />
-      {hourTicks(x0, x1).map((t) => (
-        <text key={t} x={sx(t)} y={H - 6} textAnchor="middle" className="tick">
-          {time(new Date(t).toISOString())}
+      {xTicks.map((t, i) => (
+        <text key={t} x={sx(t)} y={H - 6} textAnchor={short && i === 0 ? 'start' : short && i === xTicks.length - 1 ? 'end' : 'middle'} className="tick">
+          {short ? timeSec(new Date(t).toISOString()) : time(new Date(t).toISOString())}
         </text>
       ))}
     </svg>
@@ -214,50 +238,5 @@ export function OutputChart({ a }: { a: Analysis }) {
         </text>
       ))}
     </svg>
-  )
-}
-
-export function EpisodeCard({ e, total }: { e: Episode; total: number }) {
-  return (
-    <div className="episode-card">
-      <div className="episode-head">
-        <strong>Замедление {range(e.start, e.end)}</strong>
-        <span className="muted">
-          {e.index} из {total}
-        </span>
-      </div>
-      <div className="episode-stats">
-        <div>
-          <b>{Math.round(e.avg_duration_s)} с</b>
-          <span>Фактический цикл</span>
-        </div>
-        <div>
-          <b>{e.ideal_cycle_s} с</b>
-          <span>Идеальный цикл</span>
-        </div>
-        <div>
-          <b>{e.cycles}</b>
-          <span>Циклов</span>
-        </div>
-        <div>
-          <b>{int(e.produced)} шт</b>
-          <span>Произведено</span>
-        </div>
-        <div>
-          <b>{int(e.loss_seconds / 60)} мин</b>
-          <span>Потери идеального времени</span>
-        </div>
-        <div>
-          <b>{int(e.loss_units)} шт</b>
-          <span>Эквивалент потери темпа</span>
-        </div>
-      </div>
-      <p className="muted small">
-        Циклы №{e.first_cycle_no}–{e.last_cycle_no}; время в данных — завершение цикла.{' '}
-        {e.evidence_ids.length === 0
-          ? 'Сообщений станка и записей мастера об этом интервале нет — причина не установлена.'
-          : `Связанные записи: ${e.evidence_ids.join(', ')}.`}
-      </p>
-    </div>
   )
 }

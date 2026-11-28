@@ -7,7 +7,7 @@ import { CATEGORY_TITLES, date, int, minutes, pct, range, timeSec } from '../sha
 import { IconArrow, IconChevron, IconSpark } from '../shared/icons'
 import type { Analysis, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
-import { CyclesChart, EpisodeCard, OutputChart, StateBar, StateLegend } from './charts'
+import { CyclesChart, OutputChart, shiftChartProps, StateBar, StateLegend } from './charts'
 import { Empty, ErrorBox, Loading } from './common'
 import { ShiftPicker } from './ShiftPicker'
 
@@ -51,18 +51,13 @@ export function OverviewPage() {
     next.set('tab', t)
     setSearch(next, { replace: true })
   }
-  const selectEpisode = (i: number) => {
-    const next = new URLSearchParams(search)
-    next.set('episode', String(i))
-    next.set('tab', 'cycles')
-    setSearch(next, { replace: true })
-  }
+  // выбор янтарного участка открывает экран 04
+  const selectEpisode = (i: number) => navigate(`/shifts/${shiftId}/cycles${qs({ source, episode: String(i) })}`)
 
   if (error) return <Shell crumbs={['Обзор']}><ErrorBox error={error} /></Shell>
   if (!a) return <Shell crumbs={['Обзор']}><Loading /></Shell>
 
   const mt = a.metrics
-  const ep = a.episodes.find((e) => e.index === episode) ?? null
   const cats = a.downtime_by_category_seconds
   const hasUnknown = a.states.some((s) => s.state === 'NO_SIGNAL')
 
@@ -159,11 +154,10 @@ export function OverviewPage() {
           </div>
           {tab === 'cycles' && (
             <>
-              <CyclesChart a={a} selected={episode} onSelect={selectEpisode} />
+              <CyclesChart {...shiftChartProps(a)} selected={episode} onSelect={selectEpisode} />
               <div className="muted small">
                 {a.episodes.length > 0 ? `${a.episodes.length} участка замедления — выберите участок на графике` : 'Замедлений не найдено'}
               </div>
-              {ep && <EpisodeCard e={ep} total={a.episodes.length} />}
             </>
           )}
           {tab === 'states' && (
