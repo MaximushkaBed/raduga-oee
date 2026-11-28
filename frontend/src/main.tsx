@@ -387,7 +387,7 @@ function App() {
                           );
                           setBatch(null);
                           await loadList();
-                          location.hash = "shift/" + res.ids[0];
+                          if (route() === "sources") location.hash = "shift/" + res.ids[0];
                         })
                       }
                     >
