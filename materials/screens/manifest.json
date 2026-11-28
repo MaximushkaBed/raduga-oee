@@ -1,0 +1,189 @@
+[
+  {
+    "id": "01",
+    "title": "Обзор смены S01",
+    "file": "screens/01.jpg",
+    "route": "/shifts/S01?source=training-01",
+    "active_navigation": "Обзор",
+    "note": "Утверждённая основа; в общей оболочке добавить Помощь.",
+    "width": 1536,
+    "height": 996,
+    "sha256": "51fbb0ad3ebc319f173f50af12371c2e8c4c8a36155f8730971079a91dcb9e25"
+  },
+  {
+    "id": "02",
+    "title": "Список смен",
+    "file": "screens/02.png",
+    "route": "/shifts",
+    "active_navigation": "Смены",
+    "note": "S10 неполная; выбор двух строк открывает сравнение.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "f8413e1e61300a3116b1d61dddc84cbdce844076b7df565fb31e26bed79b412f"
+  },
+  {
+    "id": "03",
+    "title": "Разбор остановки",
+    "file": "screens/03.png",
+    "route": "/events/S01-D0?source=training-01&shift=S01",
+    "active_navigation": "События",
+    "note": "Предложение ИИ и решение мастера раздельны.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "9c4c702c0ad541ae6d8d550398087648e799587bda51b3ec50823df70eea4ebe"
+  },
+  {
+    "id": "04",
+    "title": "Детали замедления",
+    "file": "screens/04.png",
+    "route": "/shifts/S01/cycles?source=training-01&episode=1",
+    "active_navigation": "Обзор",
+    "note": "В таблице указано завершение цикла.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "e3b27223a8521e2a1e348bc2fbef48a22a8d288652b81c4e4c9c87e2a9c39bc8"
+  },
+  {
+    "id": "05",
+    "title": "Новый сценарий",
+    "file": "screens/05.png",
+    "route": "/scenarios/new",
+    "active_navigation": "Сценарии",
+    "note": "Сначала формирование и проверка условий, затем запуск.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "410aab93ea1556f35b103cb2033ed632deb20c374ac5ec7f7355716bcded1a23"
+  },
+  {
+    "id": "06",
+    "title": "Симуляция 21 дня",
+    "file": "screens/06.jpg",
+    "route": "/scenarios/R01",
+    "active_navigation": "Сценарии",
+    "note": "Утверждённая основа. Числа прогноза иллюстративны.",
+    "width": 1536,
+    "height": 996,
+    "sha256": "1ee521f8302e1e362144dd52684c979fcc42dda3c58abdafefff323e11f478cd"
+  },
+  {
+    "id": "07",
+    "title": "Проверка прогноза",
+    "file": "screens/07.png",
+    "route": "/forecasts/F-R01-14",
+    "active_navigation": "Прогноз",
+    "note": "После следующей смены прогон снова на паузе; пример результата.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "191019cf468b2408c408a5d77da08ecdb6b99381636d3e2bfbf9edfdffaf706d"
+  },
+  {
+    "id": "08",
+    "title": "Источники данных",
+    "file": "screens/08.png",
+    "route": "/sources/training-01",
+    "active_navigation": "Источники",
+    "note": "14 CSV сгруппированы по семи типам.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "d6b81ce9d91557e847f23058d3e8eacd1ca2ce65ce02600b49a653209ca55676"
+  },
+  {
+    "id": "09",
+    "title": "Неполная смена S10",
+    "file": "screens/09.png",
+    "route": "/shifts/S10?source=training-01",
+    "active_navigation": "Обзор",
+    "note": "Нет полного OEE. Лента состояний схематична.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "5c5744b17cfc8a358942066d3ebd0f5eb92661284ce6eb1de432e6b703c22aa6"
+  },
+  {
+    "id": "10",
+    "title": "Обзор с ИИ-помощником",
+    "file": "screens/10.png",
+    "route": "/shifts/S01?source=training-01&assistant=open",
+    "active_navigation": "Обзор",
+    "note": "Вариант экрана 01 с открытой панелью; не новый раздел.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "214176df02fc34c42a47ee24720c03b627920b54f183be2e8426724769de7ae0"
+  },
+  {
+    "id": "11",
+    "title": "Расчёт без замедлений",
+    "file": "screens/11.png",
+    "route": "/scenarios/compare?source=training-01&shift=S01",
+    "active_navigation": "Сценарии",
+    "note": "Детерминированный расчёт при допущениях, не проверенный прогноз.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "5f9b26ab3b58180781f8988730dfe7e97a1983b96e5ec2b25779100064e00bd0"
+  },
+  {
+    "id": "12",
+    "title": "Подключения ИИ",
+    "file": "screens/12.png",
+    "route": "/settings/connections",
+    "active_navigation": "Настройки",
+    "note": "Финальная версия подписей журнала.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "7c3ac2f3f17b9bdaf38533480a4cdc44554e232f8a550c99f6931169091a2ef9"
+  },
+  {
+    "id": "13",
+    "title": "Подключить ChatGPT",
+    "file": "screens/13.png",
+    "route": "/settings/connections/chatgpt/setup",
+    "active_navigation": "Настройки",
+    "note": "Адрес raduga.example — пример. Статусы подтверждаются реальными проверками.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "67641d300a07be41f9365f2a3bfaa8f6794cdaa283bad2c4da5cfd069d4a3953"
+  },
+  {
+    "id": "14",
+    "title": "Демонстрации и инструкции",
+    "file": "screens/14.png",
+    "route": "/help",
+    "active_navigation": "Помощь",
+    "note": "Каталог интерактивных примеров и инструкций.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "168e15d62f9b9987bc866ff299503605999801558919a2f15add121badab677d"
+  },
+  {
+    "id": "15",
+    "title": "Учебный разбор смены",
+    "file": "screens/15.png",
+    "route": "/demo/sessions/{session_id}/steps/3",
+    "active_navigation": "События",
+    "note": "На проверке остаётся одна остановка; всего по-прежнему две.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "5e3d6dea43cc7cf80519582ef3c5d2893a1ca8140ceffe9cf2cc226ecc73c9cf"
+  },
+  {
+    "id": "16",
+    "title": "Сводка руководителя",
+    "file": "screens/16.png",
+    "route": "/overview?source=training-01&date=2026-11-01",
+    "active_navigation": "Обзор",
+    "note": "Новый макет, расширяющий выбранный стиль. Значения из S01 и S02.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "f859e25b34023b92852758cf65831923df774759abdfe85dda8549741f336369"
+  },
+  {
+    "id": "17",
+    "title": "Участники и доступ",
+    "file": "screens/17.png",
+    "route": "/settings/members",
+    "active_navigation": "Настройки",
+    "note": "Новый макет: роли и область доступа назначаются отдельно.",
+    "width": 1557,
+    "height": 1010,
+    "sha256": "e572f6f11b9874cc40131dd1cf21e3fcdcbd781a6412c91d1143ccd423551ded"
+  }
+]

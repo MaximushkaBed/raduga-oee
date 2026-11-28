@@ -1,0 +1,39 @@
+{
+  "status": "passed",
+  "scope": "Input materials only; future web application not implemented/tested by this script",
+  "participant_csv_files": 14,
+  "records": {
+    "shifts": 10,
+    "states": 70,
+    "cycles": 8081,
+    "messages": 20,
+    "notes": 20,
+    "quality": 10,
+    "planned_breaks": 10
+  },
+  "screen_files": 17,
+  "roles": 9,
+  "permissions": 30,
+  "checks": [
+    "CSV relations and unique keys",
+    "state accounting and breaks",
+    "cycle/quality agreement",
+    "all shift expected metrics",
+    "S01 slowdown episodes",
+    "S08 rounding",
+    "S10 unknown totals",
+    "counterfactual arithmetic",
+    "screen hashes",
+    "JSON syntax",
+    "role separation",
+    "Markdown links",
+    "participant-only source selection"
+  ],
+  "offline_viewer": {
+    "images": 34,
+    "unique_screen_images": 17,
+    "links_and_anchors": "passed",
+    "network_dependencies": false,
+    "browser_render": "Not performed; no working browser binary in packaging runtime. Original 17 screen images visually reviewed."
+  }
+}

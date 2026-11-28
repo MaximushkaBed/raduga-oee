@@ -1,0 +1,342 @@
+{
+  "version": 1,
+  "default_deny": true,
+  "roles": {
+    "owner": {
+      "title": "Владелец",
+      "scope": "Организация для администрирования; производственный доступ только через отдельную роль",
+      "landing": "/settings/organization"
+    },
+    "admin": {
+      "title": "Администратор",
+      "scope": "Настройки и технические операции организации; производственный доступ отдельно",
+      "landing": "/settings/members"
+    },
+    "manager": {
+      "title": "Руководитель",
+      "scope": "Вся организация либо назначенные участки",
+      "landing": "/overview"
+    },
+    "master": {
+      "title": "Мастер",
+      "scope": "Назначенные участки и станки",
+      "landing": "/events?status=pending"
+    },
+    "operator": {
+      "title": "Оператор",
+      "scope": "Назначенные станки; по умолчанию текущая смена, история в этой области доступна",
+      "landing": "/overview"
+    },
+    "analyst": {
+      "title": "Технолог аналитик",
+      "scope": "Назначенные участки и станки",
+      "landing": "/scenarios"
+    },
+    "maintenance": {
+      "title": "Наладчик",
+      "scope": "Назначенные участки и станки",
+      "landing": "/events"
+    },
+    "quality": {
+      "title": "ОТК",
+      "scope": "Назначенные участки и станки",
+      "landing": "/shifts?tab=quality"
+    },
+    "viewer": {
+      "title": "Наблюдатель",
+      "scope": "Назначенная область только для просмотра",
+      "landing": "/shifts"
+    }
+  },
+  "permissions": {
+    "org.settings.write": {
+      "title": "Настройки организации",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "org.members.read": {
+      "title": "Список участников и назначений",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "org.members.invite": {
+      "title": "Приглашение участников",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "org.members.disable": {
+      "title": "Блокировка обычных участников",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "org.roles.basic": {
+      "title": "Назначение базовых ролей",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "org.roles.privileged": {
+      "title": "Назначение мастера руководителя администратора",
+      "roles": [
+        "owner"
+      ]
+    },
+    "org.ownership.manage": {
+      "title": "Владение организацией",
+      "roles": [
+        "owner"
+      ]
+    },
+    "machines.catalog.manage": {
+      "title": "Каталог станков и участков",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "production.read": {
+      "title": "Смены и производственные показатели",
+      "roles": [
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    },
+    "production.export": {
+      "title": "Экспорт доступных результатов",
+      "roles": [
+        "manager",
+        "master",
+        "analyst",
+        "quality",
+        "viewer"
+      ]
+    },
+    "evidence.read": {
+      "title": "Исходные сообщения заметки и циклы",
+      "roles": [
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    },
+    "notes.create": {
+      "title": "Добавление наблюдения",
+      "roles": [
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality"
+      ]
+    },
+    "notes.revise_own": {
+      "title": "Новая версия своей заметки",
+      "roles": [
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality"
+      ]
+    },
+    "decisions.propose": {
+      "title": "Предложение причины человеком",
+      "roles": [
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality"
+      ]
+    },
+    "decisions.confirm": {
+      "title": "Сохранение окончательной причины",
+      "roles": [
+        "master"
+      ]
+    },
+    "sources.metadata.read": {
+      "title": "Статус загрузки и технические сведения",
+      "roles": [
+        "owner",
+        "admin",
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    },
+    "sources.import": {
+      "title": "Импорт в разрешённую область",
+      "roles": [
+        "owner",
+        "admin",
+        "master",
+        "analyst"
+      ]
+    },
+    "sources.raw.read": {
+      "title": "Содержимое исходных файлов",
+      "roles": [
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    },
+    "quality.revise": {
+      "title": "Публикация исправления сводки качества",
+      "roles": [
+        "quality"
+      ]
+    },
+    "baseline.version.create": {
+      "title": "Новая версия нормативов на будущее",
+      "roles": [
+        "analyst"
+      ]
+    },
+    "scenarios.read": {
+      "title": "Сценарии и отчёты прогонов",
+      "roles": [
+        "manager",
+        "master",
+        "analyst",
+        "viewer"
+      ]
+    },
+    "scenarios.create": {
+      "title": "Черновик условий и расчёт сравнения",
+      "roles": [
+        "manager",
+        "master",
+        "analyst"
+      ]
+    },
+    "runs.control_own": {
+      "title": "Запуск пауза продолжение своего прогона",
+      "roles": [
+        "manager",
+        "master",
+        "analyst"
+      ]
+    },
+    "ai.ask": {
+      "title": "Консультация по доступным данным",
+      "roles": [
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    },
+    "connections.self.manage": {
+      "title": "Своё MCP подключение",
+      "roles": [
+        "owner",
+        "admin",
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    },
+    "connections.policy.manage": {
+      "title": "Правила внешних подключений организации",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "audit.production.read": {
+      "title": "История производственных изменений",
+      "roles": [
+        "manager",
+        "master",
+        "analyst",
+        "quality",
+        "viewer"
+      ]
+    },
+    "audit.admin.read": {
+      "title": "История административных изменений без содержимого производственных записей",
+      "roles": [
+        "owner",
+        "admin"
+      ]
+    },
+    "demos.use": {
+      "title": "Изолированная учебная сессия",
+      "roles": [
+        "owner",
+        "admin",
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    },
+    "help.read": {
+      "title": "Демонстрации и инструкции",
+      "roles": [
+        "owner",
+        "admin",
+        "manager",
+        "master",
+        "operator",
+        "analyst",
+        "maintenance",
+        "quality",
+        "viewer"
+      ]
+    }
+  },
+  "grant_model": "Membership + RoleAssignment(role, scope_type, scope_ids). Union scopes only among assignments granting the same permission. Always intersect with organization, source policy, ownership constraints, and OAuth scope.",
+  "basic_assignable_roles": [
+    "operator",
+    "analyst",
+    "maintenance",
+    "quality",
+    "viewer"
+  ],
+  "privileged_assignable_roles": [
+    "master",
+    "manager",
+    "admin"
+  ],
+  "owner_assignment": "Only owner; at least one active owner must remain.",
+  "demo_guest": "Separate ephemeral identity; granted demo-local master actions only for its own demo source; no business organization access."
+}

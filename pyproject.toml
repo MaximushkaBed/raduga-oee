@@ -1,0 +1,8 @@
+[project]
+name = "raduga-oee"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi==0.135.1", "uvicorn==0.44.0", "psycopg[binary]==3.2.10",
+  "python-multipart>=0.0.22,<1", "scikit-learn==1.7.2"
+]

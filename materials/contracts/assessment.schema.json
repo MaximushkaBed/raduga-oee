@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CauseAssessmentOutput",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "category",
+    "explanation",
+    "evidence_ids",
+    "conflict"
+  ],
+  "properties": {
+    "status": {
+      "enum": [
+        "proposed",
+        "needs_clarification",
+        "insufficient_evidence"
+      ]
+    },
+    "category": {
+      "enum": [
+        "failure",
+        "changeover",
+        "material_wait",
+        "other",
+        null
+      ]
+    },
+    "explanation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 700
+    },
+    "evidence_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "conflict": {
+      "type": "boolean"
+    }
+  },
+  "description": "Evidence IDs must be a subset of supplied accessible records. A null category is valid for insufficient evidence; it is not automatically other."
+}

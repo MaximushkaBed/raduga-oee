@@ -1,0 +1,10 @@
+{
+  "status": "proposed",
+  "category": "failure",
+  "explanation": "Сообщение о падении давления согласуется с записью мастера об устранённой течи.",
+  "evidence_ids": [
+    "S01-A0",
+    "S01-N0"
+  ],
+  "conflict": false
+}
