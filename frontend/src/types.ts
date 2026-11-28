@@ -3,8 +3,20 @@ export type User = {
   display_name: string;
   organization_id: string;
   role: string;
+  machines: string[];
 };
-export type ShiftRef = { id: number; code: string; machine: string };
+export type ShiftRef = {
+  id: number;
+  code: string;
+  machine: string;
+  product: string;
+  start: string;
+  end: string;
+  target: number;
+  metrics: Metrics;
+  cycle_count: number;
+  stops: (State & { seconds: number; category: string | null })[];
+};
 export type Shift = {
   machine_id: string;
   shift_id: string;
@@ -22,7 +34,12 @@ export type State = {
   end: string;
   state: string;
 };
-export type Cycle = { end: string; duration_s: number; produced: number };
+export type Cycle = {
+  cycle_no: number;
+  end: string;
+  duration_s: number;
+  produced: number;
+};
 export type RecordRow = {
   record_id: string;
   time?: string;
@@ -82,7 +99,25 @@ export type Metrics = {
   stop_loss: number | null;
   speed_loss: number | null;
 };
+export type Episode = {
+  id: number;
+  start: string;
+  end: string;
+  cycle_count: number;
+  produced: number;
+  mean_cycle_s: number;
+  ideal_cycle_s: number;
+  lost_seconds: number;
+  equivalent_pieces: number;
+};
+export type EpisodePage = {
+  episode: Episode;
+  cycles: Cycle[];
+  next_offset: number | null;
+  evidence: RecordRow[];
+};
 export type Detail = {
+  episodes: Episode[];
   shift: Shift;
   metrics: Metrics;
   states: State[];
@@ -119,3 +154,15 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   return r.json();
 }
+
+export const localDate = (v: string) =>
+  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Almaty" }).format(
+    new Date(v),
+  );
+export const dateLabel = (v: string) =>
+  new Date(v).toLocaleDateString("ru-RU", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Almaty",
+  });

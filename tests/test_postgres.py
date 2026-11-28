@@ -70,6 +70,18 @@ class ProductionAPI(unittest.TestCase):
                         path = url + "/shifts/" + str(sid)
                         stop = path + "/events/S01-D0"
                         initial = api.get(path).json()
+                        ep_path = path + "/episodes/1"
+                        self.assertEqual(len(initial["episodes"]), 4)
+                        page = api.get(ep_path, params={"limit": 6}).json()
+                        self.assertEqual(
+                            [r["cycle_no"] for r in page["cycles"]], list(range(88, 94))
+                        )
+                        self.assertEqual(page["next_offset"], 6)
+                        self.assertEqual(page["evidence"], [])
+                        self.assertEqual(
+                            api.get(ep_path + "?offset=59").json()["next_offset"], None
+                        )
+                        self.assertEqual(api.get(path + "/episodes/5").status_code, 404)
                         self.assertEqual(initial["minutes"], {"pending": 50})
                         self.assertEqual(api.post(stop + "/analysis").status_code, 202)
                         self.assertTrue(process())
@@ -136,6 +148,7 @@ class ProductionAPI(unittest.TestCase):
                                 "UPDATE members SET role='master',organization_id='another' WHERE username='sergey'"
                             )
                         self.assertEqual(restarted.get(path).status_code, 404)
+                        self.assertEqual(restarted.get(ep_path).status_code, 404)
             finally:
                 admin.execute(
                     sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))

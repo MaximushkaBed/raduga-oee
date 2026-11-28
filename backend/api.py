@@ -12,6 +12,7 @@ from fastapi import (
     File,
     Header,
     HTTPException,
+    Query,
     Response,
     UploadFile,
 )
@@ -19,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from .episodes import slowdown_episodes
 from .production import duration, evidence, facts, parse
 from .store import ROOT, connect, matches, migrate
 
@@ -181,11 +183,45 @@ def commit(batch: uuid.UUID, conn: DB, user: User):
 @app.get(BASE + "/shifts")
 def shifts(conn: DB, user: User):
     require_reader(user)
-    return conn.execute(
-        """SELECT id,code,machine FROM shifts WHERE organization_id=%s AND machine=ANY(%s)
-                        AND source=%s ORDER BY code,machine""",
-        (user["organization_id"], user["machines"], SOURCE),
+    scope = (user["organization_id"], user["machines"], SOURCE)
+    rows = conn.execute(
+        """SELECT id,code,machine,payload->'shifts' AS shifts,payload->'states' AS states,
+                  payload->'quality' AS quality,jsonb_array_length(payload->'cycles') AS cycle_count
+           FROM shifts WHERE organization_id=%s AND machine=ANY(%s) AND source=%s ORDER BY code,machine""",
+        scope,
     ).fetchall()
+    latest = conn.execute(
+        """SELECT DISTINCT ON (d.shift_id,d.event) d.shift_id,d.event,d.category
+           FROM decisions d JOIN shifts s ON d.shift_id=s.id
+           WHERE s.organization_id=%s AND s.machine=ANY(%s) AND s.source=%s
+           ORDER BY d.shift_id,d.event,d.revision DESC""",
+        scope,
+    ).fetchall()
+    decisions = {(r["shift_id"], r["event"]): r["category"] for r in latest}
+    result = []
+    for row in rows:
+        shift = row["shifts"][0]
+        stops = [
+            {
+                **st,
+                "category": decisions.get((row["id"], st["record_id"])),
+                "seconds": duration(st),
+            }
+            for st in row["states"]
+            if st["state"] == "STOP"
+        ]
+        result.append(
+            {k: row[k] for k in ("id", "machine", "code", "cycle_count")}
+            | {
+                "start": shift["start"],
+                "end": shift["end"],
+                "product": shift["product"],
+                "target": shift["target_good"],
+                "metrics": facts(row),
+                "stops": stops,
+            }
+        )
+    return result
 
 
 def shift_group(conn, user, sid, lock=False):
@@ -198,6 +234,34 @@ def shift_group(conn, user, sid, lock=False):
     if not row:
         raise HTTPException(404, "Смена не найдена")
     return row["payload"]
+
+
+@app.get(BASE + "/sources/records")
+def record_counts(conn: DB, user: User):
+    require_reader(user)
+    return conn.execute(
+        """
+        SELECT entry.key AS kind, sum(jsonb_array_length(entry.value))::bigint AS count
+        FROM shifts s CROSS JOIN LATERAL jsonb_each(s.payload) AS entry
+        WHERE organization_id=%s AND machine=ANY(%s) AND source=%s GROUP BY entry.key ORDER BY entry.key
+    """,
+        (user["organization_id"], user["machines"], SOURCE),
+    ).fetchall()
+
+
+@app.get(BASE + "/shifts/{sid}/records/{kind}")
+def raw_records(
+    sid: int,
+    kind: Literal[
+        "shifts", "states", "cycles", "messages", "notes", "quality", "planned_breaks"
+    ],
+    conn: DB,
+    user: User,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    records = shift_group(conn, user, sid)[kind]
+    return {"total": len(records), "records": records[offset : offset + limit]}
 
 
 def stop_for(group, event):
@@ -242,8 +306,33 @@ def detail(sid: int, conn: DB, user: User):
         "metrics": facts(g),
         "states": g["states"],
         "cycles": g["cycles"],
+        "episodes": slowdown_episodes(g),
         "events": events,
         "minutes": minutes,
+    }
+
+
+@app.get(BASE + "/shifts/{sid}/episodes/{episode_id}")
+def episode_detail(
+    sid: int,
+    episode_id: int,
+    conn: DB,
+    user: User,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    group = shift_group(conn, user, sid)
+    episodes = slowdown_episodes(group)
+    if not 1 <= episode_id <= len(episodes):
+        raise HTTPException(404, "Эпизод не найден")
+    selected = episodes[episode_id - 1]
+    first = selected["offset"]
+    count = selected["cycle_count"]
+    return {
+        "episode": selected,
+        "cycles": group["cycles"][first + offset : first + min(count, offset + limit)],
+        "evidence": evidence(group, selected),
+        "next_offset": offset + limit if offset + limit < count else None,
     }
 
 
