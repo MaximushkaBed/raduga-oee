@@ -38,7 +38,7 @@ export default async function setup(config: FullConfig) {
   }
   const cleanup = () => compose(['down', '--volumes'])
   try {
-    compose(['up', process.env.E2E_SKIP_BUILD === '1' ? '--no-build' : '--build', '-d', '--wait', 'api'])
+    compose(['up', process.env.E2E_SKIP_BUILD === '1' ? '--no-build' : '--build', '-d', '--wait'])
     compose(['exec', '-T', 'api', 'python', '-m', 'app.demo.seed', 'demo', '--import-fixtures'])
     // Утилита тестов приходит по stdin и остаётся вне образа приложения.
     compose(

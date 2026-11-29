@@ -36,6 +36,37 @@ def expect_rejected(conn, statement, code):
         raise AssertionError("Ограничение должно было отклонить запись")
 
 
+def check_assessment_queue_rollback(cfg, conn):
+    """Откат очереди сохраняет результат разбора и отказывается потерять ожидающее задание."""
+    older, queued = "8d41ad0b62ce", "40c81331c386"
+    legacy = conn.execute("SELECT status, error_code FROM cause_assessments WHERE id='elsewhere'").fetchone()
+    assert legacy == ("error", "interrupted")
+    conn.execute("""INSERT INTO cause_assessments
+        (id,event_id,status,evidence_ids,provider,model,prompt_version,input_hash,input_record_ids,input_snapshot,created_at)
+        SELECT 'queue-drill',event_id,'running','[]',provider,model,prompt_version,input_hash,'[]',
+               '{"stop":{},"records":[]}',now() FROM cause_assessments WHERE id='elsewhere'""")
+    try:
+        command.downgrade(cfg, older)
+    except RuntimeError as exc:
+        assert "завершения очереди" in str(exc)
+    else:
+        raise AssertionError("Миграция удалила ожидающую оценку")
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == (queued,)
+    assert (
+        conn.execute("SELECT input_snapshot FROM cause_assessments WHERE id='queue-drill'").fetchone()[0]["records"]
+        == []
+    )
+    conn.execute(
+        "UPDATE cause_assessments SET status='error', error_code='not_configured', finished_at=now() WHERE id='queue-drill'"
+    )
+    command.downgrade(cfg, older)
+    command.upgrade(cfg, queued)
+    assert conn.execute("SELECT status,error_code FROM cause_assessments WHERE id='queue-drill'").fetchone() == (
+        "error",
+        "not_configured",
+    )
+
+
 def main():
     """Пройти ошибочное обновление, восстановление связи, откат и повторный выпуск."""
     dsn = os.environ["RADUGA_AUDIT_DATABASE_URL"]
@@ -115,6 +146,7 @@ def main():
         command.upgrade(cfg, "head")
         assert conn.execute(archive_query).fetchall() == original_files
         assert conn.execute("SELECT count(*) FROM master_decisions WHERE id='after-upgrade'").fetchone() == (1,)
+        check_assessment_queue_rollback(cfg, conn)
         print("Сохранены исходные байты 14 файлов, 8 081 цикл и решение после обновления.")
 
 

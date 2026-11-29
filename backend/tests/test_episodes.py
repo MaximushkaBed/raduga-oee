@@ -139,7 +139,7 @@ def test_note_rules_and_permissions(as_user):
     )
 
 
-def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake_model):
+def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake_model, assessment_worker):
     fake_model(
         lambda payload: {
             "status": "proposed",
@@ -156,7 +156,8 @@ def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake
         for e in c.get(f"{ORG}/events", params={"source": "training-01", "shift": sid, "status": "all"}).json()["data"]
         if e["record_id"] == "S01-D2"
     )
-    c.post(f"{ORG}/events/{d2['id']}/assessments")
+    assert c.post(f"{ORG}/events/{d2['id']}/assessments").status_code == 202
+    assert assessment_worker() == 1  # оценка выполнена исполнителем до новой заметки
     version = c.get(f"{ORG}/events/{d2['id']}").json()["version"]
     assert (
         c.put(

@@ -17,23 +17,21 @@
 
 from __future__ import annotations
 
-import logging
 import threading
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from psycopg.errors import LockNotAvailable
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
-from sqlalchemy.orm.exc import StaleDataError
 
 from app.db.models.accounts import Organization
 from app.db.models.equipment import Machine
 from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.models.sources import DataSource, RawRecord
-from app.db.session import session_factory
 from app.db.types import utcnow
 from app.forecasts import forecasting
 from app.forecasts.baseline import ShiftPlan
@@ -41,11 +39,9 @@ from app.sources import parser, streaming
 
 ENGINE_VERSION = "replay-v1"
 SPEEDS = (1, 60, 600, 5000)  # допустимые ускорения виртуального времени относительно реального
-TICK_SECONDS = 0.25  # период фонового движка, с реального времени
-MAX_WALL_STEP = 1.0  # после простоя сервера часы не прыгают больше чем на секунду реального времени
-MAX_CONSECUTIVE_FAILURES = 20  # ≈5 с ошибок подряд (20 × TICK_SECONDS) — прогон помечается failed
-
-log = logging.getLogger("raduga.engine")
+MAX_WALL_STEP = 1.0  # после простоя исполнителя часы не прыгают больше чем на секунду реального времени
+# Сколько команда пользователя ждёт идущий шаг часов, прежде чем ответить 409 (значение SET LOCAL lock_timeout).
+COMMAND_LOCK_TIMEOUT = "5s"
 
 # Порядок событий с одинаковым available_at: сначала план смены, закрытие — раньше нового перехода,
 # затем факты; сводка ОТК — последней, уже после закрытия смены.
@@ -145,22 +141,47 @@ def scenario_events(db: Session, run: SimulationRun) -> list[TimedEvent]:
 
 
 # События прогона строятся в памяти один раз и детерминированно, поэтому после рестарта их можно
-# построить заново; в БД попадает только наступившее. Блокировка — потому что к кешу обращаются
-# и фоновый движок, и обработчики запросов API.
+# построить заново; в БД попадает только наступившее. Кеш свой у каждого процесса (API и исполнитель
+# симуляции), блокировка — потому что внутри процесса к нему обращаются параллельные потоки.
 _cache: dict[str, list[TimedEvent]] = {}
 _lock = threading.Lock()
+
+
+def _remember_events(db: Session, run_id: str, events: list[TimedEvent]) -> None:
+    # API не обходит прогоны таймером. При добавлении плана освобождаем прошлые планы,
+    # которые могли завершиться в другом процессе, и откатившиеся запуски.
+    with _lock:
+        cached = set(_cache)
+    if cached:
+        running = set(
+            db.scalars(select(SimulationRun.id).where(SimulationRun.id.in_(cached), SimulationRun.status == "running"))
+        )
+        with _lock:
+            for old_id in cached - running:
+                _cache.pop(old_id, None)
+    with _lock:
+        _cache[run_id] = events
 
 
 def events_for(db: Session, run: SimulationRun) -> list[TimedEvent]:
     """Полный упорядоченный список событий прогона (из кеша или построенный заново)."""
     with _lock:
-        if run.id not in _cache:
-            _cache[run.id] = (
-                scenario_events(db, run)
-                if run.kind == "scenario"
-                else template_events(db, db.get(Shift, run.template_shift_id))
-            )
-        return _cache[run.id]
+        events = _cache.get(run.id)
+    if events is None:
+        events = (
+            scenario_events(db, run)
+            if run.kind == "scenario"
+            else template_events(db, db.get(Shift, run.template_shift_id))
+        )
+        _remember_events(db, run.id, events)
+    return events
+
+
+def forget_events(keep: set[str]) -> None:
+    """Освободить события прогонов не из keep: долгоживущий исполнитель не копит завершённые прогоны."""
+    with _lock:
+        for run_id in [k for k in _cache if k not in keep]:
+            del _cache[run_id]
 
 
 def _check_speed(speed: float | None) -> None:
@@ -206,8 +227,7 @@ def create_run(db: Session, org: Organization, template: Shift, speed: float, us
     )
     db.add(run)
     db.flush()
-    with _lock:
-        _cache[run.id] = evs
+    _remember_events(db, run.id, evs)
     advance(db, run, evs[0].available_at)  # задание смены известно сразу при запуске
     db.commit()
     return run
@@ -253,8 +273,7 @@ def create_scenario_run(
     run.virtual_start = run.virtual_now = evs[0].available_at
     run.virtual_end = evs[-1].available_at
     run.events_total = len(evs)
-    with _lock:
-        _cache[run.id] = evs
+    _remember_events(db, run.id, evs)
     advance(db, run, evs[0].available_at)
     db.commit()
     return run
@@ -337,22 +356,56 @@ def tick(db: Session, run: SimulationRun, wall_now: datetime | None = None) -> i
     if run.status != "running":
         return 0
     last = run.last_wall or wall_now
-    # Отрицательный шаг (часы сервера ушли назад) считается нулевым.
-    wall_dt = min(max((wall_now - last).total_seconds(), 0.0), MAX_WALL_STEP)
+    # Поздний шаг второго исполнителя не должен возвращать last_wall назад:
+    # следующий шаг иначе второй раз начислит уже прошедшее время.
+    if wall_now < last:
+        return 0
+    wall_dt = min((wall_now - last).total_seconds(), MAX_WALL_STEP)
     run.last_wall = wall_now
     try:
         delivered = advance(db, run, run.virtual_now + timedelta(seconds=wall_dt * run.speed))
     except streaming.StreamError as e:
         db.rollback()
-        run = db.get(SimulationRun, run.id)
+        # откат снял блокировку строки: отметка failed тоже пишется под ней, чтобы не разойтись с командой
+        run = lock_run(db, run.id)
         run.status = "failed"
         run.error = f"Событие отклонено приёмом: {e.code}"
         delivered = 0
     return delivered
 
 
+def lock_run(db: Session, run_id: str, *, skip_locked: bool = False) -> SimulationRun | None:
+    """Строка прогона под FOR UPDATE со свежими значениями из БД (ADR-0015).
+
+    Шаг часов исполнителя и команда пользователя меняют прогон строго по очереди: исполнитель берёт
+    строку со skip_locked (занятый командой прогон пропускает до следующего шага), команда ждёт
+    окончания текущего шага. populate_existing обновляет уже загруженный объект, иначе устаревшая
+    revision дала бы ложный конфликт оптимистической блокировки.
+    """
+    return db.scalar(
+        select(SimulationRun)
+        .where(SimulationRun.id == run_id)
+        .with_for_update(skip_locked=skip_locked)
+        .execution_options(populate_existing=True)
+    )
+
+
 def command(db: Session, run: SimulationRun, action: str, speed: float | None = None) -> SimulationRun:
-    """Команды владельца прогона: pause, resume, speed, next_shift, finish. Завершённый прогон — 409."""
+    """Команды владельца прогона: pause, resume, speed, next_shift, finish. Завершённый прогон — 409.
+
+    Команда выполняется под блокировкой строки прогона: идущий шаг исполнителя симуляции она
+    дожидается (не дольше COMMAND_LOCK_TIMEOUT, иначе 409), поэтому не проигрывает ему гонку.
+    """
+    try:
+        db.execute(text(f"SET LOCAL lock_timeout = '{COMMAND_LOCK_TIMEOUT}'"))
+        run = lock_run(db, run.id)
+    except OperationalError as exc:
+        if not isinstance(exc.orig, LockNotAvailable):
+            raise
+        db.rollback()
+        raise HTTPException(
+            409, {"code": "version_conflict", "message": "Прогон сейчас продвигается. Повторите команду."}
+        ) from None
     if run.status in ("completed", "failed"):
         raise HTTPException(409, {"code": "run_finished", "message": "Прогон уже завершён. Запустите новый."})
     if action in ("pause", "speed", "finish", "next_shift"):
@@ -378,70 +431,3 @@ def command(db: Session, run: SimulationRun, action: str, speed: float | None = 
         raise HTTPException(422, {"code": "unknown_command", "message": "Неизвестная команда."})
     db.commit()
     return run
-
-
-class Engine:
-    """Фоновый поток внутри процесса API: каждые TICK_SECONDS продвигает прогоны в статусе running.
-
-    Состояние часов хранится в БД, поэтому после рестарта прогон продолжается с того же места.
-    Одновременная команда пользователя защищена оптимистической блокировкой строки прогона.
-    """
-
-    def __init__(self):
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._failures: dict[str, int] = {}  # run_id → число ошибок тика подряд
-
-    def start(self):
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._loop, name="replay-engine", daemon=True)
-            self._thread.start()
-
-    def stop(self):
-        self._stop.set()
-
-    def _loop(self):
-        while not self._stop.is_set():
-            try:
-                db = session_factory()()
-                try:
-                    ids = db.scalars(select(SimulationRun.id).where(SimulationRun.status == "running")).all()
-                    for run_id in ids:
-                        try:
-                            run = db.get(SimulationRun, run_id)
-                            tick(db, run)
-                            db.commit()
-                            self._failures.pop(run_id, None)
-                        except StaleDataError:
-                            db.rollback()  # команда пользователя изменила прогон одновременно — повторим на следующем тике
-                        except Exception as exc:  # noqa: BLE001 - ошибка не должна убить поток; повторы ограничены
-                            db.rollback()
-                            n = self._failures[run_id] = self._failures.get(run_id, 0) + 1
-                            log.exception("tick failed for run %s (%d подряд)", run_id, n)
-                            if n >= MAX_CONSECUTIVE_FAILURES:
-                                self._mark_failed(run_id, exc)
-                        db.expire_all()  # следующий прогон читается из БД, а не из кеша сессии
-                finally:
-                    db.close()
-            except Exception:  # noqa: BLE001 - поток не должен умирать
-                log.exception("engine loop error")
-            time.sleep(TICK_SECONDS)
-
-    def _mark_failed(self, run_id: str, exc: Exception) -> None:
-        """Переводит прогон в failed с текстом ошибки, в отдельной сессии — основная только что откатилась."""
-        db = session_factory()()
-        try:
-            run = db.get(SimulationRun, run_id)
-            if run is not None and run.status == "running":
-                run.status = "failed"
-                run.error = f"Прогон остановлен после повторяющихся ошибок: {type(exc).__name__}: {exc}"[:500]
-                db.commit()
-            self._failures.pop(run_id, None)
-        except Exception:  # noqa: BLE001
-            db.rollback()
-            log.exception("cannot mark run %s failed", run_id)
-        finally:
-            db.close()
-
-
-engine = Engine()

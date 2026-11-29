@@ -1,6 +1,7 @@
 """HTTP-контракты записи решения и наблюдений мастера."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -73,3 +74,17 @@ class NoteResult(BaseModel):
     note_id: str
     record_id: str
     revision: int
+
+
+class AssessmentLinks(BaseModel):
+    """Адрес карточки остановки, где появятся вывод и его основания."""
+
+    event: str
+
+
+class AssessmentAccepted(BaseModel):
+    """Оценка принята в очередь или уже выполняется для этой остановки."""
+
+    assessment_id: str
+    status: Literal["running"]
+    links: AssessmentLinks

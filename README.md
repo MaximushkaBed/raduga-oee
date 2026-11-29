@@ -3,7 +3,7 @@
 Веб-сервис для кейса №2 AI Industry Hackathon by SKO Hub («Почему станок не выполнил план?», ПО «Радуга» / «Арида»).
 Мастер и руководитель видят, почему термопластавтомат потерял выпуск. Сервис загружает CSV со станка, считает план, факт, брак и A/P/Q/OEE с основаниями, показывает циклы, остановки и скрытые замедления. Он связывает сообщение станка с записью мастера, через модель предлагает категорию причины и сохраняет решение мастера с историей версий.
 
-**Архитектура и обоснование решений:** [`docs/architecture/`](docs/architecture/README.md) — схемы C4 (контекст, контейнеры, компоненты), ключевые потоки данных, атрибуты качества, 13 архитектурных решений (ADR) с вариантами и последствиями и итоги независимого ревью.
+**Архитектура и обоснование решений:** [`docs/architecture/`](docs/architecture/README.md) — схемы C4 (контекст, контейнеры, компоненты), ключевые потоки данных, атрибуты качества, архитектурные решения (ADR) с вариантами и последствиями и итоги независимого ревью.
 
 Полное ТЗ, макеты и контракты лежат в [`spec/`](spec/). Начинать с [`spec/SPEC.md`](spec/SPEC.md) и [`spec/docs/roadmap.md`](spec/docs/roadmap.md).
 
@@ -18,7 +18,7 @@ FastAPI собирает HTTP-контракт предметных модуле
 Для Docker Compose скопируйте `.env.example` в `.env`. Задайте `POSTGRES_PASSWORD` и `DEMO_PASSWORD` (от 8 символов). При обновлении сохраните имя Compose-проекта и укажите текущий пароль PostgreSQL для тома `dbdata`. Если используется предыдущая версия Compose проекта с сервисом `app`, сначала остановите его командой `docker compose stop app` из предыдущей версии.
 
 ```bash
-docker compose up --build -d --wait api
+docker compose up --build -d --wait
 docker compose exec api python -m app.demo.seed demo --import-fixtures
 ```
 
@@ -26,7 +26,7 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 
 Для локальной разработки нужны Python 3.13, uv и Node.js 22. Чтобы запустить API из IDE, поднимите базу командой `docker compose -f compose.yaml -f compose.dev.yaml up -d --wait db`. Она откроет PostgreSQL на `127.0.0.1:55432`. Укажите в корневом `.env` адрес `DATABASE_URL=postgresql+psycopg://raduga:<пароль>@127.0.0.1:55432/raduga`. Используйте тот же пароль, что в `POSTGRES_PASSWORD`, и закодируйте спецсимволы для URL.
 
-Из `backend/` выполните `uv sync --locked`, `uv run alembic upgrade head`, `uv run python -m app.demo.seed demo --import-fixtures` и `uv run uvicorn app.main:app --port 8000`. В отдельном терминале из `frontend/` выполните `npm ci` и `npm run dev`. Vite перенаправляет запросы к API на порт 8000.
+Из `backend/` выполните `uv sync --locked`, `uv run alembic upgrade head`, `uv run python -m app.demo.seed demo --import-fixtures` и `uv run uvicorn app.main:app --port 8000`. Для фонового разбора остановок и виртуальных часов запустите из `backend/` в отдельных терминалах `uv run python -m app.investigations.worker` и `uv run python -m app.simulation.runner`. Из `frontend/` выполните `npm ci` и `npm run dev`. Vite перенаправляет запросы к API на порт 8000.
 
 ## Каталоги
 
@@ -100,7 +100,7 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 ### Ещё не сделано
 
 - **Этапы 4–5** из `spec/docs/roadmap.md`: помощник «Обсудить с ИИ», MCP и вкладка «Подключения», центр помощи и учебное демо. Пункт меню «Помощь» отключён с пометкой «скоро».
-- **Фоновые задачи** (анализ ИИ и движок эмулятора) выполняются внутри процесса API, отдельного worker пока нет. Состояние прогона хранится в БД, поэтому после рестарта прогон продолжается. Запускайте API одним процессом.
+- **Фоновые процессы.** API ставит оценку в очередь PostgreSQL. Сервис `assessment-worker` захватывает её на ограниченное время и сохраняет ответ по токену аренды. Сервис `simulator` продвигает виртуальные часы. Оба стартуют после миграций.
 ### Вход для стенда жюри
 
 Установите `DEMO_MODE=on` в `.env` и выполните обе команды запуска Compose выше. Команда импорта подготовит отдельную учебную организацию `raduga-demo-roles` и смены для неё. Клиент отправляет `POST /api/v1/demo/session` с JSON `{"role":"master"}` или `{"role":"admin"}`. Сервер ставит HttpOnly-cookie. Мастер получает производственные права в своём участке, администратор — управление участниками и источниками. После переключения клиент заново запрашивает `/api/v1/me` и права организации. Чтобы отключить учебный вход и доступ по учебным cookie, задайте `DEMO_MODE=off` и пересоздайте сервис API.

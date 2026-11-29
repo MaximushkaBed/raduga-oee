@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -54,6 +55,10 @@ class CauseAssessment(Base):
 
     Хранит вывод модели и его происхождение (провайдер, модель, версия промпта, хеш входа, переданные записи),
     чтобы было видно, на чём основана подсказка и устарела ли она.
+
+    Запись в статусе running одновременно служит заданием очереди исполнителя (ADR-0015): attempts,
+    lease_token и lease_until описывают аренду попытки. Отдельной таблицы заданий нет — у оценки
+    один владелец и один результат.
     """
 
     __tablename__ = "cause_assessments"
@@ -61,6 +66,21 @@ class CauseAssessment(Base):
         Index("ix_cause_assessments_event_created", "event_id", "created_at"),
         # цель ссылки решения мастера: оценка должна относиться к той же остановке
         UniqueConstraint("event_id", "id", name="uq_cause_assessments_event_id_id"),
+        # не больше одного идущего анализа на остановку при любом числе процессов API;
+        # тот же частичный индекс служит выборкой очереди исполнителя
+        Index(
+            "uq_cause_assessments_one_running",
+            "event_id",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
+        ),
+        CheckConstraint("attempts >= 0", name="ck_cause_assessments_attempts"),
+        CheckConstraint("status <> 'running' OR input_snapshot IS NOT NULL", name="ck_cause_assessments_input"),
+        # у арендованной попытки всегда есть срок; без владельца срок означает выдержку перед повтором
+        CheckConstraint(
+            "lease_token IS NULL OR lease_until IS NOT NULL",
+            name="ck_cause_assessments_lease",
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("stop_events.id"))
@@ -75,6 +95,9 @@ class CauseAssessment(Base):
     model: Mapped[str] = mapped_column(String(64))  # запрошенная модель
     served_model: Mapped[str | None] = mapped_column(String(64))  # фактически ответившая (с учётом резерва)
     prompt_version: Mapped[str] = mapped_column(String(32))
+    input_snapshot: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True)
+    )  # вход каждой попытки; NULL у оценок до очереди
     input_hash: Mapped[str] = mapped_column(String(64))  # хеш отправленного входа: иной у текущего — оценка устарела
     input_record_ids: Mapped[list] = mapped_column(JSON, default=list)  # какие записи ушли модели
     raw_output: Mapped[str | None] = mapped_column(Text)  # сырой ответ модели — для разбора ошибок
@@ -84,6 +107,10 @@ class CauseAssessment(Base):
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Очередь исполнителя: сколько попыток выдано, кто держит текущую и до какого момента.
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    lease_token: Mapped[str | None] = mapped_column(String(36))  # владелец попытки; поздний ответ сверяется с ним
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime)  # до этого момента задание не выдаётся
 
 
 class MasterDecision(Base):

@@ -77,7 +77,8 @@ def pytest_configure(config):
     # Приложение и Alembic берут адрес из DATABASE_URL; здесь он всегда указывает на схему прогона.
     os.environ["DATABASE_URL"] = _schema_url(RUN_SCHEMA).render_as_string(hide_password=False)
     os.environ["AI_PROVIDER"] = "disabled"
-    os.environ["REPLAY_ENGINE"] = "off"  # в тестах часы двигаются детерминированно вручную
+    # Фоновых исполнителей в тестах нет: оценки выполняет фикстура assessment_worker, часы прогонов
+    # двигаются вручную (emulator.advance) или шагом SimulationRunner — детерминированно.
     os.environ["DEMO_PASSWORD"] = PASSWORD
 
 
@@ -168,3 +169,25 @@ def fake_model(monkeypatch):
         return model
 
     return install
+
+
+@pytest.fixture
+def assessment_worker():
+    """Настоящая операция исполнителя оценок (как в `python -m app.investigations.worker --once`).
+
+    API только ставит оценку в очередь; тест сам вызывает исполнителя, когда хочет получить итог.
+    Перед тестом незавершённые оценки прежних тестов закрываются, чтобы исполнитель не взял чужие.
+    """
+    from sqlalchemy import update
+
+    from app.db.models.investigations import CauseAssessment
+    from app.db.session import session_factory
+    from app.investigations.worker import run_pending
+
+    with session_factory().begin() as db:
+        db.execute(
+            update(CauseAssessment)
+            .where(CauseAssessment.status == "running")
+            .values(status="error", lease_token=None, lease_until=None)
+        )
+    return run_pending

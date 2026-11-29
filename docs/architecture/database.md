@@ -1,4 +1,4 @@
-# Физическая схема БД `8d41ad0b62ce`
+# Физическая схема БД `40c81331c386`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -84,12 +84,20 @@
 | `created_by` | `character varying(36)` | да | — |
 | `created_at` | `timestamp with time zone` | нет | — |
 | `finished_at` | `timestamp with time zone` | да | — |
+| `input_snapshot` | `json` | да | — |
+| `attempts` | `integer` | нет | 0 |
+| `lease_token` | `character varying(36)` | да | — |
+| `lease_until` | `timestamp with time zone` | да | — |
 
+- `ck_cause_assessments_attempts` — `CHECK ((attempts >= 0))`
+- `ck_cause_assessments_input` — `CHECK ((((status)::text <> 'running'::text) OR (input_snapshot IS NOT NULL)))`
+- `ck_cause_assessments_lease` — `CHECK (((lease_token IS NULL) OR (lease_until IS NOT NULL)))`
 - `cause_assessments_created_by_fkey` — `FOREIGN KEY (created_by) REFERENCES users(id)`
 - `cause_assessments_event_id_fkey` — `FOREIGN KEY (event_id) REFERENCES stop_events(id)`
 - `cause_assessments_pkey` — `PRIMARY KEY (id)`
 - `uq_cause_assessments_event_id_id` — `UNIQUE (event_id, id)`
 - `CREATE INDEX ix_cause_assessments_event_created ON public.cause_assessments USING btree (event_id, created_at)`
+- `CREATE UNIQUE INDEX uq_cause_assessments_one_running ON public.cause_assessments USING btree (event_id) WHERE ((status)::text = 'running'::text)`
 
 ## controller_messages
 

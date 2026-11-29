@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -12,7 +12,14 @@ from app.db.session import get_db
 from app.investigations import assessments, decisions, notes
 from app.investigations import events as stop_events
 from app.investigations.policy import DecisionError
-from app.investigations.schemas import DecisionIn, DecisionResult, NoteIn, NoteResult, NoteRevisionIn
+from app.investigations.schemas import (
+    AssessmentAccepted,
+    DecisionIn,
+    DecisionResult,
+    NoteIn,
+    NoteResult,
+    NoteRevisionIn,
+)
 from app.shifts import queries as shift_queries
 from app.sources import queries as source_queries
 
@@ -44,19 +51,20 @@ def events(
 def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Карточка остановки со свидетельствами и историей. Право evidence.read на станок."""
     stop_event = stop_events.get_event(db, ctx, event_id)
-    assessments.interrupt_stale_assessments(db, event_id=stop_event.id)
     return stop_events.event_detail(db, ctx, stop_event)
 
 
-@router.post("/organizations/{org_slug}/events/{event_id}/assessments", status_code=202)
-def assess(
-    event_id: str, background: BackgroundTasks, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
-):
-    """Запуск анализа причины ИИ (202, результат — опросом события). Право ai.ask на станок."""
+@router.post(
+    "/organizations/{org_slug}/events/{event_id}/assessments", status_code=202, response_model=AssessmentAccepted
+)
+def assess(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Постановка анализа причины ИИ в очередь (202, status=running; результат — опросом события).
+
+    Право ai.ask на станок. Модель вызывает отдельный исполнитель (app.investigations.worker, ADR-0015):
+    ответ не ждёт модели, а перезапуск API не теряет поставленный анализ.
+    """
     stop_event = stop_events.get_event(db, ctx, event_id, permission="production.read")
-    assessment, created = assessments.start_assessment(db, ctx, stop_event)
-    if created:
-        background.add_task(assessments.execute_assessment, assessment.id)
+    assessment = assessments.start_assessment(db, ctx, stop_event)
     return {
         "assessment_id": assessment.id,
         "status": assessment.status,

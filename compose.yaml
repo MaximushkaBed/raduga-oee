@@ -9,6 +9,23 @@ x-backend: &backend
     PGUSER: raduga
     PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
 
+x-model-client: &model-client
+  <<: *pg-client
+  AI_PROVIDER: ${AI_PROVIDER:-openai}
+  AI_MODEL: ${AI_MODEL:-gpt-5-mini}
+  AI_EFFORT: ${AI_EFFORT:-low}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  RELEASE: ${RELEASE:-local}
+
+# Оба исполнителя используют образ, который собирает сервис миграций.
+x-worker: &worker
+  image: ${RADUGA_BACKEND_IMAGE:-raduga-backend:local}
+  pull_policy: never
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
 services:
   db:
     image: postgres:16-alpine
@@ -35,15 +52,10 @@ services:
   api:
     <<: *backend
     environment:
-      <<: *pg-client
-      AI_PROVIDER: ${AI_PROVIDER:-openai}
-      AI_MODEL: ${AI_MODEL:-gpt-5-mini}
-      AI_EFFORT: ${AI_EFFORT:-low}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      <<: *model-client
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       DEMO_MODE: ${DEMO_MODE:-off}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      RELEASE: ${RELEASE:-local}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -54,6 +66,19 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+  assessment-worker:
+    <<: *worker
+    environment: *model-client
+    command: ["python", "-m", "app.investigations.worker"]
+    stop_grace_period: 60s
+
+  simulator:
+    <<: *worker
+    environment:
+      <<: *pg-client
+      RELEASE: ${RELEASE:-local}
+    command: ["python", "-m", "app.simulation.runner"]
 
 volumes:
   dbdata:
