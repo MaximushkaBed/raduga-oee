@@ -185,6 +185,32 @@ export interface Evidence {
   start?: string
   end?: string
   text: string
+  /** версия заметки (только у `master_note`): на неё ссылается предложение сотрудника */
+  revision?: number
+}
+
+/**
+ * Ссылка предложения на свидетельство карточки. У заметки указывается прочитанная версия: если заметку
+ * успели исправить, сервер отклонит ссылку (422 `invalid_evidence`), а не припишет автору новый текст.
+ */
+export type ProposalReference =
+  { kind: 'controller_message'; record_id: string } | { kind: 'master_note'; record_id: string; revision: number }
+
+/** Свидетельство в сохранённом предложении: ссылка и текст записи на момент подачи. */
+export type ProposalEvidence = ProposalReference & { text: string }
+
+/**
+ * Предложение причины сотрудником (`proposals` в карточке остановки, ответ `POST …/proposals`).
+ * Это мнение человека, а не решение: категорию для сводки меняет только мастер. Роль автора сервер
+ * не отдаёт — только имя.
+ */
+export interface Proposal {
+  id: string
+  category: string
+  comment: string | null
+  evidence: ProposalEvidence[]
+  author: string
+  created_at: string
 }
 
 /**
@@ -196,10 +222,13 @@ export interface EventDetail extends EventRow {
   product: string
   evidence: Evidence[]
   states: StateRow[]
+  /** предложения сотрудников в порядке подачи */
+  proposals: Proposal[]
   decision_history: Decision[]
   assessment_history: Assessment[]
   version: number
-  permissions: { decide: boolean; ask_ai: boolean; raw_read: boolean }
+  /** `propose` — право предложить причину (`decisions.propose`), `decide` — сохранить решение мастера */
+  permissions: { propose: boolean; decide: boolean; ask_ai: boolean; raw_read: boolean }
 }
 
 /** `GET /shifts/{id}/analysis` — всё для обзора смены (экран 01): контекст, показатели, циклы, состояния, события. */

@@ -1,0 +1,77 @@
+/**
+ * Блок «Предложения сотрудников» экрана 03. Оператор, наладчик, технолог, ОТК и мастер могут
+ * предложить причину со ссылками на свидетельства (spec/docs/roles_and_permissions.md), но решение
+ * остаётся за мастером: блок стоит перед «Решением мастера», оформлен иначе и ничего в нём не меняет.
+ */
+import { useState } from 'react'
+import type { EventDetail } from '../../shared/types'
+import { ProposalForm } from './ProposalForm'
+import { ProposalList } from './ProposalList'
+
+/**
+ * Список предложений и кнопка «Предложить причину». Форма скрыта за кнопкой, чтобы её выбор
+ * категории не стоял рядом с выбором мастера и не читался как второе решение. Без права `propose`
+ * формы нет; если и предложений нет, блок не показывается вовсе — пустой раздел ничего не сообщает.
+ */
+export function ProposalsBlock({
+  e,
+  org,
+  onChanged,
+  onOpenRaw,
+}: {
+  e: EventDetail
+  org: string
+  onChanged: () => Promise<void>
+  onOpenRaw: (recordId: string, schema: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [sent, setSent] = useState(false)
+  const canPropose = e.permissions.propose
+  if (!canPropose && e.proposals.length === 0) return null
+
+  return (
+    <section className="proposals-block" aria-labelledby="proposals-title">
+      <h3 id="proposals-title">Предложения сотрудников{e.proposals.length > 0 && ` (${e.proposals.length})`}</h3>
+      <p className="muted small">Мнение сотрудников о причине. Окончательную причину сохраняет мастер.</p>
+      <ProposalList
+        proposals={e.proposals}
+        evidence={e.evidence}
+        decision={e.decision}
+        canReadRaw={e.permissions.raw_read}
+        onOpenRaw={onOpenRaw}
+      />
+      {sent && !open && (
+        <div className="alert alert-ok" role="status">
+          Предложение отправлено. Решение остаётся за мастером.
+        </div>
+      )}
+      {canPropose &&
+        (open ? (
+          <ProposalForm
+            org={org}
+            eventId={e.id}
+            evidence={e.evidence}
+            onSaved={onChanged}
+            onDone={() => {
+              setSent(true)
+              setOpen(false)
+            }}
+            onCancel={() => setOpen(false)}
+          />
+        ) : (
+          <div className="actions">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setSent(false)
+                setOpen(true)
+              }}
+            >
+              Предложить причину
+            </button>
+          </div>
+        ))}
+    </section>
+  )
+}

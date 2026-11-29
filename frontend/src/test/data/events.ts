@@ -3,7 +3,16 @@
  * По мотивам остановки S01-D0 учебного набора: 09:40–10:10, сообщение станка о падении давления
  * и запись мастера об устранённой течи. Каждая фабрика принимает частичные переопределения.
  */
-import type { Assessment, Decision, EventDetail, EventRow, Evidence, RawRecord, ShiftSummary } from '../../shared/types'
+import type {
+  Assessment,
+  Decision,
+  EventDetail,
+  EventRow,
+  Evidence,
+  Proposal,
+  RawRecord,
+  ShiftSummary,
+} from '../../shared/types'
 import { at, state } from '../fixtures'
 
 /** Готовое предложение ИИ «Поломка» по обоим свидетельствам. */
@@ -80,6 +89,7 @@ export function masterNote(overrides: Partial<Evidence> = {}): Evidence {
     start: at('09:41:00'),
     end: at('10:10:00'),
     text: 'Устранили течь, после проверки запустились',
+    revision: 1,
     ...overrides,
   }
 }
@@ -116,10 +126,27 @@ export function makeEventDetail(overrides: Partial<EventDetail> = {}): EventDeta
       state('st-2', 'STOP', at('09:40:00'), at('10:10:00')),
       state('st-3', 'RUN', at('10:10:00'), at('16:00:00')),
     ],
+    proposals: [],
     decision_history: row.decision ? [row.decision] : [],
     assessment_history: row.assessment ? [row.assessment] : [],
     version: 3,
-    permissions: { decide: true, ask_ai: true, raw_read: true },
+    permissions: { propose: true, decide: true, ask_ai: true, raw_read: true },
+    ...overrides,
+  }
+}
+
+/**
+ * Предложение оператора: «Поломка» со ссылкой на сообщение станка. Текст свидетельства — снимок
+ * на момент подачи, как его хранит сервер.
+ */
+export function makeProposal(overrides: Partial<Proposal> = {}): Proposal {
+  return {
+    id: 'prop-1',
+    category: 'failure',
+    comment: 'Проверить давление в контуре.',
+    evidence: [{ kind: 'controller_message', record_id: 'ctl-101', text: 'Зафиксировано падение давления в контуре' }],
+    author: 'Дмитрий Соколов',
+    created_at: at('10:12:00'),
     ...overrides,
   }
 }

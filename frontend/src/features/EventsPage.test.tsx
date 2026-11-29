@@ -14,6 +14,7 @@ import {
   makeDecision,
   makeEventDetail,
   makeEventRow,
+  makeProposal,
   makeRawRecord,
   makeShiftSummary,
   masterNote,
@@ -255,7 +256,7 @@ describe('EventsPage: доказательства и исходная запи�
   })
 
   it('без права raw_read кнопки «Открыть в источнике» нет', async () => {
-    const detail = makeEventDetail({ permissions: { decide: true, ask_ai: true, raw_read: false } })
+    const detail = makeEventDetail({ permissions: { propose: true, decide: true, ask_ai: true, raw_read: false } })
     await openEvents(pageRoutes(detail))
     expect(screen.queryByRole('button', { name: /Открыть в источнике/ })).not.toBeInTheDocument()
   })
@@ -281,7 +282,9 @@ describe('EventsPage: анализ ИИ', () => {
   })
 
   it('без права ask_ai кнопки запроса нет, но разбор доступен', async () => {
-    await openEvents(pageRoutes(makeEventDetail({ permissions: { decide: true, ask_ai: false, raw_read: true } })))
+    await openEvents(
+      pageRoutes(makeEventDetail({ permissions: { propose: true, decide: true, ask_ai: false, raw_read: true } })),
+    )
     expect(screen.getByText('Анализ ИИ ещё не выполнялся')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /анализ/i })).not.toBeInTheDocument()
   })
@@ -596,7 +599,7 @@ describe('EventsPage: решение мастера', () => {
       pageRoutes(
         makeEventDetail({
           assessment: makeAssessment(),
-          permissions: { decide: false, ask_ai: false, raw_read: false },
+          permissions: { propose: false, decide: false, ask_ai: false, raw_read: false },
         }),
       ),
       {
@@ -618,7 +621,7 @@ describe('EventsPage: решение мастера', () => {
         makeEventDetail({
           decision,
           review_status: 'confirmed',
-          permissions: { decide: false, ask_ai: false, raw_read: false },
+          permissions: { propose: false, decide: false, ask_ai: false, raw_read: false },
         }),
       ),
       { caps: makeCaps(['production.read']) },
@@ -864,5 +867,41 @@ describe('EventsPage: шапка без данных смены', () => {
     })
     expect(screen.getByText('Простой').nextElementSibling).toHaveTextContent('10 мин')
     expect(screen.getByText('OEE').nextElementSibling).toHaveTextContent('50%')
+  })
+})
+
+describe('EventsPage: предложения сотрудников', () => {
+  it('блок стоит между анализом ИИ и решением мастера; отправка перечитывает разбор, очередь и шапку', async () => {
+    const user = userEvent.setup()
+    let proposals = [makeProposal()]
+    const routes: MockRoutes = {
+      ...pageRoutes(),
+      [`GET ${EVENT}`]: () => reply(makeEventDetail({ assessment: makeAssessment(), proposals })),
+      [`POST ${EVENT}/proposals`]: () => {
+        const saved = makeProposal({ id: 'prop-2', category: 'other', comment: null, evidence: [] })
+        proposals = [...proposals, saved]
+        return reply(saved, 201)
+      },
+    }
+    const { fetch } = await openEvents(routes)
+
+    const heading = screen.getByRole('heading', { name: 'Предложения сотрудников (1)' })
+    const ai = screen.getByText('Предложение ИИ: Поломка')
+    const decision = screen.getByRole('heading', { name: 'Решение мастера' })
+    expect(ai.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(heading.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const block = screen.getByRole('region', { name: /Предложения сотрудников/ })
+    await user.click(within(block).getByRole('button', { name: 'Предложить причину' }))
+    const form = within(block).getByRole('form', { name: 'Предложить причину' })
+    await user.click(within(form).getByRole('radio', { name: 'Иное' }))
+    await user.click(within(form).getByRole('button', { name: 'Отправить предложение' }))
+
+    expect(await screen.findByRole('heading', { name: 'Предложения сотрудников (2)' })).toBeInTheDocument()
+    expect(fetch.callsTo('GET', EVENT).length).toBeGreaterThanOrEqual(2)
+    expect(fetch.callsTo('GET', `${ORG}/events`).length).toBeGreaterThanOrEqual(2)
+    // предложение не сохраняет решение: форма мастера по-прежнему ждёт подтверждения
+    expect(fetch.callsTo('PUT', `${EVENT}/decision`)).toHaveLength(0)
+    expect(within(decisionBlock()).getByRole('button', { name: 'Подтвердить' })).toBeInTheDocument()
   })
 })

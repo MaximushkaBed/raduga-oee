@@ -236,3 +236,82 @@
   margin: 8px 0;
   padding-left: 22px;
 }
+
+/*
+ * Предложения сотрудников (ProposalsBlock): светлая панель с рамкой — не синяя, как анализ ИИ,
+ * и не открытая, как «Решение мастера», чтобы мнение сотрудника не читалось как вердикт.
+ */
+.proposals-block {
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  border-radius: var(--radius-panel);
+  padding: 16px 20px;
+  margin: 20px 0;
+}
+.proposals-block h3 {
+  margin-bottom: 2px;
+}
+.proposals {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.proposal {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--divider);
+}
+.proposal-head {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.proposal-who {
+  display: grid;
+  flex: 1;
+}
+.proposal-category,
+.proposal-comment {
+  margin: 8px 0 0 54px;
+}
+.proposal-refs {
+  margin: 8px 0 0 54px;
+}
+.proposal-refs ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.proposal-refs li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 6px 0;
+}
+.proposal-form {
+  margin-top: 14px;
+}
+.proposal-evidence {
+  border: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.proposal-evidence legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+.proposal-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.proposal-check input {
+  accent-color: var(--cobalt);
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  flex: none;
+}

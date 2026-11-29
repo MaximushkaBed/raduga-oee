@@ -1,6 +1,6 @@
 /**
  * Разбор одной остановки на экране 03: шапка со статусом, лента состояний вокруг остановки,
- * доказательства с исходными записями, анализ ИИ и решение мастера.
+ * доказательства с исходными записями, анализ ИИ, предложения сотрудников и решение мастера.
  */
 import { useState } from 'react'
 import { api, ApiError, orgUrl } from '../../shared/api'
@@ -11,6 +11,7 @@ import { AiBlock } from './AiBlock'
 import { DecisionBlock } from './DecisionBlock'
 import { suggestedCategory } from './decision'
 import { EvidenceList } from './EvidenceList'
+import { ProposalsBlock } from './ProposalsBlock'
 import { reviewTitle, reviewTone } from './labels'
 import { RawRecordDialog } from './RawRecordDialog'
 import { stopWindow } from './timeWindow'
@@ -71,6 +72,9 @@ export function EventDetailView({
       {raw && <RawRecordDialog raw={raw} onClose={closeRaw} />}
 
       <AiBlock e={e} asking={asking} askError={askError} onAsk={ask} />
+
+      {/* Предложения — перед решением: мастер читает мнения сотрудников, а затем решает сам. */}
+      <ProposalsBlock e={e} org={org} onChanged={onChanged} onOpenRaw={openRaw} />
 
       <DecisionBlock
         e={e}
