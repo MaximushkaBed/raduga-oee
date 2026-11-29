@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum, auto
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.db.models.investigations import MasterDecision
+from app.db.models.investigations import CauseAssessment, MasterDecision
 from app.db.models.shifts import StopEvent
 from app.investigations.assessments import latest_assessment
 from app.investigations.decision_queries import current_decision, decision_response
@@ -22,13 +23,20 @@ from app.investigations.evidence import evidence_hash
 from app.investigations.policy import CATEGORY_TITLES, DecisionError
 
 
+class AssessmentDefault(Enum):
+    """Старый клиент не присылал поле ссылки. Явный null означает ручное решение."""
+
+    FROM_EVENT = auto()
+
+
 @dataclass(frozen=True)
 class ConfirmDecision:
     """Выбор мастера и версия решения, которую он видел при открытии остановки."""
 
     category: str
-    comment: str | None
     expected_version: int
+    comment: str | None = None
+    based_on_assessment_id: str | None | AssessmentDefault = AssessmentDefault.FROM_EVENT
 
 
 def save_decision(
@@ -74,13 +82,37 @@ def _find_replay(
     )
     if previous is not None:
         # Каждая принятая команда продвигала версию ровно на единицу, в том числе до этого обновления.
-        if (command.category, command.comment, command.expected_version) != (
+        reference_changed = (
+            command.based_on_assessment_id is not AssessmentDefault.FROM_EVENT
+            and command.based_on_assessment_id != previous.based_on_assessment_id
+        )
+        if reference_changed or (command.category, command.comment, command.expected_version) != (
             previous.category,
             previous.comment,
             previous.revision - 1,
         ):
             raise DecisionError("idempotency_conflict", "С этим ключом уже принято другое решение.")
     return previous
+
+
+def _assessment_reference(db: Session, event: StopEvent, command: ConfirmDecision) -> str | None:
+    """Явную ссылку проверяем в границах остановки. У старого клиента сохраняем прежний выбор сервера."""
+    reference = command.based_on_assessment_id
+    if reference is AssessmentDefault.FROM_EVENT:
+        latest = latest_assessment(db, event)
+        return latest.id if latest and latest.status not in {"running", "error"} else None
+    if reference is None:
+        return None
+    assessment_id = db.scalar(
+        select(CauseAssessment.id).where(
+            CauseAssessment.event_id == event.id,
+            CauseAssessment.id == reference,
+            CauseAssessment.status.in_(("proposed", "needs_clarification", "insufficient_evidence")),
+        )
+    )
+    if assessment_id is None:
+        raise DecisionError("invalid_assessment", "Выберите завершённую оценку этой остановки.")
+    return assessment_id
 
 
 def _append_decision(
@@ -93,14 +125,12 @@ def _append_decision(
     version = current.revision if current else 0
     if command.expected_version != version:
         raise DecisionError("version_conflict", "Запись изменилась. Обновите данные.", current_version=version)
-    assessment = latest_assessment(db, event)
-    usable_assessment = assessment if assessment and assessment.status not in ("running", "error") else None
     applied = MasterDecision(
         event_id=event.id,
         revision=version + 1,
         category=command.category,
         comment=command.comment,
-        based_on_assessment_id=usable_assessment.id if usable_assessment else None,
+        based_on_assessment_id=_assessment_reference(db, event, command),
         evidence_hash=evidence_hash(db, event),
         author_user_id=author_id,
         idempotency_key=idempotency_key,

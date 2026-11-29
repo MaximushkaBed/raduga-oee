@@ -263,6 +263,7 @@ def test_operator_does_not_see_other_machine(as_user):
 def test_admin_without_production_role(as_user):
     admin = as_user("alexey")
     assert admin.get(f"{ORG}/shifts", params={"source": "training-01"}).status_code == 403
+    assert admin.get(f"{ORG}/events", params={"source": "training-01"}).status_code == 403
     sh, d0 = _d0(as_user("sergey"))
     assert admin.get(f"{ORG}/events/{d0['id']}").status_code == 404
     assert admin.post(f"{ORG}/events/{d0['id']}/assessments").status_code == 404

@@ -129,7 +129,11 @@ def test_zero_denominators_are_undefined_not_zero():
 
 
 def test_category_minutes_keep_total():
-    cats = metrics.downtime_by_category_seconds([(1800, "other"), (1200, None)])
+    s, sh = _shift("S01")
+    with s:
+        shift = shift_input(s, sh)
+    first_stop = next(st for st in shift.states if st.state == "STOP")
+    cats = metrics.downtime_by_category_seconds(shift, {first_stop.record_id: "other"})
     assert cats["other"] == 1800 and cats["pending"] == 1200 and cats["total"] == 3000
 
 

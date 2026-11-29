@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
+from app.core.errors import forbidden
 from app.db.session import get_db
 from app.investigations import assessments, decisions, notes
 from app.investigations import events as stop_events
@@ -16,6 +17,8 @@ from app.investigations.schemas import (
     AssessmentAccepted,
     DecisionIn,
     DecisionResult,
+    EventDetail,
+    EventQueue,
     NoteIn,
     NoteResult,
     NoteRevisionIn,
@@ -31,7 +34,7 @@ router = APIRouter(prefix=API_PREFIX)
 # =====================================================================================================
 
 
-@router.get("/organizations/{org_slug}/events")
+@router.get("/organizations/{org_slug}/events", response_model=EventQueue)
 def events(
     source: str,
     shift: str | None = None,
@@ -40,6 +43,8 @@ def events(
     db: Session = Depends(get_db),
 ):
     """Очередь остановок с фильтром по смене и статусу. Право production.read; станки вне области скрыты."""
+    if not ctx.can_any("production.read"):
+        raise forbidden("Нет доступа к производственным данным.")
     src = source_queries.get_source(db, ctx, source)
     if shift:
         shift_queries.get_shift(db, ctx, shift)  # смена вне области — 404, а не пустой список
@@ -47,7 +52,7 @@ def events(
     return {"data": data, "total": len(data)}
 
 
-@router.get("/organizations/{org_slug}/events/{event_id}")
+@router.get("/organizations/{org_slug}/events/{event_id}", response_model=EventDetail)
 def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Карточка остановки со свидетельствами и историей. Право evidence.read на станок."""
     stop_event = stop_events.get_event(db, ctx, event_id)
@@ -88,12 +93,18 @@ def decide(
             db,
             ctx,
             stop_event,
-            decisions.ConfirmDecision(body.category, body.comment, body.expected_version),
+            decisions.ConfirmDecision(**body.model_dump(exclude_unset=True)),
             idempotency_key=idempotency_key,
             refresh_context=lambda: refresh_org_context(request, db, ctx.org.slug),
         )
     except DecisionError as exc:
-        status = {"not_found": 404, "invalid_category": 422, "version_conflict": 409, "idempotency_conflict": 409}
+        status = {
+            "not_found": 404,
+            "invalid_category": 422,
+            "invalid_assessment": 422,
+            "version_conflict": 409,
+            "idempotency_conflict": 409,
+        }
         detail = {"code": exc.code, "message": str(exc)}
         if exc.current_version is not None:
             detail["details"] = {"current_version": exc.current_version}

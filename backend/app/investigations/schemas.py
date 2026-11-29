@@ -1,7 +1,7 @@
-"""HTTP-контракты записи решения и наблюдений мастера."""
+"""HTTP-контракты очереди остановок, карточки, оценки и команд мастера."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -12,6 +12,14 @@ class DecisionIn(BaseModel):
     category: str
     comment: str | None = Field(default=None, max_length=1000)
     expected_version: int
+    based_on_assessment_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=36,
+        pattern=r"^[^\x00]+$",
+        description="ID завершённой оценки этой остановки, выбранной клиентом. null — ручное решение. "
+        "Совместимость: без поля сервер связывает решение с последней оценкой, если она завершилась успешно.",
+    )
 
     @field_validator("comment")
     @classmethod
@@ -88,3 +96,112 @@ class AssessmentAccepted(BaseModel):
     assessment_id: str
     status: Literal["running"]
     links: AssessmentLinks
+
+
+class AssessmentError(BaseModel):
+    """Сведения об ошибке исполнения, в том числе у исторических оценок."""
+
+    code: str | None
+    message: str | None
+
+
+class AssessmentOut(BaseModel):
+    """Вывод, ссылки на переданные записи и проверка актуальности набора свидетельств."""
+
+    id: str
+    status: Literal["running", "proposed", "needs_clarification", "insufficient_evidence", "error"]
+    category: str | None
+    category_title: str | None
+    explanation: str | None
+    evidence_ids: list[str]
+    conflict: bool | None
+    provider: str
+    model: str
+    served_model: str | None
+    prompt_version: str
+    error: AssessmentError | None
+    created_at: str
+    finished_at: str | None
+    stale: bool
+
+
+class EventRow(BaseModel):
+    """Производственный факт остановки и текущее состояние её разбора."""
+
+    id: str
+    record_id: str
+    shift_id: str
+    shift: str
+    machine: str
+    start: str
+    end: str
+    duration_seconds: float
+    review_status: Literal["pending", "confirmed", "needs_clarification", "needs_review"]
+    assessment: AssessmentOut | None
+    decision: DecisionOut | None
+
+
+class EventQueue(BaseModel):
+    """Остановки после фильтра по источнику, смене и правам на станки."""
+
+    data: list[EventRow]
+    total: int
+
+
+class ControllerEvidence(BaseModel):
+    """Момент и текст сообщения, которое контроллер записал во время остановки."""
+
+    record_id: str
+    kind: Literal["controller_message"]
+    source_schema: Literal["messages"] = Field(alias="schema")
+    origin: Literal["import"]
+    time: str
+    text: str
+
+
+class NoteEvidence(BaseModel):
+    """Действующая версия наблюдения, пересекающего остановку."""
+
+    record_id: str
+    kind: Literal["master_note"]
+    source_schema: Literal["notes"] = Field(alias="schema")
+    origin: Literal["import", "user"]
+    note_id: str
+    start: str
+    end: str
+    text: str
+    revision: int
+    author: str | None
+    created_at: str | None
+    editable: bool
+
+
+class EventPermissions(BaseModel):
+    """Доступные текущему пользователю действия для станка остановки."""
+
+    decide: bool
+    ask_ai: bool
+    raw_read: bool
+
+
+class StateOut(BaseModel):
+    """Отрезок состояния; для открытого интервала конец соответствует горизонту наблюдения."""
+
+    record_id: str
+    start: str
+    end: str
+    state: Literal["RUN", "STOP", "BREAK", "NO_SIGNAL"]
+    open: bool
+
+
+class EventDetail(EventRow):
+    """Карточка остановки со свидетельствами, историей решений и доступными действиями."""
+
+    source: str
+    product: str
+    evidence: list[Annotated[ControllerEvidence | NoteEvidence, Field(discriminator="kind")]]
+    states: list[StateOut]
+    decision_history: list[DecisionOut]
+    assessment_history: list[AssessmentOut]
+    version: int
+    permissions: EventPermissions

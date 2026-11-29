@@ -109,11 +109,17 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
             }
         )
     for r in incomplete:
-        if r["open"]:
+        if "missing_shift_end" in r["incomplete_reasons"]:
+            text = "Станок передал данные до конца плановой смены. Ожидается подтверждение её закрытия."
+        elif r["open"]:
             text = "Смена ещё идёт: итог появится после закрытия."
         elif r["no_signal_seconds"]:
             no_signal_min = round(r["no_signal_seconds"] / SECONDS_PER_MINUTE)
             text = f"Нет связи {no_signal_min} мин — итоговый OEE и выполнение задания неизвестны."
+        elif "state_data_missing" in r["incomplete_reasons"]:
+            text = "За часть планового времени отсутствуют записи состояния станка."
+        elif "planned_time_mismatch" in r["incomplete_reasons"]:
+            text = "Плановое время смены расходится с расписанием перерывов."
         else:
             text = "Сводка качества неполная — итоговые показатели неизвестны."
         attention.append(

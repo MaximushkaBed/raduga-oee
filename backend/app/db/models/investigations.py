@@ -140,7 +140,7 @@ class MasterDecision(Base):
     revision: Mapped[int] = mapped_column(Integer)
     category: Mapped[str] = mapped_column(String(32))
     comment: Mapped[str | None] = mapped_column(Text)
-    # оценка ИИ, которую мастер видел при решении: видно, где человек не согласился с моделью
+    # Оценка, указанная клиентом или выбранная сервером для прежнего формата команды.
     based_on_assessment_id: Mapped[str | None] = mapped_column(ForeignKey("cause_assessments.id"))
     evidence_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # свидетельства на момент решения
     author_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))

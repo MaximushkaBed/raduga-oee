@@ -27,7 +27,7 @@ from app.db.models.investigations import CauseAssessment
 from app.db.models.shifts import StopEvent
 from app.db.session import session_factory
 from app.investigations import ai
-from app.investigations.evidence import assessment_input
+from app.investigations.evidence import assessment_input, evidence_for
 from app.investigations.policy import CATEGORY_TITLES
 from app.llm.port import ModelError
 from app.observability import log_event
@@ -53,19 +53,17 @@ def latest_assessment(db: Session, event: StopEvent) -> CauseAssessment | None:
     return db.scalar(
         select(CauseAssessment)
         .where(CauseAssessment.event_id == event.id)
-        .order_by(CauseAssessment.created_at.desc())
+        .order_by(CauseAssessment.created_at.desc(), CauseAssessment.id.desc())
         .limit(1)
     )
 
 
-def assessment_dict(db: Session, a: CauseAssessment | None, event: StopEvent) -> dict | None:
+def assessment_dict(a: CauseAssessment, current_input_hash: str | None) -> dict:
     """Оценка ИИ для ответа API: вывод модели, происхождение (провайдер, модели, версия промпта) и ошибка.
 
     stale=True — свидетельства изменились после анализа: оценка остаётся в истории, но мастер видит,
     что она сделана по другому набору записей (ADR-0005).
     """
-    if a is None:
-        return None
     finished_ok = a.status not in ("running", "error")
     return {
         "id": a.id,
@@ -82,7 +80,7 @@ def assessment_dict(db: Session, a: CauseAssessment | None, event: StopEvent) ->
         "error": {"code": a.error_code, "message": a.error_message} if a.status == "error" else None,
         "created_at": iso(a.created_at),
         "finished_at": iso(a.finished_at),
-        "stale": finished_ok and a.input_hash != assessment_input(db, event).input_hash(),
+        "stale": finished_ok and a.input_hash != current_input_hash,
     }
 
 
@@ -124,7 +122,7 @@ def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> CauseAss
     )
     if running is not None:
         return running
-    inp = assessment_input(db, event)
+    inp = assessment_input(event, evidence_for(db, event))
     settings = get_settings()
     assessment = CauseAssessment(
         event_id=event.id,

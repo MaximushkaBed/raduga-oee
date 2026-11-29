@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -24,7 +23,7 @@ router = APIRouter(prefix=API_PREFIX)
 def shifts(
     source: str,
     machine: str | None = None,
-    until: datetime | None = None,
+    until: AwareDatetime | None = None,
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):

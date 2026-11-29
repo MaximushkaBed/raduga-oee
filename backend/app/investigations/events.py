@@ -14,14 +14,13 @@ from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso
 from app.db.models.investigations import CauseAssessment, MasterDecision
-from app.db.models.shifts import StateObservation, StopEvent
+from app.db.models.shifts import StopEvent
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict, latest_assessment
 from app.investigations.decision_queries import current_decision, decision_dict, needs_review
-from app.investigations.evidence import evidence_for
+from app.investigations.evidence import assessment_input, evidence_for
 from app.investigations.policy import review_status
-from app.shifts.queries import state_rows
-from app.sources.queries import source_clock
+from app.shifts.queries import shift_input, state_rows
 
 
 def event_permissions(ctx: OrgContext, machine_ext: str) -> dict:
@@ -41,8 +40,18 @@ def event_row(db: Session, e: StopEvent) -> dict:
 
     Интервал передаётся в формате ISO 8601 для очереди, карточки и сводки смены.
     """
-    decision = current_decision(db, e)
-    assessment = latest_assessment(db, e)
+    latest = latest_assessment(db, e)
+    assessment = None
+    if latest:
+        current_hash = None
+        if latest.status not in {"running", "error"}:
+            current_hash = assessment_input(e, evidence_for(db, e)).input_hash()
+        assessment = assessment_dict(latest, current_hash)
+    return _event_summary(db, e, current_decision(db, e), assessment)
+
+
+def _event_summary(db: Session, e: StopEvent, decision: MasterDecision | None, assessment: dict | None) -> dict:
+    """Данные строки по конкретным версиям решения и оценки, прочитанным вызывающей операцией."""
     # отпечаток свидетельств нужен только для сравнения с решением, без решения его не считаем
     changed = decision is not None and needs_review(db, e, decision)
     return {
@@ -54,8 +63,8 @@ def event_row(db: Session, e: StopEvent) -> dict:
         "start": iso(e.start),
         "end": iso(e.end),
         "duration_seconds": (e.end - e.start).total_seconds(),
-        "review_status": review_status(decision is not None, changed, assessment.status if assessment else None),
-        "assessment": assessment_dict(db, assessment, e),
+        "review_status": review_status(decision is not None, changed, assessment["status"] if assessment else None),
+        "assessment": assessment,
         "decision": decision_dict(decision),
     }
 
@@ -105,24 +114,31 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
     version — текущая версия решения (0 — решения нет); её клиент присылает как expected_version
     при сохранении (ADR-0006). Состояния показываются только до границы известного источника.
     """
-    row = event_row(db, e)
     history = db.scalars(
         select(MasterDecision).where(MasterDecision.event_id == e.id).order_by(MasterDecision.revision)
     ).all()
     assessments = db.scalars(
-        select(CauseAssessment).where(CauseAssessment.event_id == e.id).order_by(CauseAssessment.created_at)
+        select(CauseAssessment)
+        .where(CauseAssessment.event_id == e.id)
+        .order_by(CauseAssessment.created_at, CauseAssessment.id)
     ).all()
-    states = db.scalars(
-        select(StateObservation).where(StateObservation.shift_id == e.shift_id).order_by(StateObservation.start)
-    ).all()
+    # Другой мастер может принять решение между SELECT. Номер версии и вердикт должны
+    # происходить из одной прочитанной истории, иначе клиент подтвердит невидимую ему правку.
+    current = history[-1] if history else None
+    editor_id = ctx.user.id if ctx.can("notes.revise_own", e.shift.machine.external_id) else None
+    evidence = evidence_for(db, e, editor_id)
+    current_hash = assessment_input(e, evidence).input_hash() if assessments else None
+    assessment_history = [assessment_dict(a, current_hash) for a in assessments]
+    row = _event_summary(db, e, current, assessment_history[-1] if assessment_history else None)
+    shift = shift_input(db, e.shift, with_cycles=False)
     return {
         **row,
         "source": db.get(DataSource, e.source_id).slug,
         "product": e.shift.product,
-        "evidence": evidence_for(db, e, ctx.user.id),
-        "states": state_rows(states, source_clock(db, e.source_id) or e.shift.end),
+        "evidence": evidence,
+        "states": state_rows(shift.states, shift.horizon),
         "decision_history": [decision_dict(d) for d in history],
-        "assessment_history": [assessment_dict(db, a, e) for a in assessments],
-        "version": history[-1].revision if history else 0,
+        "assessment_history": assessment_history,
+        "version": current.revision if current else 0,
         "permissions": event_permissions(ctx, e.shift.machine.external_id),
     }

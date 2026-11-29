@@ -97,7 +97,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
     source = db.get(DataSource, shift.source_id)
     events = [event_row(db, ev) for ev in shift_events(db, shift)]
     by_category = metrics.downtime_by_category_seconds(
-        [(row["duration_seconds"], row["decision"]["category"] if row["decision"] else None) for row in events]
+        inp, {row["record_id"]: row["decision"]["category"] for row in events if row["decision"]}
     )
     return {
         "context": {
@@ -193,6 +193,7 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
     window_start = max(ep["start"] - EPISODE_WINDOW_PAD, shift.start)
     window_end = min(ep["end"] + EPISODE_WINDOW_PAD, inp.horizon)
     threshold_pct = int(metrics.SLOW_THRESHOLD * 100)
+    editor_id = ctx.user.id if ctx.can("notes.revise_own", machine_ext) else None
     return {
         "context": {
             "shift_id": shift.id,
@@ -222,7 +223,7 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
             for c in inp.cycles
             if cycle_window_error(window_start, window_end, c.end, c.duration_s) is None
         ],
-        "evidence": interval_evidence(db, shift.id, ep["start"], ep["end"], ctx.user.id),
+        "evidence": interval_evidence(db, shift.id, ep["start"], ep["end"], editor_id),
         "permissions": {
             "notes_create": ctx.can("notes.create", machine_ext),
             "raw_read": ctx.can("sources.raw.read", machine_ext),

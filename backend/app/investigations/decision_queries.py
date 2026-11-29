@@ -72,7 +72,7 @@ def pending_count(db: Session, shift_id: str) -> int:
 
 
 def decision_dict(d: MasterDecision | None) -> dict | None:
-    """Версия решения мастера для ответа API; based_on_assessment_id — оценка ИИ, которую мастер видел."""
+    """Версия решения мастера для ответа API; based_on_assessment_id — сохранённая ссылка на оценку этой остановки."""
     if d is None:
         return None
     return {
@@ -90,14 +90,16 @@ def decision_dict(d: MasterDecision | None) -> dict | None:
 def decision_response(db: Session, event: StopEvent, applied_revision: int, *, replayed: bool) -> dict:
     """Ревизия команды неизменна. Категории и счётчик пересмотра учитывают действующие решения смены."""
     shift = event.shift
-    calc = metrics.compute(shift_input(db, shift, with_cycles=False))
-    stops = []
+    inp = shift_input(db, shift, with_cycles=False)
+    calc = metrics.compute(inp)
+    categories = {}
     pending = 0
     current = None
     for stop, decision in latest_decisions(db, [shift.id]):
         if stop.id == event.id:
             current = decision
-        stops.append(((stop.end - stop.start).total_seconds(), decision.category if decision else None))
+        if decision:
+            categories[stop.state_record_id] = decision.category
         if needs_review(db, stop, decision):
             pending += 1
     return {
@@ -105,6 +107,6 @@ def decision_response(db: Session, event: StopEvent, applied_revision: int, *, r
         "applied_revision": applied_revision,
         "replayed": replayed,
         "pending_count": pending,
-        "downtime_by_category_seconds": metrics.downtime_by_category_seconds(stops),
+        "downtime_by_category_seconds": metrics.downtime_by_category_seconds(inp, categories),
         "invariants": {"stop_seconds": calc["stop_seconds"], "oee": calc["oee"]},
     }
