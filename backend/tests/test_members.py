@@ -6,8 +6,8 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import db as dbmod
-from app import models as m
+from app.db import session as dbmod
+from app.db.models.accounts import Invitation, User
 
 ORG = "/api/v1/organizations/raduga-demo"
 _n = itertools.count(1)
@@ -81,7 +81,7 @@ def test_expired_and_revoked_invitations(app_, as_user):
     owner = as_user("sergey")
     expired = _invite(owner, OPERATOR_TPA01)
     s = dbmod.session_factory()()
-    row = s.get(m.Invitation, expired["id"])
+    row = s.get(Invitation, expired["id"])
     row.expires_at = row.expires_at - timedelta(days=30)
     s.commit()
     s.close()
@@ -98,7 +98,7 @@ def test_expired_and_revoked_invitations(app_, as_user):
     )
     assert r.status_code == 410
     s = dbmod.session_factory()()
-    assert s.scalar(select(m.User).where(m.User.username.in_(["late1", "late2"]))) is None
+    assert s.scalar(select(User).where(User.username.in_(["late1", "late2"]))) is None
     s.close()
 
 

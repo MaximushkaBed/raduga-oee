@@ -6,3 +6,6 @@ backend/.venv
 *.db
 .env
 .git
+
+.venv/
+.ruff_cache/

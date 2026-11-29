@@ -1,4 +1,22 @@
-# Настройки инструментов backend. Зависимости приложения — в requirements.txt.
+[project]
+name = "raduga-oee-backend"
+version = "0.2.0"
+description = "Импорт производственных фактов, расчёт OEE и разбор остановок"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic==1.20.1",
+    "anthropic==2.14.0",
+    "fastapi==0.165.0",
+    "psycopg[binary]==3.3.9",
+    "pydantic==2.14.4",
+    "python-multipart==0.0.34",
+    "sqlalchemy==2.1.9",
+    "tzdata==2026.6",
+    "uvicorn==0.54.0",
+]
+
+[dependency-groups]
+dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.6"]
 
 [tool.ruff]
 line-length = 120

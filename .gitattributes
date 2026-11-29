@@ -1,0 +1,2 @@
+# Выгрузки станка сохраняют исходные байты, включая BOM и окончания строк.
+spec/data/participant/**/*.csv -text whitespace=cr-at-eol
