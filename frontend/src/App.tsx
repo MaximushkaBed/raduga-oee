@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useSession } from './app/session'
+import { HelpPage } from './features/HelpPage'
 import { LoginPage } from './features/LoginPage'
 import { OverviewPage } from './features/OverviewPage'
 import { SummaryPage } from './features/SummaryPage'
@@ -44,6 +45,7 @@ export default function App() {
       <Route path="/settings" element={<Navigate to="/settings/members" replace />} />
       <Route path="/settings/members" element={<RequireAuth><MembersPage /></RequireAuth>} />
       <Route path="/" element={<RequireAuth><Landing /></RequireAuth>} />
+      <Route path="/help" element={<RequireAuth><HelpPage /></RequireAuth>} />
       <Route path="/overview" element={<RequireAuth><SummaryPage /></RequireAuth>} />
       <Route path="/shifts" element={<RequireAuth><ShiftsPage /></RequireAuth>} />
       <Route path="/shifts/:shiftId" element={<RequireAuth><OverviewPage /></RequireAuth>} />

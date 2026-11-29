@@ -156,6 +156,7 @@ export interface EventDetail extends EventRow {
 }
 
 export interface Analysis {
+  slowdown_threshold: number
   context: { organization: string; source: string; source_title: string; machine: string; shift: string; shift_id: string; product: string; date: string; start: string; end: string; timezone: string }
   as_of: string
   status: 'completed' | 'open'

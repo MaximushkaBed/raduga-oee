@@ -84,11 +84,11 @@ def analysis(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session 
 
 
 @router.get("/organizations/{org_slug}/events")
-def events(source: str, shift: str | None = None, status: str | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def events(source: str, shift: str | None = None, status: str | None = None, until: datetime | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     src = services.get_source(db, ctx, source)
     if shift:
         services.get_shift(db, ctx, shift)
-    data = services.list_events(db, ctx, src, shift, status)
+    data = services.list_events(db, ctx, src, shift, status, until)
     return {"data": data, "total": len(data)}
 
 

@@ -1,8 +1,20 @@
-import { useId, useMemo } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Analysis, Episode, StateRow } from '../shared/types'
 import { int, ms, range, STATE_TITLES, time, timeSec } from '../shared/format'
 
-const W = 820
+function usePlotWidth() {
+  const ref = useRef<SVGSVGElement>(null)
+  const [width, setWidth] = useState(820)
+  useEffect(() => {
+    if (!ref.current) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0) setWidth(Math.round(entry.contentRect.width))
+    })
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [])
+  return {ref, width}
+}
 
 function hourTicks(start: number, end: number) {
   const out: number[] = []
@@ -47,7 +59,8 @@ export const shiftChartProps = (a: Analysis): CyclesChartProps => ({
 
 /** Длительность циклов по времени их завершения. Линия рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL). */
 export function CyclesChart({ start, end, cycles, ideal, episodes, selected = null, onSelect, label }: CyclesChartProps) {
-  const H = 210
+  const {ref, width: W} = usePlotWidth()
+  const H = W < 420 ? 180 : 210
   const pad = { l: 44, r: 12, t: 12, b: 26 }
   const x0 = ms(start)
   const x1 = ms(end)
@@ -72,13 +85,13 @@ export function CyclesChart({ start, end, cycles, ideal, episodes, selected = nu
     }
     return d
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cycles, start, end, ideal])
+  }, [cycles, start, end, ideal, W])
 
   const yTicks = Array.from(new Set([ideal, ...episodes.map((e) => Math.round(e.avg_duration_s))])).sort((p, q) => p - q)
-  const xTicks = short ? windowTicks(x0, x1) : hourTicks(x0, x1)
+  const xTicks = (short ? windowTicks(x0, x1) : hourTicks(x0, x1)).filter((_, i, arr) => W >= 420 || i % 2 === 0 || i === arr.length - 1)
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`${label}, идеальный цикл ${ideal} с`}>
+    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="chart" role={onSelect ? "group" : "img"} aria-label={`${label}, идеальный цикл ${ideal} с`}>
       {episodes.map((e) => (
         <rect
           key={e.index}
@@ -107,7 +120,7 @@ export function CyclesChart({ start, end, cycles, ideal, episodes, selected = nu
       </text>
       <path d={path} className="cycle-line" />
       {xTicks.map((t, i) => (
-        <text key={t} x={sx(t)} y={H - 6} textAnchor={short && i === 0 ? 'start' : short && i === xTicks.length - 1 ? 'end' : 'middle'} className="tick">
+        <text key={t} x={sx(t)} y={H - 6} textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'} className="tick">
           {short ? timeSec(new Date(t).toISOString()) : time(new Date(t).toISOString())}
         </text>
       ))}
@@ -133,6 +146,7 @@ export function StateBar({
   showTimes?: boolean
   height?: number
 }) {
+  const {ref, width: W} = usePlotWidth()
   const pid = useId().replace(/:/g, '')
   const x0 = ms(start)
   const x1 = ms(end)
@@ -140,7 +154,7 @@ export function StateBar({
   const visible = states.filter((s) => ms(s.end) > x0 && ms(s.start) < x1)
   const H = height + (showTimes ? 18 : 0)
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="statebar" role="img" aria-label="Ход смены по состояниям">
+    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="statebar" role="img" aria-label="Ход смены по состояниям">
       <defs>
         <pattern id={`hatch-${pid}`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width="6" height="6" fill="#ECEDE8" />
@@ -168,6 +182,7 @@ export function StateBar({
       {showTimes &&
         Array.from(new Set(visible.flatMap((s) => [s.start, s.end])))
           .filter((t) => ms(t) >= x0 && ms(t) <= x1)
+          .filter((t, i, arr) => i === 0 || i === arr.length - 1 || (sx(ms(t)) - sx(ms(arr[i-1])) >= 50 && W - sx(ms(t)) >= 50 && sx(ms(t)) >= 50))
           .map((t, i, arr) => (
             <text key={t} x={sx(ms(t))} y={H - 3} className="tick" textAnchor={i === 0 ? 'start' : i === arr.length - 1 ? 'end' : 'middle'}>
               {time(t)}
@@ -200,30 +215,31 @@ export function StateLegend({ withUnknown }: { withUnknown: boolean }) {
 
 /** Накопленный произведённый объём по циклам и задание по годным. */
 export function OutputChart({ a }: { a: Analysis }) {
-  const H = 210
+  const {ref, width: W} = usePlotWidth()
+  const H = W < 420 ? 180 : 210
   const pad = { l: 52, r: 12, t: 12, b: 26 }
   const x0 = ms(a.context.start)
   const x1 = ms(a.context.end)
   const target = a.metrics.target_good
   const total = a.cycles.reduce((s, c) => s + c.produced, 0)
-  const yMax = Math.max(target, total) * 1.08
+  const yMax = Math.max(1, target, total) * 1.08
   const sx = (t: number) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r)
   const sy = (v: number) => pad.t + (1 - v / yMax) * (H - pad.t - pad.b)
   let acc = 0
   let d = `M${sx(x0)},${sy(0)}`
   for (const c of a.cycles) {
     acc += c.produced
-    d += `L${sx(ms(c.end)).toFixed(1)},${sy(acc).toFixed(1)}`
+    d += `H${sx(ms(c.end)).toFixed(1)}V${sy(acc).toFixed(1)}`
   }
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Накопленный выпуск за смену">
+    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Накопленный выпуск за смену">
       <line x1={pad.l} x2={pad.l} y1={pad.t} y2={H - pad.b} className="axis" />
       <line x1={pad.l} x2={W - pad.r} y1={H - pad.b} y2={H - pad.b} className="axis" />
       <line x1={pad.l} x2={W - pad.r} y1={sy(target)} y2={sy(target)} className="ideal-line" />
       <text x={pad.l + 6} y={sy(target) - 6} className="tick">
         Задание · {int(target)} годных
       </text>
-      {[0, Math.round(yMax / 2 / 100) * 100].map((v) => (
+      {Array.from(new Set([0, Math.round(yMax / 2 / 100) * 100])).map((v) => (
         <text key={v} x={pad.l - 8} y={sy(v) + 4} textAnchor="end" className="tick">
           {int(v)}
         </text>

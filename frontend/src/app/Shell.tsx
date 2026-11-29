@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { useSession } from './session'
+import { ProductionLookup } from './ProductionLookup'
+import { useSession, useSourceParam } from './session'
 import {
-  IconBell,
+  IconBell, IconMenu, IconSearch,
   IconCalendar,
   IconDatabase,
   IconHelp,
@@ -18,7 +19,6 @@ interface NavItem {
   label: string
   icon: ReactNode
   needs?: string
-  soon?: string
 }
 
 const MAIN: NavItem[] = [
@@ -31,26 +31,47 @@ const MAIN: NavItem[] = [
 const BOTTOM: NavItem[] = [
   { to: '/sources', label: 'Источники', icon: <IconDatabase />, needs: 'sources.metadata.read' },
   { to: '/settings/members', label: 'Настройки', icon: <IconSettings />, needs: 'org.members.read' },
-  { to: '/help', label: 'Помощь', icon: <IconHelp />, soon: 'Центр помощи — следующий этап' },
+  { to: '/help', label: 'Помощь', icon: <IconHelp /> },
 ]
 
 export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: ReactNode }) {
-  const { me, caps, logout } = useSession()
+  const { me, caps, org, logout } = useSession()
   const navigate = useNavigate()
   const location = useLocation()
   const [menu, setMenu] = useState(false)
+  const [overlay, setOverlay] = useState<'nav' | 'search' | 'alerts' | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const search = new URLSearchParams(location.search)
+  const source = useSourceParam(search)
+  const readProduction = Boolean(caps?.permissions['production.read']?.any)
+  useEffect(() => {
+    if (overlay && !dialog.current?.open) dialog.current?.showModal()
+    if (!overlay && dialog.current?.open) dialog.current.close()
+  }, [overlay])
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (readProduction && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setOverlay('search')
+      }
+      if (e.key === 'Escape') setMenu(false)
+    }
+    const desktop = matchMedia('(min-width: 961px)')
+    const resized = () => { if (desktop.matches) setOverlay(v => v === 'nav' ? null : v) }
+    document.addEventListener('keydown', onKey)
+    desktop.addEventListener('change', resized)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      desktop.removeEventListener('change', resized)
+    }
+  }, [readProduction])
   const allowed = (n: NavItem) => !n.needs || caps?.permissions[n.needs]?.any
 
   const renderItem = (n: NavItem) =>
-    n.soon ? (
-      <span key={n.to} className="nav-item disabled" title={n.soon} aria-disabled="true">
-        {n.icon}
-        <span>{n.label}</span>
-        <span className="soon">скоро</span>
-      </span>
-    ) : (
+    (
       <NavLink
         key={n.to}
+        onClick={() => setOverlay(null)}
         to={n.to}
         end={n.to === '/shifts'}
         className={({ isActive }) => `nav-item${isActive || (n.to === '/overview' && location.pathname.startsWith('/shifts/')) ? ' active' : ''}`}
@@ -67,23 +88,34 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
     .slice(0, 2)
     .toUpperCase()
 
-  return (
-    <div className="shell">
-      <aside className="sidebar">
+  const navigation = <>
         <div className="brand">
           <IconLogo />
           <span>Радуга</span>
         </div>
-        <div className="brand-sub">{caps?.organization.title ?? 'Производство'}</div>
+        <div className="brand-sub">Производство</div>
         <nav className="nav" aria-label="Основная навигация">
           {MAIN.filter(allowed).map(renderItem)}
         </nav>
         <nav className="nav nav-bottom" aria-label="Служебные разделы">
           {BOTTOM.filter(allowed).map(renderItem)}
         </nav>
+  </>
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        {navigation}
       </aside>
+      <dialog className={overlay === 'nav' ? 'drawer-dialog' : 'lookup-dialog'} ref={dialog}
+        aria-label={overlay === 'nav' ? 'Меню производства' : overlay === 'alerts' ? 'Уведомления' : 'Поиск по производству'}
+        onClose={() => setOverlay(null)} onClick={e => { if (e.target === dialog.current) setOverlay(null) }}>
+        {overlay === 'nav' ? <div className="drawer-inner"><button className="drawer-close tool-icon" aria-label="Закрыть меню" onClick={() => setOverlay(null)}>×</button>{navigation}</div>
+          : overlay && org && readProduction && <div><ProductionLookup key={overlay + source + org} org={org} source={source} until={search.get('until')} alerts={overlay === 'alerts'} close={() => setOverlay(null)} /></div>}
+      </dialog>
       <div className="main">
         <header className="topbar">
+          <button className="tool-icon menu-toggle" aria-label="Открыть меню" onClick={() => setOverlay('nav')}><IconMenu /></button>
           <div className="crumbs">
             <span>Радуга</span>
             {crumbs.map((c, i) => (
@@ -94,6 +126,10 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
             ))}
           </div>
           <div className="topbar-right">
+            {readProduction && <>
+              <button className="search-launch" aria-label="Поиск по производству" onClick={() => setOverlay('search')}><IconSearch /><span>Поиск по производству</span><kbd>⌘/Ctrl K</kbd></button>
+              <button className="tool-icon" aria-label="Уведомления" onClick={() => setOverlay('alerts')}><IconBell /></button>
+            </>}
             {me?.organizations[0]?.assignments.length ? (
               <span className="role-chip" title="Ваши роли в организации">
                 {Array.from(new Set(me.organizations[0].assignments.map((a) => a.role_title))).join(' · ')}
