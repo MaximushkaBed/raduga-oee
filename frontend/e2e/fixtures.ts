@@ -3,7 +3,7 @@
  * вошедшего пользователя и объекты страниц (Page Object) для входа и оболочки приложения.
  *
  * Пароль берётся из `DEMO_PASSWORD` окружения, иначе из `.env` в корне репозитория — тем же
- * способом, что и у бэкенда (`backend/app/config.py`). Он нигде не печатается: при ошибке входа
+ * способом, что и у бэкенда (`backend/app/core/config.py`). Он нигде не печатается: при ошибке входа
  * в сообщении только логин и код ответа.
  *
  * Данные одной базы общие для всех тестов прогона, поэтому каждый тест, который что-то меняет
@@ -42,8 +42,8 @@ export function demoPassword(): string {
 }
 
 /**
- * Демо-учётки из `spec/contracts/demo_accounts.example.json` (их создаёт `python -m app.seed demo`)
- * и `bob` — мастер второй организации из `e2e/seed_org_b.py`.
+ * Демо-учётки из `spec/contracts/demo_accounts.example.json` (их создаёт `python -m app.demo.seed demo`)
+ * и `bob` — мастер второй организации из `backend/tools/seed_test_org.py`.
  */
 export type Username = 'sergey' | 'anna' | 'dmitry' | 'irina' | 'alexey' | 'maintenance' | 'quality' | 'viewer' | 'bob'
 

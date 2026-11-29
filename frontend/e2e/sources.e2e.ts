@@ -5,23 +5,14 @@
  * - Дописывание новых строк в уже принятую смену отклоняется с адресом ошибки (`shift_already_imported`):
  *   иначе исказились бы её итоги. Обновлённая история загружается отдельным источником.
  *
- * Файлы берутся из учебного набора backend/fixtures; в базу ничего не принимается.
+ * Файлы берутся из учебного набора spec/data/participant; в базу ничего не принимается.
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from './fixtures'
 
-const S01 = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
-  '..',
-  'backend',
-  'fixtures',
-  'participant',
-  'basic',
-  'S01',
-)
+const S01 = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'spec', 'data', 'participant', 'basic', 'S01')
 const csv = (name: string) => ({ name, mimeType: 'text/csv', buffer: readFileSync(join(S01, name)) })
 
 /** Ячейки строки предпросмотра: тип, строк, новых, повторов, конфликтов. */

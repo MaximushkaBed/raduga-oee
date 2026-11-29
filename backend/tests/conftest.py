@@ -90,50 +90,12 @@ def _migrate():
     command.upgrade(cfg, "head")
 
 
-def _seed_org_b():
-    """Вторая компания с собственной копией S01 — для негативных проверок изоляции."""
-    from sqlalchemy import select
-
-    from app.accounts.auth import hash_password
-    from app.db import session as dbmod
-    from app.db.models.accounts import Membership, Organization, RoleAssignment, User
-    from app.db.models.equipment import Area, Machine
-    from app.db.models.sources import DataSource
-    from app.sources import ingestion
-
-    s = dbmod.session_factory()()
-    org = Organization(slug="org-b", title="Компания B")
-    s.add(org)
-    s.flush()
-    area = Area(organization_id=org.id, slug="plastics", title="Пластмассы")
-    s.add(area)
-    s.flush()
-    s.add(Machine(organization_id=org.id, area_id=area.id, external_id="TPA-01", title="TPA-01"))
-    s.add(DataSource(organization_id=org.id, slug="training-01", title="Учебный набор B"))
-    user = User(username="bob", display_name="Мастер B", password_hash=hash_password(PASSWORD))
-    s.add(user)
-    s.flush()
-    ms = Membership(user_id=user.id, organization_id=org.id)
-    s.add(ms)
-    s.flush()
-    s.add(RoleAssignment(membership_id=ms.id, role="master", scope_type="organization", scope_ids=[]))
-    s.commit()
-    s.close()
-
-    s = dbmod.session_factory()()
-    org = s.scalar(select(Organization).where(Organization.slug == "org-b"))
-    src = s.scalar(select(DataSource).where(DataSource.organization_id == org.id))
-    folder = BACKEND.parent / "spec" / "data" / "participant" / "basic" / "S01"
-    batch = ingestion.create_preview(s, org, src, [(p.name, p.read_bytes()) for p in folder.glob("*.csv")], None)
-    ingestion.commit_batch(s, org, src, batch)
-    s.close()
-
-
 @pytest.fixture(scope="session", autouse=True)
 def database():
     """Схема прогона: миграции Alembic, демо-организация, учебные CSV и вторая компания."""
     from app.db import session as dbmod
     from app.demo.seed import import_fixtures, seed_demo
+    from tools.seed_test_org import seed_test_org
 
     with _schema(RUN_SCHEMA):
         dbmod.configure(os.environ["DATABASE_URL"])
@@ -141,7 +103,7 @@ def database():
             _migrate()
             seed_demo(PASSWORD)
             import_fixtures()
-            _seed_org_b()
+            seed_test_org(PASSWORD)
             yield
         finally:
             close_all_sessions()
