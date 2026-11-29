@@ -9,7 +9,7 @@
 - Не выдавать заглушку за работающую функцию: недоделанный раздел отключён в меню с пометкой «скоро».
 - Секреты только в `.env`, его не коммитить. Демо-пароль — `DEMO_PASSWORD`.
 - После изменений запускать тесты на отдельной PostgreSQL 16 с `TEST_DATABASE_URL` по инструкции в README: `cd backend && uv run python -m pytest -q`; фронтенд — `cd frontend && npm test && npm run build`, перед сдачей — ещё `npm run test:e2e` (Playwright на отдельной копии базы, демо-базу не трогает).
-- Фронтенд: страница `features/XxxPage.tsx` — загрузка и раскладка; её части и чистая логика — в `features/<экран>/`; HTTP только через `shared/api.ts`, живые обновления только через `shared/usePolling.ts` (ADR-0014); цвета — переменные из `styles/tokens.css`.
+- Фронтенд: страница `features/XxxPage.tsx` — загрузка и раскладка; её части и чистая логика — в `features/<экран>/`; HTTP только через `shared/api.ts`, живые обновления только через `shared/useLiveUpdates.ts` (SSE с откатом на опрос, ADR-0014); цвета — переменные из `styles/tokens.css`.
 - Схема БД меняется только миграцией Alembic: `alembic revision --autogenerate -m "..."`.
 - Стиль кода: Python — `cd backend && .venv/Scripts/ruff format app tests && .venv/Scripts/ruff check app tests`; фронтенд — `cd frontend && npm run format && npm run lint`.
 - Комментарии — на русском и объясняют «почему», а не пересказывают код: у модуля — docstring о назначении и границах, у публичной функции — что делает и какие правила предметной области соблюдает, внутри — только неочевидные решения (ссылка на ADR или пункт ТЗ, если есть).

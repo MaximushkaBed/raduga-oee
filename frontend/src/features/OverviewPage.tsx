@@ -18,7 +18,7 @@ import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import type { Analysis } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
-import { usePolling } from '../shared/usePolling'
+import { useLiveUpdates } from '../shared/useLiveUpdates'
 import { ErrorBox, Loading } from './common'
 import { DataAlerts } from './overview/DataAlerts'
 import { OeeFormula } from './overview/OeeFormula'
@@ -48,8 +48,8 @@ export function OverviewPage() {
     reload,
   } = useAsync(() => api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)), [org, shiftId])
   const isOpen = a?.status === 'open'
-  // идущая смена (эмулятор или поток): обновляем по мере поступления событий (ADR-0014)
-  usePolling(isOpen, LIVE_POLL_MS, () => reload(true))
+  // идущая смена (эмулятор или поток): перечитываем по `telemetry.changed` из SSE, без потока — опросом (ADR-0014)
+  useLiveUpdates(org, { shift_id: shiftId! }, isOpen, LIVE_POLL_MS, () => reload(true))
 
   // выбранный эпизод следует за адресом (возврат с экрана 04, переход на другую смену)
   useEffect(() => setEpisode(parseEpisode(search)), [shiftId, search])

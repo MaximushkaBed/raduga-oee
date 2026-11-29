@@ -19,7 +19,7 @@ import { useSession } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import type { Analysis, RunInfo, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
-import { usePolling } from '../shared/usePolling'
+import { useLiveUpdates } from '../shared/useLiveUpdates'
 import { ErrorBox, Loading } from './common'
 import { TEMPLATE_SOURCE } from './emulator/constants'
 import { EmulatorLauncher } from './emulator/EmulatorLauncher'
@@ -60,8 +60,8 @@ export function ScenariosPage() {
 }
 
 /**
- * `/scenarios/runs/:runId` — живой экран прогона. Пока прогон идёт, прогон и анализ смены опрашиваются
- * каждые 0,8 с; на паузе и после завершения опрос останавливается.
+ * `/scenarios/runs/:runId` — живой экран прогона. Пока прогон идёт, прогон и анализ смены перечитываются
+ * по уведомлениям SSE (без потока — опрос каждые 0,8 с); на паузе и после завершения подписка закрывается.
  */
 export function RunPage() {
   const { runId } = useParams()
@@ -73,7 +73,10 @@ export function RunPage() {
     [org, shiftId],
   )
   const live = run.data?.status === 'running'
-  usePolling(live, RUN_POLL_MS, () => Promise.all([run.reload(true), analysis.reload(true)]))
+  // `run.changed` приходит, когда двигаются виртуальные часы или меняется статус: перечитываем прогон и смену
+  useLiveUpdates(org, { run_id: runId! }, live, RUN_POLL_MS, () =>
+    Promise.all([run.reload(true), analysis.reload(true)]),
+  )
   const { busy, err, cmd, restart } = useRunCommands(org!, runId, run.data, run.setData, () => analysis.reload(true))
 
   if (run.error)

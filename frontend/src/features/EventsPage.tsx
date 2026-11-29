@@ -22,7 +22,7 @@ import { minutes, pct } from '../shared/format'
 import { IconBack } from '../shared/icons'
 import type { Analysis, EventDetail, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
-import { usePolling } from '../shared/usePolling'
+import { useLiveUpdates } from '../shared/useLiveUpdates'
 import { Empty, ErrorBox, Loading } from './common'
 import { EventDetailView } from './events/EventDetailView'
 import { EventQueue } from './events/EventQueue'
@@ -100,9 +100,9 @@ export function EventsPage() {
     [org, shiftId],
   )
 
-  // Пока анализ выполняется — опрашиваем событие.
+  // Пока анализ выполняется — ждём уведомление `assessment.finished` по SSE (без потока — опрос, ADR-0014).
   const running = detail.data?.assessment?.status === 'running'
-  usePolling(running, ASSESSMENT_POLL_MS, () => detail.reload(true))
+  useLiveUpdates(org, { event_id: eventId! }, running, ASSESSMENT_POLL_MS, () => detail.reload(true))
   // Когда анализ закончился, обновляем очередь и шапку: в них тоже видна предложенная категория.
   const wasRunning = useRef(false)
   useEffect(() => {
