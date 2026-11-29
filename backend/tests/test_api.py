@@ -59,8 +59,18 @@ def test_s01_analysis_numbers(as_user):
     assert (mt["good"], mt["shortfall"], mt["rejected"]) == (1368, 132, 72)
     assert mt["oee"] == pytest.approx(0.76)
     assert a["basis"]["oee"]["good_units"] == 1368
+    assert a["slowdown_threshold"] == 0.10
     assert len(a["episodes"]) == 4 and len(a["events"]) == 2
     assert a["context"]["start"].endswith("+05:00")
+
+
+def test_search_events_use_completed_shifts_at_cutoff(as_user):
+    client = as_user("sergey")
+    params = {"source": "training-01", "until": "2026-11-01T15:59:59+05:00"}
+    assert client.get(f"{ORG}/events", params=params).json()["data"] == []
+    params["until"] = "2026-11-01T16:00:00+05:00"
+    events = client.get(f"{ORG}/events", params=params).json()["data"]
+    assert {e["shift"] for e in events} == {"S01", "S02"}
 
 
 def test_s10_listed_as_incomplete(as_user):

@@ -161,6 +161,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: m.Shift) -> dict:
         "status": "open" if inp.is_open else "completed",
         "metrics": {**calc, "live": _live_iso(calc["live"])},
         "basis": basis(calc),
+        "slowdown_threshold": metrics.SLOW_THRESHOLD,
         "episodes": [{**ep, "start": iso(ep["start"]), "end": iso(ep["end"]), "evidence_ids": interval_evidence_ids(db, shift, ep["start"], ep["end"])} for ep in episodes],
         "states": state_rows(inp.states, inp.horizon),
         "breaks": [{"start": iso(b.start), "end": iso(b.end)} for b in inp.breaks],
@@ -355,9 +356,11 @@ def get_event(db: Session, ctx: OrgContext, event_id: str, permission: str = "ev
     return e
 
 
-def list_events(db: Session, ctx: OrgContext, source: m.DataSource, shift_id: str | None, status: str | None) -> list[dict]:
+def list_events(db: Session, ctx: OrgContext, source: m.DataSource, shift_id: str | None, status: str | None, until: datetime | None = None) -> list[dict]:
     allowed = ctx.machines_with("production.read")
     q = select(m.StopEvent).where(m.StopEvent.organization_id == ctx.org.id, m.StopEvent.source_id == source.id)
+    if until is not None:
+        q = q.join(m.Shift).where(m.Shift.end <= until, m.StopEvent.end <= until)
     if shift_id:
         q = q.where(m.StopEvent.shift_id == shift_id)
     out = []

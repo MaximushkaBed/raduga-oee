@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
@@ -9,17 +9,27 @@ import type { Analysis, EventRow } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { CyclesChart, OutputChart, shiftChartProps, StateBar, StateLegend } from './charts'
 import { ErrorBox, Loading } from './common'
+import { ShiftAssistant } from './ShiftAssistant'
 import { ShiftPicker } from './ShiftPicker'
 
 type Tab = 'cycles' | 'states' | 'output'
 
 export function OverviewPage() {
   const { shiftId } = useParams()
-  const { org } = useSession()
+  const { org, caps } = useSession()
   const [search, setSearch] = useSearchParams()
   const source = useSourceParam(search)
   const navigate = useNavigate()
-  const tab = (search.get('tab') as Tab) || 'cycles'
+  const assistant = search.get('assistant') === 'open'
+  const [question, setQuestion] = useState('Как выполнено задание?')
+  const helperButton = useRef<HTMLButtonElement>(null)
+  const setAssistant = (open: boolean) => {
+    const next = new URLSearchParams(search)
+    if (open) next.set('assistant', 'open')
+    else next.delete('assistant')
+    setSearch(next, { replace: true })
+    if (!open) requestAnimationFrame(() => helperButton.current?.focus())
+  }
   const [episode, setEpisode] = useState<number | null>(search.get('episode') ? Number(search.get('episode')) : null)
   const [showFormula, setShowFormula] = useState(false)
   const { data: a, error, reload } = useAsync(() => api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)), [org, shiftId])
@@ -42,14 +52,17 @@ export function OverviewPage() {
   const selectEpisode = (i: number) => navigate(`/shifts/${shiftId}/cycles${qs({ source, episode: String(i) })}`)
 
   if (error) return <Shell crumbs={['Обзор']}><ErrorBox error={error} /></Shell>
-  if (!a) return <Shell crumbs={['Обзор']}><Loading /></Shell>
+  if (!a || a.context.shift_id !== shiftId) return <Shell crumbs={['Обзор']}><Loading /></Shell>
 
   const mt = a.metrics
+  const tab = (search.get('tab') as Tab) || (!mt.complete && !mt.open ? 'states' : 'cycles')
+  const canCompare = Boolean(caps?.permissions['scenarios.read']?.machines.includes(a.context.machine))
   const cats = a.downtime_by_category_seconds
   const hasUnknown = a.states.some((s) => s.state === 'NO_SIGNAL')
 
   return (
     <Shell crumbs={['Пластмассы', `Смена ${a.context.shift}`]}>
+      <div className={assistant ? "shift-layout assistant-open" : "shift-layout"}><div className="shift-reading">
       <div className="page-head">
         <div>
           <h1>Обзор производства</h1>
@@ -125,7 +138,7 @@ export function OverviewPage() {
 
       <section className="grid-2">
         <div className="panel">
-          <h2>Длительность цикла</h2>
+          <h2>{tab === 'cycles' ? 'Длительность цикла' : tab === 'states' ? 'Ход смены' : 'Накопленный выпуск'}</h2>
           <div className="tabs" role="tablist">
             {(
               [
@@ -143,7 +156,7 @@ export function OverviewPage() {
             <>
               <CyclesChart {...shiftChartProps(a)} selected={episode} onSelect={selectEpisode} />
               <div className="muted small">
-                {a.episodes.length > 0 ? `${a.episodes.length} участка замедления — выберите участок на графике` : 'Замедлений не найдено'}
+                {a.slowdown_threshold != null && <>Порог замедления — более {pct(a.slowdown_threshold)} сверх норматива. </>}Участков: {a.episodes.length}.
               </div>
             </>
           )}
@@ -187,7 +200,7 @@ export function OverviewPage() {
           </div>
         </div>
 
-        <aside className="panel side">
+        {!assistant && <aside className="panel side">
           {a.episodes.length > 0 && (
             <div className="attention">
               <div className="eyebrow">Требует внимания</div>
@@ -199,7 +212,7 @@ export function OverviewPage() {
               <button className="link" onClick={() => selectEpisode(1)}>
                 Разобрать замедления <IconArrow />
               </button>
-              {mt.complete && (
+              {mt.complete && canCompare && (
                 <Link className="link what-if" to={`/scenarios/compare${qs({ source, shift: shiftId })}`}>
                   Что, если убрать замедления? <IconArrow />
                 </Link>
@@ -242,7 +255,8 @@ export function OverviewPage() {
               <p className="muted">Не рассчитывается: в смене есть неизвестные интервалы или неполная сводка качества.</p>
             </div>
           )}
-        </aside>
+          <button ref={helperButton} className="btn btn-ghost assistant-launch" onClick={() => setAssistant(true)}><IconSpark /> Помощник по смене</button>
+        </aside>}
       </section>
 
       <section className="panel">
@@ -307,6 +321,9 @@ export function OverviewPage() {
           {a.context.source_title} · {date(a.context.date)} · время местное (UTC+05:00)
         </div>
       </section>
+      </div>
+      {assistant && <ShiftAssistant key={a.context.shift_id} a={a} question={question} onQuestion={setQuestion} close={() => setAssistant(false)} compare={canCompare} />}
+      </div>
     </Shell>
   )
 }

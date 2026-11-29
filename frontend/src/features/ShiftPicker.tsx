@@ -9,8 +9,8 @@ export function ShiftPicker({ org, source, current, onPick }: { org: string; sou
   const { caps } = useSession()
   const { data } = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org, `/shifts${qs({ source })}`)), [org, source])
   const shifts = data?.data ?? []
-  const machines = Array.from(new Set(shifts.map((s) => s.machine))).sort()
-  const dates = Array.from(new Set(shifts.filter((s) => s.machine === current.machine).map((s) => s.date))).sort()
+  const machines = Array.from(new Set([current.machine, ...shifts.map((s) => s.machine)])).sort()
+  const dates = Array.from(new Set([current.date, ...shifts.filter((s) => s.machine === current.machine).map((s) => s.date)])).sort()
   const sourceTitle = caps?.sources.find((s) => s.slug === source)?.title ?? source
 
   const pick = (machine: string, d: string | null) => {
