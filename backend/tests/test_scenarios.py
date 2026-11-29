@@ -1,6 +1,8 @@
 """Сценарии, генератор, прогноз и проверка (acceptance S02–S12, D12)."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 import pytest
 from sqlalchemy import select
@@ -8,6 +10,7 @@ from sqlalchemy import select
 from app.db import session as dbmod
 from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.models.sources import RawRecord
+from app.llm.port import ModelError
 from app.simulation import emulator, generator
 
 ORG = "/api/v1/organizations/raduga-demo"
@@ -93,6 +96,63 @@ def test_llm_effects_and_invalid_conditions_block_launch(as_user, fake_model):
     assert (
         c.get(f"{ORG}/scenario-drafts/{d['id']}").json()["spec"]["effects"]["cycle_multiplier_end"] == 7
     )  # черновик сохранён
+
+
+@pytest.mark.parametrize("provider_fails", [False, True])
+def test_edit_during_generation_preserves_newer_revision(as_user, fake_model, provider_fails):
+    """И ответ, и ошибка провайдера относятся к снимку до правки из другой вкладки."""
+    first, second = as_user("sergey"), as_user("sergey")
+    draft = _draft(first, days=6)
+    url = f"{ORG}/scenario-drafts/{draft['id']}"
+
+    def reply(payload):
+        assert payload["duration_days"] == 6
+        _patch(second, draft, duration_days=12)
+        if provider_fails:
+            raise ModelError("connection_error", "Связь с моделью прервалась.")
+        return {**payload["current_effects"], "cycle_multiplier_end": 1.5, "explanation": "Замедление."}
+
+    fake_model(reply)
+    response = first.post(f"{url}/generate")
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "version_conflict" and error["details"]["current_revision"] == draft["revision"] + 1
+    saved = second.get(url).json()
+    assert saved["spec"]["duration_days"] == 12 and saved["revision"] == draft["revision"] + 1
+    assert saved["effects_origin"] == "manual" and saved["ai_error"] is None
+
+
+def test_logout_during_generation_discards_model_reply(as_user, fake_model):
+    client = as_user("sergey")
+    draft = _draft(client)
+    url = f"{ORG}/scenario-drafts/{draft['id']}"
+
+    def reply(payload):
+        client.post("/api/v1/auth/logout").raise_for_status()
+        return {**payload["current_effects"], "explanation": "Запрос завершился после выхода."}
+
+    fake_model(reply)
+    response = client.post(f"{url}/generate")
+    assert response.status_code == 401 and response.json()["error"]["code"] == "session_expired"
+    assert as_user("sergey").get(url).json() == draft
+
+
+def test_parallel_edits_to_same_draft(as_user):
+    clients = [as_user("sergey"), as_user("sergey")]
+    draft = _draft(clients[0])
+    url = f"{ORG}/scenario-drafts/{draft['id']}"
+    start = Barrier(2)
+
+    def edit(index):
+        start.wait(timeout=10)
+        return clients[index].patch(url, json={"expected_revision": draft["revision"], "duration_days": 8 + index})
+
+    with ThreadPoolExecutor(2) as workers:
+        responses = list(workers.map(edit, range(2)))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    saved = clients[0].get(url).json()
+    winner = next(r.json() for r in responses if r.status_code == 200)
+    assert saved == winner and saved["revision"] == draft["revision"] + 1
 
 
 def test_capacity_and_schedule_validation(as_user):

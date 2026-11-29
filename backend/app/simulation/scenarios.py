@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import random
+from collections.abc import Callable
 from datetime import date
 
 from fastapi import HTTPException
@@ -241,12 +242,25 @@ def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
 # =====================================================================================================
 
 
-def _draft(db: Session, ctx: OrgContext, draft_id: str, own: bool = True) -> ScenarioDraft:
-    """Черновик организации; при own=True — только свой. Чужой и отсутствующий — одинаковый 404."""
-    draft = db.get(ScenarioDraft, draft_id)
-    if draft is None or draft.organization_id != ctx.org.id or (own and draft.owner_id != ctx.user.id):
+def get_draft(db: Session, ctx: OrgContext, draft_id: str, *, for_update: bool = False) -> ScenarioDraft:
+    """Прочитать свой черновик. Команды записи блокируют его до завершения транзакции."""
+    query = select(ScenarioDraft).where(
+        ScenarioDraft.id == draft_id, ScenarioDraft.organization_id == ctx.org.id, ScenarioDraft.owner_id == ctx.user.id
+    )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    draft = db.scalar(query)
+    if draft is None:
         raise _err(404, "not_found", "Черновик не найден.")
     return draft
+
+
+def _check_revision(draft: ScenarioDraft, expected: int) -> None:
+    """Вернуть клиенту текущую ревизию, если черновик уже изменился."""
+    if draft.revision != expected:
+        raise _err(
+            409, "version_conflict", "Черновик изменился. Обновите данные.", {"current_revision": draft.revision}
+        )
 
 
 def draft_dict(db: Session, d: ScenarioDraft) -> dict:
@@ -307,31 +321,37 @@ def create_draft(
     return draft
 
 
-def generate(db: Session, ctx: OrgContext, draft_id: str) -> ScenarioDraft:
-    """ИИ переводит описание в эффекты. Ошибка модели сохраняется в черновике, условия не выдумываются.
+def generate(db: Session, ctx: OrgContext, draft_id: str, refresh_context: Callable[[], OrgContext]) -> ScenarioDraft:
+    """Предлагает эффекты по описанию владельца и заново проверяет условия черновика.
 
-    Только для владельца черновика; пустое описание — 422. Ответ модели заменяет только эффекты,
-    затем условия проходят обычную проверку validate (ADR-0005, ADR-0010).
+    После вызова модели проверяем текущую сессию, право на станок и ревизию черновика.
+    При конфликте возвращаем 409. Ошибку провайдера сохраняем без изменения условий.
     """
-    draft = _draft(db, ctx, draft_id)
-    if not draft.description.strip():
+    draft = get_draft(db, ctx, draft_id)
+    ctx.require("scenarios.create", draft.spec["machine_id"])
+    description, spec, revision = draft.description, draft.spec, draft.revision
+    if not description.strip():
         raise _err(422, "required", "Опишите, что моделируем.")
+    db.close()  # Пока модель отвечает, мастер может править черновик, а соединение свободно.
+
+    error_message = None
     try:
-        res = ai.generate_scenario_effects(draft.description, draft.spec)
-    except ModelError as e:
-        # прежние условия остаются, ошибка показывается рядом с кнопкой
-        draft.ai_error = e.message
-        draft.updated_at = utcnow()
-        db.commit()
-        return draft
-    spec = dict(draft.spec)
-    spec["effects"] = res["effects"]
-    draft.spec = spec  # новый объект, чтобы SQLAlchemy заметил изменение JSON-поля
-    draft.effects_origin = "ai"
-    draft.ai_explanation = res["explanation"]
-    draft.ai_model = res["model"]
-    draft.ai_error = None
-    draft.validation = validate(db, ctx, spec)
+        result = ai.generate_scenario_effects(description, spec)
+    except ModelError as exc:
+        result = None
+        error_message = exc.message
+
+    draft = get_draft(db, ctx, draft_id, for_update=True)
+    active = refresh_context()
+    active.require("scenarios.create", draft.spec["machine_id"])
+    _check_revision(draft, revision)
+    if result is not None:
+        draft.spec = {**draft.spec, "effects": result["effects"]}
+        draft.effects_origin = "ai"
+        draft.ai_explanation = result["explanation"]
+        draft.ai_model = result["model"]
+        draft.validation = validate(db, active, draft.spec)
+    draft.ai_error = error_message
     draft.revision += 1
     draft.updated_at = utcnow()
     db.commit()
@@ -345,11 +365,8 @@ def patch(db: Session, ctx: OrgContext, draft_id: str, changes: dict, expected_r
     baseline и effects сливаются с текущими значениями поле за полем. Черновик сохраняется даже
     с ошибками проверки — их видно в validation.
     """
-    draft = _draft(db, ctx, draft_id)
-    if draft.revision != expected_revision:
-        raise _err(
-            409, "version_conflict", "Черновик изменился. Обновите данные.", {"current_revision": draft.revision}
-        )
+    draft = get_draft(db, ctx, draft_id, for_update=True)
+    _check_revision(draft, expected_revision)
     spec = json.loads(json.dumps(draft.spec))  # глубокая копия: изменение не должно задеть загруженный объект
     for key in ("name", "duration_days", "machine_id"):
         if key in changes:
@@ -376,7 +393,7 @@ def publish(db: Session, ctx: OrgContext, draft_id: str) -> ScenarioVersion:
     422 scenario_invalid, запуск заблокирован. Повторная публикация тех же условий возвращает
     прежнюю версию, а не плодит одинаковые.
     """
-    draft = _draft(db, ctx, draft_id)
+    draft = get_draft(db, ctx, draft_id, for_update=True)
     validation = validate(db, ctx, draft.spec)
     draft.validation = validation
     if not validation["ok"]:

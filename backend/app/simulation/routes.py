@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.accounts.auth import OrgContext, org_context
+from app.accounts.auth import OrgContext, org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.models.simulation import SimulationRun
@@ -133,10 +133,6 @@ class ComparisonIn(BaseModel):
     target_cycle_s: float | None = None
 
 
-def _draft_out(db, d):
-    return scenarios.draft_dict(db, d)
-
-
 @router.get("/organizations/{org_slug}/machines/{machine_id}/baseline")
 def machine_baseline(machine_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Действующий норматив станка из последней импортированной смены. Право scenarios.read на станок."""
@@ -149,19 +145,33 @@ def draft_create(body: DraftIn, ctx: OrgContext = Depends(org_context), db: Sess
     draft = scenarios.create_draft(
         db, ctx, body.name, body.machine_id, body.duration_days, body.schedule, body.description
     )
-    return _draft_out(db, draft)
+    return scenarios.draft_dict(db, draft)
 
 
 @router.get("/organizations/{org_slug}/scenario-drafts/{draft_id}")
 def draft_get(draft_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Черновик сценария с результатом проверки. Только владелец черновика."""
-    return _draft_out(db, scenarios._draft(db, ctx, draft_id))
+    return scenarios.draft_dict(db, scenarios.get_draft(db, ctx, draft_id))
 
 
-@router.post("/organizations/{org_slug}/scenario-drafts/{draft_id}/generate")
-def draft_generate(draft_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """ИИ переводит описание в условия; ошибка модели сохраняется в черновике. Только владелец черновика."""
-    return _draft_out(db, scenarios.generate(db, ctx, draft_id))
+@router.post(
+    "/organizations/{org_slug}/scenario-drafts/{draft_id}/generate",
+    responses={
+        409: {
+            "description": "Черновик изменился за время генерации. Актуальная ревизия в error.details.current_revision."
+        }
+    },
+)
+def draft_generate(
+    org_slug: str,
+    draft_id: str,
+    request: Request,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Предложить условия по описанию владельца. Ответ относится к ревизии черновика на момент запроса."""
+    draft = scenarios.generate(db, ctx, draft_id, refresh_context=lambda: refresh_org_context(request, db, org_slug))
+    return scenarios.draft_dict(db, draft)
 
 
 @router.patch("/organizations/{org_slug}/scenario-drafts/{draft_id}")
@@ -170,7 +180,7 @@ def draft_patch(
 ):
     """Правка условий черновика (409 при устаревшей версии). Только владелец черновика."""
     changes = body.model_dump(exclude_none=True, exclude={"expected_revision"})
-    return _draft_out(db, scenarios.patch(db, ctx, draft_id, changes, body.expected_revision))
+    return scenarios.draft_dict(db, scenarios.patch(db, ctx, draft_id, changes, body.expected_revision))
 
 
 @router.post("/organizations/{org_slug}/scenario-drafts/{draft_id}/publish", status_code=201)
