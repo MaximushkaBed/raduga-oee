@@ -1,9 +1,14 @@
+/**
+ * Вход личной учётной записью (`POST /api/v1/auth/login`). Сессия приходит httpOnly-cookie (ADR-0007),
+ * после входа перечитываем `/me` и `/capabilities` и возвращаемся туда, откуда отправил `RequireAuth`.
+ */
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
 import { api, ApiError } from '../shared/api'
 import { IconLogo } from '../shared/icons'
 
+/** Экран входа (`/login`). */
 export function LoginPage() {
   const { refresh } = useSession()
   const navigate = useNavigate()
@@ -21,6 +26,7 @@ export function LoginPage() {
     try {
       await api.post('/api/v1/auth/login', { username, password })
       await refresh()
+      // только свой путь: «//host» браузер понял бы как другой сайт (open redirect)
       navigate(from && from.startsWith('/') && !from.startsWith('//') ? from : '/', { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Не удалось войти.')

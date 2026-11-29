@@ -1,7 +1,15 @@
 """Чистые расчёты смены: время по состояниям, A/P/Q/OEE, полнота, потери и эпизоды замедления.
 
-Формулы и контрольные значения — spec/docs/calculations_and_data.md. Коэффициенты хранятся долями 0..1,
-длительности — секундами, количества — штуками. Неизвестное значение — None с причиной, а не 0.
+Единственный источник производственных чисел: экран смены, сводка руководителя, эмулятор, прогноз и
+расчёт «без замедлений» вызывают эти функции, а не считают сами.
+См. docs/architecture/adr/0004-deterministic-metrics-in-code.md; формулы и контрольные значения —
+spec/docs/calculations_and_data.md.
+
+Единицы: коэффициенты — доли 0..1 без округления (округляет только интерфейс), длительности — секунды,
+количества — штуки. Неизвестное — None с кодом причины, а не 0: NO_SIGNAL означает «нет данных», а не простой.
+
+Модуль не ходит в БД, не знает о правах и не вызывает ИИ: на вход — простые структуры (ShiftIn),
+на выход — словари с числами и их основаниями.
 """
 
 from __future__ import annotations
@@ -9,26 +17,39 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-# Цикл считается медленным, если длится дольше идеального на этот порог.
+# Цикл считается медленным, если длится дольше идеального больше чем на эту долю.
+# Проектное допущение команды, а не норма завода (ADR-0004).
 SLOW_THRESHOLD = 0.10
+
+# Соседние циклы считаются идущими подряд, если начало следующего отстоит от конца предыдущего
+# меньше чем на эту величину, с: время в cycles.csv записано с точностью до долей секунды.
+CONTIGUITY_TOLERANCE_S = 1.0
+
+STATE_KINDS = ("RUN", "STOP", "NO_SIGNAL", "BREAK")
 
 
 @dataclass
 class Interval:
+    """Полуоткрытый интервал времени [start, end)."""
+
     start: datetime
     end: datetime
 
 
 @dataclass
 class StateIn:
+    """Запись ленты состояний станка (RUN / STOP / NO_SIGNAL / BREAK)."""
+
     record_id: str
     start: datetime
-    end: datetime | None  # None — состояние продолжается на момент as_of
+    end: datetime | None  # None — состояние продолжается на момент as_of, его конец ещё неизвестен
     state: str
 
 
 @dataclass
 class CycleIn:
+    """Завершённый цикл литья: end — момент завершения, duration_s — длительность, с; produced — штук."""
+
     cycle_no: int
     end: datetime
     duration_s: float
@@ -37,6 +58,8 @@ class CycleIn:
 
 @dataclass
 class QualityIn:
+    """Сводка ОТК: scope = whole_shift (вся смена) или observed_cycles_only (только наблюдаемая часть)."""
+
     scope: str
     produced: int
     rejected: int
@@ -44,6 +67,8 @@ class QualityIn:
 
 @dataclass
 class ShiftIn:
+    """Всё, что нужно для расчёта одной смены; planned_seconds уже без перерывов (так задано в shifts.csv)."""
+
     start: datetime
     end: datetime
     planned_seconds: int
@@ -58,6 +83,7 @@ class ShiftIn:
 
     @property
     def is_open(self) -> bool:
+        """Смена ещё идёт: есть незакрытое состояние или виртуальные часы не дошли до её конца."""
         return any(st.end is None for st in self.states) or (self.as_of is not None and self.as_of < self.end)
 
     @property
@@ -65,19 +91,22 @@ class ShiftIn:
         """Граница известного: as_of для идущей смены, иначе конец смены."""
         if self.as_of is not None:
             return min(self.as_of, self.end)
-        ends = [st.end for st in self.states if st.end is not None]
-        return (
-            self.end if not any(st.end is None for st in self.states) else max(ends + [st.start for st in self.states])
-        )
+        if all(st.end is not None for st in self.states):
+            return self.end
+        # Открытое состояние без as_of (поток без виртуальных часов): дальше последнего известного
+        # момента ленты состояний заглядывать нельзя — конец открытого состояния ещё не наступил.
+        known_ends = [st.end for st in self.states if st.end is not None]
+        return max(known_ends + [st.start for st in self.states])
 
 
-def _clip(a: Interval, w: Interval) -> Interval | None:
-    s, e = max(a.start, w.start), min(a.end, w.end)
-    return Interval(s, e) if e > s else None
+def _clip(interval: Interval, window: Interval) -> Interval | None:
+    """Пересечение интервала с окном; None, если пересечение пустое."""
+    start, end = max(interval.start, window.start), min(interval.end, window.end)
+    return Interval(start, end) if end > start else None
 
 
 def _union_seconds(intervals: list[Interval]) -> float:
-    """Длительность объединения полуоткрытых интервалов: пересечения не считаются дважды."""
+    """Длительность объединения полуоткрытых интервалов, с: пересечения не считаются дважды."""
     total = 0.0
     cur: Interval | None = None
     for iv in sorted(intervals, key=lambda x: x.start):
@@ -93,18 +122,19 @@ def _union_seconds(intervals: list[Interval]) -> float:
 
 
 def _subtract(iv: Interval, holes: list[Interval]) -> list[Interval]:
+    """Части интервала вне «дыр» (перерывов); дыры могут пересекаться между собой и выходить за границы."""
     parts = [iv]
-    for h in holes:
-        nxt = []
-        for p in parts:
-            if h.end <= p.start or h.start >= p.end:
-                nxt.append(p)
+    for hole in holes:
+        remaining = []
+        for part in parts:
+            if hole.end <= part.start or hole.start >= part.end:
+                remaining.append(part)
                 continue
-            if h.start > p.start:
-                nxt.append(Interval(p.start, h.start))
-            if h.end < p.end:
-                nxt.append(Interval(h.end, p.end))
-        parts = nxt
+            if hole.start > part.start:
+                remaining.append(Interval(part.start, hole.start))
+            if hole.end < part.end:
+                remaining.append(Interval(hole.end, part.end))
+        parts = remaining
     return parts
 
 
@@ -115,7 +145,7 @@ def state_seconds(shift: ShiftIn) -> dict[str, float]:
     """
     window = Interval(shift.start, shift.horizon)
     out: dict[str, float] = {}
-    for kind in ("RUN", "STOP", "NO_SIGNAL", "BREAK"):
+    for kind in STATE_KINDS:
         pieces: list[Interval] = []
         for st in shift.states:
             if st.state != kind:
@@ -124,28 +154,39 @@ def state_seconds(shift: ShiftIn) -> dict[str, float]:
             if clipped is None:
                 continue
             if kind == "BREAK":
+                # Состояние BREAK и есть перерыв: вычитание перерывов обнулило бы его.
                 pieces.append(clipped)
             else:
+                # Перерыв уже исключён из planned_seconds — RUN/STOP внутри него не должны попасть в план.
                 pieces.extend(_subtract(clipped, shift.breaks))
         out[kind] = _union_seconds(pieces)
     return out
 
 
 def _ratio(num: float, den: float) -> float | None:
+    """num / den; при нулевом знаменателе — None («не определено»), а не 0 и не исключение."""
     return None if den == 0 else num / den
 
 
 def compute(shift: ShiftIn) -> dict:
+    """Итоги смены: секунды по состояниям, A/P/Q/OEE (доли 0..1), выполнение задания и потери в штуках.
+
+    Итоговые показатели заполняются только для полной смены (закрыта, нет NO_SIGNAL, сводка ОТК —
+    whole_shift); иначе они None, а коды причин — в incomplete_reasons. Для идущей смены отдельно
+    считается live (только прошедшая часть). diagnostics — подозрительные, но не блокирующие расхождения.
+    """
     t_plan = float(shift.planned_seconds)
     secs = state_seconds(shift)
     t_run, t_stop, t_unknown = secs["RUN"], secs["STOP"], secs["NO_SIGNAL"]
-    per_unit = shift.ideal_cycle_s / shift.active_cavities  # идеальное время на изделие, с
-    coverage = _ratio(t_plan - t_unknown, t_plan)
+    per_unit = shift.ideal_cycle_s / shift.active_cavities  # идеальное время на одно изделие, с
+    coverage = _ratio(t_plan - t_unknown, t_plan)  # доля планового времени с известным состоянием
 
-    q = shift.quality
-    produced = q.produced if q else None
-    rejected = q.rejected if q else None
-    good = (q.produced - q.rejected) if q else None
+    # Выпуск и брак берутся из сводки ОТК, а не суммируются по циклам (calculations_and_data.md);
+    # расхождение с циклами — только диагностика.
+    summary = shift.quality
+    produced = summary.produced if summary else None
+    rejected = summary.rejected if summary else None
+    good = (summary.produced - summary.rejected) if summary else None
 
     reasons: list[str] = []
     live = None
@@ -154,17 +195,17 @@ def compute(shift: ShiftIn) -> dict:
         live = _live(shift, secs, per_unit)
     if t_unknown > 0:
         reasons.append("no_signal")
-    if q is None:
+    if summary is None:
         reasons.append("quality_missing")
-    elif q.scope != "whole_shift":
+    elif summary.scope != "whole_shift":
         reasons.append("quality_partial_scope")
     complete = not reasons
 
     cycles_produced = sum(c.produced for c in shift.cycles)
     diagnostics: list[str] = []
-    if q is not None and shift.cycles and cycles_produced != q.produced:
+    if summary is not None and shift.cycles and cycles_produced != summary.produced:
         diagnostics.append("cycles_quality_mismatch")
-    if q is not None and q.rejected > q.produced:
+    if summary is not None and summary.rejected > summary.produced:
         diagnostics.append("rejected_exceeds_produced")
 
     availability = performance = quality = oee = None
@@ -174,18 +215,22 @@ def compute(shift: ShiftIn) -> dict:
         availability = _ratio(t_run, t_plan)
         performance = _ratio(produced * per_unit, t_run) if t_run > 0 else None
         quality = _ratio(good, produced) if produced else None
+        # Тождественно A × P × Q, но считается напрямую: определено и при t_run = 0 или produced = 0.
         oee = _ratio(good * per_unit, t_plan)
         if performance is not None and performance > 1:
             diagnostics.append("performance_above_100")
         if shift.target_good > 0:
             fulfillment = good / shift.target_good
+        # Недовыпуск и перевыпуск — по точным штукам, не по округлённому проценту выполнения (S08).
         shortfall = max(shift.target_good - good, 0)
         overrun = max(good - shift.target_good, 0)
+        # Потери в изделиях относительно теоретического максимума T_план / t_изд — это другая база,
+        # чем недовыпуск к заданию. Строки не округляются, чтобы сумма сходилась.
         max_units = t_plan / per_unit
         losses = {
             "max_units": max_units,
             "stops_units": t_stop / per_unit,
-            "slowdown_units": t_run / per_unit - produced,
+            "slowdown_units": t_run / per_unit - produced,  # потери темпа: T_run / t_изд − N
             "scrap_units": rejected,
             "total_units": max_units - good,
         }
@@ -206,7 +251,7 @@ def compute(shift: ShiftIn) -> dict:
         "active_cavities": shift.active_cavities,
         "ideal_seconds_per_unit": per_unit,
         "target_good": shift.target_good,
-        "quality_scope": q.scope if q else None,
+        "quality_scope": summary.scope if summary else None,
         "produced": produced,
         "rejected": rejected,
         "good": good,
@@ -223,20 +268,25 @@ def compute(shift: ShiftIn) -> dict:
 
 
 def _live(shift: ShiftIn, secs: dict[str, float], per_unit: float) -> dict:
-    """Показатели идущей смены на границе известного: только прошедшая часть, без будущего и без брака."""
+    """Показатели идущей смены на границе известного: только прошедшая часть, без будущего и без брака.
+
+    Брака нет, потому что сводка ОТК приходит в конце смены; выпуск — по уже завершённым циклам.
+    """
     horizon = shift.horizon
     elapsed = _union_seconds(_subtract(Interval(shift.start, horizon), shift.breaks)) if horizon > shift.start else 0.0
     known = secs["RUN"] + secs["STOP"] + secs["NO_SIGNAL"]
     produced = sum(c.produced for c in shift.cycles)
     current = next((st for st in shift.states if st.end is None), None)
+    run_s = secs["RUN"]
     return {
         "as_of": horizon,
         "planned_elapsed_seconds": elapsed,
+        # Прошедшее плановое время, для которого ещё не пришло ни одной записи состояния.
         "unrecorded_seconds": max(elapsed - known, 0.0),
         "produced_cycles": produced,
-        "availability": _ratio(secs["RUN"], elapsed),
-        "performance": _ratio(produced * per_unit, secs["RUN"]) if secs["RUN"] > 0 else None,
-        "pace_units_per_hour": _ratio(produced * 3600, secs["RUN"]) if secs["RUN"] > 0 else None,
+        "availability": _ratio(run_s, elapsed),
+        "performance": _ratio(produced * per_unit, run_s) if run_s > 0 else None,
+        "pace_units_per_hour": _ratio(produced * 3600, run_s) if run_s > 0 else None,
         "current_state": current.state if current else None,
         "current_state_since": current.start if current else None,
         "progress": _ratio(elapsed, shift.planned_seconds),
@@ -247,19 +297,21 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
     """Непрерывные серии циклов дольше идеального более чем на threshold.
 
     Время в cycles.csv — завершение цикла; начало эпизода = завершение первого цикла минус его длительность.
-    Серия рвётся, если между циклами есть разрыв (остановка, перерыв, нет данных).
+    Серия рвётся, если между циклами есть разрыв (остановка, перерыв, нет данных). Потеря эпизода —
+    сверх идеального времени тех же циклов: в секундах и в изделиях при идеальном темпе (не дублирует STOP).
     """
     limit = shift.ideal_cycle_s * (1 + threshold)
     per_unit = shift.ideal_cycle_s / shift.active_cavities
     episodes: list[dict] = []
-    run: list[CycleIn] = []
+    series: list[CycleIn] = []  # текущая серия медленных циклов подряд
     prev_end: datetime | None = None
 
     def flush():
-        if not run:
+        """Закрывает текущую серию как эпизод (если она не пуста)."""
+        if not series:
             return
-        first, last = run[0], run[-1]
-        loss = sum(c.duration_s - shift.ideal_cycle_s for c in run)
+        first, last = series[0], series[-1]
+        loss = sum(c.duration_s - shift.ideal_cycle_s for c in series)
         episodes.append(
             {
                 "index": len(episodes) + 1,
@@ -267,35 +319,38 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
                 "end": last.end,
                 "first_cycle_no": first.cycle_no,
                 "last_cycle_no": last.cycle_no,
-                "cycles": len(run),
-                "produced": sum(c.produced for c in run),
-                "avg_duration_s": sum(c.duration_s for c in run) / len(run),
+                "cycles": len(series),
+                "produced": sum(c.produced for c in series),
+                "avg_duration_s": sum(c.duration_s for c in series) / len(series),
                 "ideal_cycle_s": shift.ideal_cycle_s,
                 "loss_seconds": loss,
                 "loss_units": loss / per_unit,
             }
         )
-        run.clear()
+        series.clear()
 
-    for c in sorted(shift.cycles, key=lambda x: x.cycle_no):
-        contiguous = (
-            prev_end is not None and abs((c.end - timedelta(seconds=c.duration_s) - prev_end).total_seconds()) < 1
-        )
-        if c.duration_s > limit:
-            if run and not contiguous:
+    for cycle in sorted(shift.cycles, key=lambda x: x.cycle_no):
+        cycle_start = cycle.end - timedelta(seconds=cycle.duration_s)
+        contiguous = prev_end is not None and abs((cycle_start - prev_end).total_seconds()) < CONTIGUITY_TOLERANCE_S
+        if cycle.duration_s > limit:
+            if series and not contiguous:
                 flush()
-            run.append(c)
+            series.append(cycle)
         else:
             flush()
-        prev_end = c.end
+        prev_end = cycle.end
     flush()
     return episodes
 
 
 def category_minutes(stop_events: list[tuple[float, str | None]]) -> dict:
-    """Распределение простоя по утверждённым причинам; без решения — «на проверке». Сумма = общий STOP."""
+    """Распределение простоя по утверждённым причинам; без решения мастера — «pending» (на проверке).
+
+    Вход — пары (длительность остановки, с; категория или None). Несмотря на имя, значения на выходе —
+    тоже секунды; total — сумма длительностей всех переданных остановок.
+    """
     out = {"failure": 0.0, "changeover": 0.0, "material_wait": 0.0, "other": 0.0, "pending": 0.0}
     for seconds, category in stop_events:
         out[category or "pending"] += seconds
-    out["total"] = sum(v for k, v in out.items())
+    out["total"] = sum(out.values())
     return out

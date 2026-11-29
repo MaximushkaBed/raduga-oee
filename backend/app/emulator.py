@@ -1,13 +1,17 @@
-"""Эмулятор одного ТПА: воспроизводит смену-шаблон (S01) в ускоренном времени.
+"""Эмулятор ТПА и движок виртуальных часов: воспроизведение смены-шаблона (S01) и сценарных прогонов.
 
 События поступают в систему в порядке возникновения через тот же приём, что и внешний поток
-(streaming.ingest_events), в отдельный источник. Модель публикации (architecture.md, «Три времени»):
-задание и график перерывов известны с начала смены; состояние — в момент входа в него (конец неизвестен
+(streaming.ingest_events), в отдельный источник прогона — эмулятор не пишет в таблицы напрямую, иначе
+он ничего бы не доказывал (docs/architecture/adr/0008-event-stream-and-publication-model.md).
+Модель публикации (spec/docs/architecture.md, «Три времени и отсутствие утечки будущего»): задание
+и график перерывов известны с начала смены; состояние — в момент входа в него (конец неизвестен
 до выхода); цикл — в момент завершения; сообщение — в свой момент; запись мастера — в конце своего
-интервала; сводка качества whole_shift — в конце смены.
+интервала; сводка качества — в конце смены.
 
 Виртуальные часы никогда не опережают принятые события: продвижение часов и приём пачки событий
-выполняются в одной транзакции. Скорость и частота тиков не меняют итог.
+выполняются в одной транзакции, поэтому будущего просто нет в БД. Скорость и частота тиков не меняют
+итог (docs/architecture/adr/0009-virtual-clock-no-future-leakage.md). Показатели модуль не считает,
+содержимое сценарных смен строит generator.py, прогноз — forecasting.py.
 """
 
 from __future__ import annotations
@@ -28,11 +32,15 @@ from . import models as m
 from .db import session_factory, utcnow
 
 ENGINE_VERSION = "replay-v1"
-SPEEDS = (1, 60, 600, 5000)
-TICK_SECONDS = 0.25
+SPEEDS = (1, 60, 600, 5000)  # допустимые ускорения виртуального времени относительно реального
+TICK_SECONDS = 0.25  # период фонового движка, с реального времени
 MAX_WALL_STEP = 1.0  # после простоя сервера часы не прыгают больше чем на секунду реального времени
+MAX_CONSECUTIVE_FAILURES = 20  # ≈5 с ошибок подряд (20 × TICK_SECONDS) — прогон помечается failed
 
-# порядок событий в один и тот же момент
+log = logging.getLogger("raduga.engine")
+
+# Порядок событий с одинаковым available_at: сначала план смены, закрытие — раньше нового перехода,
+# затем факты; сводка ОТК — последней, уже после закрытия смены.
 _ORDER = {
     "shift": 0,
     "planned_break": 1,
@@ -47,18 +55,25 @@ _ORDER = {
 
 @dataclass(frozen=True)
 class TimedEvent:
+    """Событие потока и момент, когда система о нём узнаёт (available_at, виртуальное время)."""
+
     available_at: datetime
     type: str
     row: dict
 
 
 def publish_rows(by_schema: dict[str, list[dict]]) -> list[TimedEvent]:
-    """Модель публикации одной смены: когда система узнаёт о каждой строке (architecture.md, «Три времени»)."""
+    """Модель публикации одной смены: когда система узнаёт о каждой строке CSV.
+
+    На входе — строки смены по схемам (как в участнических CSV), на выходе — события,
+    упорядоченные по available_at, затем по типу (_ORDER) и номеру цикла.
+    """
     srow = by_schema["shifts"][0]
     start, end = ingestion._parse_dt(srow["start"]), ingestion._parse_dt(srow["end"])
     out = [TimedEvent(start, "shift", srow)]
     out += [TimedEvent(start, "planned_break", r) for r in by_schema.get("planned_breaks", [])]
     for r in by_schema.get("states", []):
+        # Поле end не публикуется: конец состояния станет известен только со следующим переходом.
         out.append(
             TimedEvent(
                 ingestion._parse_dt(r["start"]),
@@ -102,6 +117,7 @@ def template_events(db: Session, shift: m.Shift) -> list[TimedEvent]:
 
 
 def scenario_product(db: Session, org_id: str, machine_ext: str) -> str:
+    """Изделие для синтетических смен — как в последней смене станка; без истории — «Изделие»."""
     mc = db.scalar(select(m.Machine).where(m.Machine.organization_id == org_id, m.Machine.external_id == machine_ext))
     sh = (
         db.scalar(select(m.Shift).where(m.Shift.machine_id == mc.id).order_by(m.Shift.start.desc()).limit(1))
@@ -112,6 +128,7 @@ def scenario_product(db: Session, org_id: str, machine_ext: str) -> str:
 
 
 def scenario_events(db: Session, run: m.SimulationRun) -> list[TimedEvent]:
+    """Все события сценарного прогона: дни по расписанию, строки — от генератора, публикация — общая."""
     from . import generator
 
     version = db.get(m.ScenarioVersion, run.scenario_version_id)
@@ -123,11 +140,15 @@ def scenario_events(db: Session, run: m.SimulationRun) -> list[TimedEvent]:
     return out
 
 
+# События прогона строятся в памяти один раз и детерминированно, поэтому после рестарта их можно
+# построить заново; в БД попадает только наступившее. Блокировка — потому что к кешу обращаются
+# и фоновый движок, и обработчики запросов API.
 _cache: dict[str, list[TimedEvent]] = {}
 _lock = threading.Lock()
 
 
 def events_for(db: Session, run: m.SimulationRun) -> list[TimedEvent]:
+    """Полный упорядоченный список событий прогона (из кеша или построенный заново)."""
     with _lock:
         if run.id not in _cache:
             _cache[run.id] = (
@@ -138,17 +159,28 @@ def events_for(db: Session, run: m.SimulationRun) -> list[TimedEvent]:
         return _cache[run.id]
 
 
-def create_run(db: Session, org: m.Organization, template: m.Shift, speed: float, user_id: str) -> m.SimulationRun:
+def _check_speed(speed: float | None) -> None:
+    """Скорость — только из фиксированного списка SPEEDS."""
     if speed not in SPEEDS:
         raise HTTPException(422, {"code": "invalid_speed", "message": "Скорость: ×1, ×60, ×600 или ×5000."})
-    n = (
-        db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org.id))
-        or 0
-    ) + 1
+
+
+def _next_run_no(db: Session, org_id: str) -> int:
+    """Порядковый номер нового прогона в организации — для slug и названия его источника."""
+    count = db.scalar(
+        select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org_id)
+    )
+    return (count or 0) + 1
+
+
+def create_run(db: Session, org: m.Organization, template: m.Shift, speed: float, user_id: str) -> m.SimulationRun:
+    """Запускает воспроизведение смены-шаблона в новом источнике (старые прогоны не перетираются)."""
+    _check_speed(speed)
+    run_no = _next_run_no(db, org.id)
     src = m.DataSource(
         organization_id=org.id,
-        slug=f"replay-{n:03d}",
-        title=f"Эмулятор {template.external_id} · прогон {n}",
+        slug=f"replay-{run_no:03d}",
+        title=f"Эмулятор {template.external_id} · прогон {run_no}",
         kind="replay",
     )
     db.add(src)
@@ -182,17 +214,19 @@ def create_run(db: Session, org: m.Organization, template: m.Shift, speed: float
 def create_scenario_run(
     db: Session, org: m.Organization, version: m.ScenarioVersion, speed: float, seed: int, start_date: str, user_id: str
 ) -> m.SimulationRun:
-    if speed not in SPEEDS:
-        raise HTTPException(422, {"code": "invalid_speed", "message": "Скорость: ×1, ×60, ×600 или ×5000."})
-    n = (
-        db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org.id))
-        or 0
-    ) + 1
+    """Запускает прогон опубликованной версии сценария с заданным seed в новом источнике."""
+    _check_speed(speed)
+    run_no = _next_run_no(db, org.id)
     src = m.DataSource(
-        organization_id=org.id, slug=f"sim-{n:03d}", title=f"{version.spec['name']} · прогон {n}", kind="simulation"
+        organization_id=org.id,
+        slug=f"sim-{run_no:03d}",
+        title=f"{version.spec['name']} · прогон {run_no}",
+        kind="simulation",
     )
     db.add(src)
     db.flush()
+    # Границы часов и число событий — временные значения для обязательных колонок;
+    # настоящие выставляются ниже, когда события построены по параметрам прогона.
     run = m.SimulationRun(
         organization_id=org.id,
         source_id=src.id,
@@ -225,6 +259,7 @@ def create_scenario_run(
 
 
 def _ingest(db: Session, run: m.SimulationRun, batch: list[TimedEvent]) -> None:
+    """Отдаёт пачку в общий приём потока от имени источника прогона, с виртуальным available_at."""
     if not batch:
         return
     org = db.get(m.Organization, run.organization_id)
@@ -235,32 +270,38 @@ def _ingest(db: Session, run: m.SimulationRun, batch: list[TimedEvent]) -> None:
 
 
 def advance(db: Session, run: m.SimulationRun, target: datetime) -> int:
-    """Доставляет все события с available_at <= target и переводит часы. Без commit."""
+    """Доставляет все события с available_at <= target и переводит часы. Без commit.
+
+    Часы двигаются в той же транзакции, что и приём, и не уходят дальше конца прогона.
+    Возвращает число доставленных событий.
+    """
     evs = events_for(db, run)
     target = min(target, run.virtual_end)
-    j = run.cursor
-    while j < len(evs) and evs[j].available_at <= target:
-        j += 1
-    batch = evs[run.cursor : j]
+    end_idx = run.cursor
+    while end_idx < len(evs) and evs[end_idx].available_at <= target:
+        end_idx += 1
+    batch = evs[run.cursor : end_idx]
     if run.kind == "scenario":
         # Пачка режется на границах закрытия смен: прогноз выпускается и проверяется в свой момент,
-        # видя только то, что уже принято к этой отсечке.
+        # видя только то, что уже принято к этой отсечке (ADR-0011).
         from . import forecasting
 
-        k = 0
+        chunk_start = 0
         for i, e in enumerate(batch):
+            # Резать можно только после последнего события данного момента, иначе сводка ОТК,
+            # опубликованная в тот же момент, что и shift_end, не попала бы в закрытую смену.
             last_at_time = i + 1 == len(batch) or batch[i + 1].available_at > e.available_at
             if last_at_time and any(
-                x.type == "shift_end" and x.available_at == e.available_at for x in batch[k : i + 1]
+                x.type == "shift_end" and x.available_at == e.available_at for x in batch[chunk_start : i + 1]
             ):
-                _ingest(db, run, batch[k : i + 1])
+                _ingest(db, run, batch[chunk_start : i + 1])
                 run.virtual_now = max(run.virtual_now, e.available_at)  # часы на момент закрытия смены, не дальше
                 forecasting.on_shift_closed(db, run, e.available_at)
-                k = i + 1
-        _ingest(db, run, batch[k:])
+                chunk_start = i + 1
+        _ingest(db, run, batch[chunk_start:])
     else:
         _ingest(db, run, batch)
-    run.cursor = j
+    run.cursor = end_idx
     run.virtual_now = max(run.virtual_now, target)
     if run.cursor >= len(evs) and run.virtual_now >= run.virtual_end:
         run.status = "completed"
@@ -269,25 +310,30 @@ def advance(db: Session, run: m.SimulationRun, target: datetime) -> int:
 
 
 def tick(db: Session, run: m.SimulationRun, wall_now: datetime | None = None) -> int:
+    """Один шаг часов: на прошедшее реальное время × скорость (не больше MAX_WALL_STEP за шаг). Без commit.
+
+    Если приём отклонил событие, шаг откатывается, а прогон получает статус failed с кодом ошибки.
+    """
     wall_now = wall_now or utcnow()
     if run.status != "running":
         return 0
     last = run.last_wall or wall_now
-    dt = min(max((wall_now - last).total_seconds(), 0.0), MAX_WALL_STEP)
+    # Отрицательный шаг (часы сервера ушли назад) считается нулевым.
+    wall_dt = min(max((wall_now - last).total_seconds(), 0.0), MAX_WALL_STEP)
     run.last_wall = wall_now
     try:
-        n = advance(db, run, run.virtual_now + timedelta(seconds=dt * run.speed))
+        delivered = advance(db, run, run.virtual_now + timedelta(seconds=wall_dt * run.speed))
     except streaming.StreamError as e:
         db.rollback()
         run = db.get(m.SimulationRun, run.id)
         run.status = "failed"
         run.error = f"Событие отклонено приёмом: {e.code}"
-        n = 0
-    return n
+        delivered = 0
+    return delivered
 
 
 def command(db: Session, run: m.SimulationRun, action: str, speed: float | None = None) -> m.SimulationRun:
-    """Команды владельца прогона: pause, resume, speed, next_shift, finish."""
+    """Команды владельца прогона: pause, resume, speed, next_shift, finish. Завершённый прогон — 409."""
     if run.status in ("completed", "failed"):
         raise HTTPException(409, {"code": "run_finished", "message": "Прогон уже завершён. Запустите новый."})
     if action in ("pause", "speed", "finish", "next_shift"):
@@ -296,10 +342,9 @@ def command(db: Session, run: m.SimulationRun, action: str, speed: float | None 
         run.status = "paused"
     elif action == "resume":
         run.status = "running"
-        run.last_wall = utcnow()
+        run.last_wall = utcnow()  # время на паузе не должно превратиться в скачок часов
     elif action == "speed":
-        if speed not in SPEEDS:
-            raise HTTPException(422, {"code": "invalid_speed", "message": "Скорость: ×1, ×60, ×600 или ×5000."})
+        _check_speed(speed)
         run.speed = speed
     elif action == "finish":
         advance(db, run, run.virtual_end)  # «до конца»: доставить остаток в том же порядке
@@ -316,17 +361,17 @@ def command(db: Session, run: m.SimulationRun, action: str, speed: float | None 
     return run
 
 
-MAX_CONSECUTIVE_FAILURES = 20  # ≈5 с подряд ошибок — прогон помечается failed с текстом ошибки
-log = logging.getLogger("raduga.engine")
-
-
 class Engine:
-    """Фоновый поток внутри процесса API: продвигает прогоны в статусе running."""
+    """Фоновый поток внутри процесса API: каждые TICK_SECONDS продвигает прогоны в статусе running.
+
+    Состояние часов хранится в БД, поэтому после рестарта прогон продолжается с того же места.
+    Одновременная команда пользователя защищена оптимистической блокировкой строки прогона.
+    """
 
     def __init__(self):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._failures: dict[str, int] = {}
+        self._failures: dict[str, int] = {}  # run_id → число ошибок тика подряд
 
     def start(self):
         if self._thread is None:
@@ -356,7 +401,7 @@ class Engine:
                             log.exception("tick failed for run %s (%d подряд)", run_id, n)
                             if n >= MAX_CONSECUTIVE_FAILURES:
                                 self._mark_failed(run_id, exc)
-                        db.expire_all()
+                        db.expire_all()  # следующий прогон читается из БД, а не из кеша сессии
                 finally:
                     db.close()
             except Exception:  # noqa: BLE001 - поток не должен умирать
@@ -364,6 +409,7 @@ class Engine:
             time.sleep(TICK_SECONDS)
 
     def _mark_failed(self, run_id: str, exc: Exception) -> None:
+        """Переводит прогон в failed с текстом ошибки, в отдельной сессии — основная только что откатилась."""
         db = session_factory()()
         try:
             run = db.get(m.SimulationRun, run_id)

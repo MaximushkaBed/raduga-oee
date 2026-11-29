@@ -1,3 +1,14 @@
+/**
+ * Экран 06 «Симуляция N дней» — `/scenarios/runs/:runId` для прогона по сценарию (`kind = 'scenario'`).
+ * Данные: `RunInfo` от родителя (`RunPage` опрашивает его, пока прогон идёт), `GET /runs/{id}/forecast-view`
+ * (наблюдения и прогнозы), команды — `POST /runs/{id}/commands`, повтор — `POST /scenarios/{version}/runs`.
+ *
+ * Правила экрана:
+ * - прогноз выпускается только по полным сменам истории; пока их мало, вместо числа — сколько не хватает;
+ * - на графике будущие смены — только ось расписания, значений до их наступления нет;
+ * - «что влияет на прогноз» объясняется по поступившим событиям, а не по параметрам генератора;
+ * - управлять прогоном может только его владелец (`can_control`), остальные видят отчёт.
+ */
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -15,16 +26,24 @@ const RUN_STATUS: Record<string, string> = {
   failed: 'Ошибка',
 }
 
+const DAY_MS = 86_400_000
+
+/**
+ * Расписание сценария для оси графика: D01…DNN с местными датами, по одной смене в день.
+ * Счёт от полудня по Алматы: `toISOString()` берёт дату в UTC, и от полудня +05:00 она не съезжает
+ * на соседний день (от полуночи съехала бы на предыдущий).
+ */
 export function scheduleDays(r: RunInfo): ChartDay[] {
-  const s = r.scenario!
-  const start = new Date(`${s.start_date}T12:00:00+05:00`)
-  return Array.from({ length: s.days_total }, (_, i) => {
-    const d = new Date(start.getTime() + i * 86400_000)
-    const iso = d.toISOString().slice(0, 10)
+  const scenario = r.scenario!
+  const start = new Date(`${scenario.start_date}T12:00:00+05:00`)
+  return Array.from({ length: scenario.days_total }, (_, i) => {
+    const day = new Date(start.getTime() + i * DAY_MS)
+    const iso = day.toISOString().slice(0, 10)
     return { shift: `D${String(i + 1).padStart(2, '0')}`, date: iso }
   })
 }
 
+/** Сколько реального времени осталось до конца прогона при текущей скорости. */
 function wallEstimate(r: RunInfo) {
   const remaining = (new Date(r.virtual_end).getTime() - new Date(r.virtual_now).getTime()) / 1000 / r.speed
   if (remaining < 60) return `≈ ${Math.max(1, Math.round(remaining))} с до конца при ×${r.speed}`
@@ -32,7 +51,10 @@ function wallEstimate(r: RunInfo) {
   return `≈ ${Math.round(remaining / 3600)} ч до конца при ×${r.speed}`
 }
 
-/** Экран 06: прогон по сценарию с виртуальными часами, наблюдениями и прогнозом на следующую смену. */
+/**
+ * Экран 06: прогон по сценарию с виртуальными часами, наблюдениями и прогнозом на следующую смену.
+ * @param setRun кладёт ответ команды в состояние родителя, чтобы не ждать следующего опроса.
+ */
 export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; setRun: (r: RunInfo) => void }) {
   const navigate = useNavigate()
   const view = useAsync(() => api.get<ForecastView>(orgUrl(org, `/runs/${r.id}/forecast-view`)), [org, r.id])
@@ -44,7 +66,8 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
   const v = view.data
   const reload = view.reload
 
-  // во время хода обновляем прогноз после закрытия каждой смены
+  // Прогноз выпускается в конце смены, поэтому forecast-view перечитываем не по таймеру, а когда
+  // закрылась очередная смена или сменился статус прогона (данные `r` уже опрашивает RunPage).
   useEffect(() => {
     void reload(true)
   }, [s.days_done, r.status, reload])
@@ -61,6 +84,7 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
     }
   }
 
+  /** Тот же сценарий, seed и дата начала — события повторятся один в один. */
   async function restart() {
     setBusy(true)
     try {
@@ -270,6 +294,7 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             <ul className="factors">
               {v.factors.map((f, i) => (
                 <li key={i}>
+                  {/* kind с сервера: *_up — рост, incomplete — неполные смены исключены, прочее — нейтрально */}
                   <span className="arrow">{f.kind.endsWith('up') ? '↗' : f.kind === 'incomplete' ? '⚠' : '→'}</span>
                   {f.text}
                 </li>
@@ -292,6 +317,7 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
                 Проверено {v.summary.evaluated}, в диапазоне {v.summary.in_range}, ожидают {v.summary.pending}
                 {v.summary.deferred > 0 && `, отложено ${v.summary.deferred} (неполные данные)`}.
               </p>
+              {/* отчёт по текущему прогнозу, а после завершения — по последнему выпущенному */}
               <Link className="link" to={`/forecasts/${(cur ?? v.forecasts[v.forecasts.length - 1]).id}`}>
                 Отчёт прогона <IconArrow />
               </Link>

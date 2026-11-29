@@ -1,3 +1,13 @@
+/**
+ * Экран 16 «Сводка руководителя» — `/overview?source=…&date=…[&a=…&b=…]`.
+ * Данные: `GET /overview?source&date` (станки за день, итоги, «требует внимания», очередь на проверке);
+ * сравнение двух смен — два `GET /shifts/{id}/analysis` параллельно.
+ *
+ * Правила экрана:
+ * - годные считаются в штуках своего изделия: у разных изделий общей суммы деталей нет, сравниваются доли;
+ * - смены с неполными данными помечены «*» и не попадают в «ниже задания»; неизвестное — «—», не 0;
+ * - выбранные для сравнения смены сохраняются в `?a=&b=`, чтобы «назад» со смены вернул сравнение.
+ */
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -46,6 +56,7 @@ interface Summary {
   all_shifts: { shift_id: string; shift: string; machine: string; date: string; product: string }[]
 }
 
+/** Русское склонение по числу: 1 станок, 2 станка, 5 станков (11–14 — всегда «много»). */
 const plural = (n: number, one: string, few: string, many: string) => {
   const m10 = n % 10
   const m100 = n % 100
@@ -54,7 +65,7 @@ const plural = (n: number, one: string, few: string, many: string) => {
   return many
 }
 
-/** /overview — экран 16 «Сводка по станкам» за выбранный день. */
+/** `/overview` — экран 16 «Сводка по станкам» за выбранный день. */
 export function SummaryPage() {
   const { org } = useSession()
   const [search, setSearch] = useSearchParams()
@@ -66,9 +77,10 @@ export function SummaryPage() {
     [org, source, day],
   )
 
-  const setDay = (d: string) => {
+  // новый день — новые смены, поэтому выбор для сравнения сбрасываем
+  const setDay = (day: string) => {
     const next = new URLSearchParams(search)
-    next.set('date', d)
+    next.set('date', day)
     next.delete('a')
     next.delete('b')
     setSearch(next, { replace: true })
@@ -97,6 +109,7 @@ export function SummaryPage() {
     )
 
   const t = o.totals
+  // ссылка на обзор смены (экран 01) с тем же источником
   const open = (shiftId: string) => `/shifts/${shiftId}${qs({ source })}`
 
   return (
@@ -238,6 +251,7 @@ export function SummaryPage() {
         </div>
       </section>
 
+      {/* key по дате: при смене дня сравнение монтируется заново с выбором по умолчанию */}
       <Comparison
         key={o.context.date}
         o={o}
@@ -251,6 +265,11 @@ export function SummaryPage() {
   )
 }
 
+/**
+ * Сравнение двух любых доступных смен. По умолчанию — первые две смены дня (или из `?a=&b=`).
+ * Результат показывается только по кнопке; смена выбора сбрасывает его, чтобы таблица не
+ * подписывала старые данные новыми названиями.
+ */
 function Comparison({
   o,
   org,
@@ -277,11 +296,11 @@ function Comparison({
     setBusy(true)
     setErr(null)
     try {
-      const [x, y] = await Promise.all([
+      const [first, second] = await Promise.all([
         api.get<Analysis>(orgUrl(org, `/shifts/${a}/analysis`)),
         api.get<Analysis>(orgUrl(org, `/shifts/${b}/analysis`)),
       ])
-      setResult([x, y])
+      setResult([first, second])
       const next = new URLSearchParams(search)
       next.set('a', a)
       next.set('b', b)
@@ -370,6 +389,7 @@ function Comparison({
   )
 }
 
+/** Строки таблицы сравнения; все числа — с сервера, здесь только форматирование. */
 const ROWS: [string, (a: Analysis) => string][] = [
   ['Дата', (a) => date(a.context.date)],
   ['Изделие', (a) => a.context.product],

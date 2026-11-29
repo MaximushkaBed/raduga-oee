@@ -1,7 +1,21 @@
 """Личные учётные записи, cookie-сессии и серверная проверка прав по области.
 
-Матрица разрешений — spec/contracts/permissions.json. Разрешение вычисляется для конкретного действия
-и станка: объединяются области только тех назначений, которые дают это разрешение.
+Отвечает за:
+- хеширование паролей (PBKDF2-SHA256) и сессии: в cookie — случайный токен, в БД — только его SHA-256;
+- OrgContext — проверенный контекст запроса (пользователь, организация, назначения), который строится
+  заново на каждый запрос, поэтому сужение области действует уже со следующего запроса;
+- ответ на вопрос «можно ли это действие для этого станка» (OrgContext.can).
+
+Матрица «разрешение → роли» — spec/contracts/permissions.json, запрет по умолчанию. Разрешение
+вычисляется для конкретного действия и станка: объединяются области только тех назначений, которые
+дают это разрешение: у «мастера на TPA-02 и наблюдателя на всю компанию» чтение есть везде,
+а подтверждение причин — только на TPA-02.
+Чужая или несуществующая организация и неактивное членство — одинаковый 404.
+См. docs/architecture/adr/0007-server-side-authorization-with-scopes.md.
+
+Что модуль намеренно НЕ делает: не управляет участниками и назначениями (это members.py), не ограничивает
+число попыток входа и не выдаёт CSRF-токен — защита держится на httpOnly-cookie с SameSite=Lax
+(компромисс описан в ADR-0007 и docs/architecture/review.md).
 """
 
 from __future__ import annotations
@@ -23,42 +37,57 @@ from .config import REPO_DIR, get_settings
 from .db import get_db, utcnow
 
 COOKIE = "raduga_session"
+# Число итераций PBKDF2: замедляет перебор украденных хешей; хранится в самом хеше, поэтому
+# увеличение не ломает уже сохранённые пароли.
 PBKDF2_ROUNDS = 240_000
+SALT_BYTES = 16
+SESSION_TOKEN_BYTES = 32
+
+
+def _permissions_file() -> dict:
+    return json.loads((REPO_DIR / "spec" / "contracts" / "permissions.json").read_text(encoding="utf-8"))
 
 
 @lru_cache
 def permission_matrix() -> dict[str, set[str]]:
-    data = json.loads((REPO_DIR / "spec" / "contracts" / "permissions.json").read_text(encoding="utf-8"))
+    """Матрица из permissions.json: разрешение → множество ролей, которым оно дано."""
+    data = _permissions_file()
     return {perm: set(v["roles"]) for perm, v in data["permissions"].items()}
 
 
 @lru_cache
 def role_titles() -> dict[str, str]:
-    data = json.loads((REPO_DIR / "spec" / "contracts" / "permissions.json").read_text(encoding="utf-8"))
+    """Роль → русское название для интерфейса."""
+    data = _permissions_file()
     return {k: v["title"] for k, v in data["roles"].items()}
 
 
 def hash_password(password: str) -> str:
-    salt = secrets.token_hex(16)
+    """Хеш пароля в формате «pbkdf2_sha256$итерации$соль$хеш» со случайной солью."""
+    salt = secrets.token_hex(SALT_BYTES)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), PBKDF2_ROUNDS).hex()
     return f"pbkdf2_sha256${PBKDF2_ROUNDS}${salt}${digest}"
 
 
 def verify_password(password: str, stored: str) -> bool:
+    """Проверка пароля по сохранённому хешу; повреждённая запись даёт False, а не исключение."""
     try:
         _, rounds, salt, digest = stored.split("$")
     except ValueError:
         return False
-    calc = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds)).hex()
-    return hmac.compare_digest(calc, digest)
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds)).hex()
+    # сравнение за постоянное время: по задержке ответа нельзя подобрать хеш
+    return hmac.compare_digest(candidate, digest)
 
 
 def _token_hash(token: str) -> str:
+    """SHA-256 токена: утечка таблицы сессий или приглашений не даёт рабочих токенов."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 def create_session(db: Session, user: m.User) -> str:
-    token = secrets.token_urlsafe(32)
+    """Создаёт сессию на SESSION_DAYS дней и возвращает токен для cookie (в БД сохраняется только хеш)."""
+    token = secrets.token_urlsafe(SESSION_TOKEN_BYTES)
     db.add(
         m.AuthSession(
             token_hash=_token_hash(token),
@@ -71,22 +100,27 @@ def create_session(db: Session, user: m.User) -> str:
 
 
 def drop_session(db: Session, token: str | None) -> None:
+    """Удаляет сессию по токену из cookie; отсутствующий или неизвестный токен — не ошибка."""
     if not token:
         return
-    s = db.get(m.AuthSession, _token_hash(token))
-    if s:
-        db.delete(s)
+    session = db.get(m.AuthSession, _token_hash(token))
+    if session:
+        db.delete(session)
         db.commit()
 
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> m.User:
+    """Зависимость FastAPI: пользователь по cookie сессии.
+
+    401 unauthenticated — нет cookie или учётка отключена; 401 session_expired — сессия неизвестна или истекла.
+    """
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, {"code": "unauthenticated", "message": "Войдите в систему."})
-    s = db.get(m.AuthSession, _token_hash(token))
-    if s is None or s.expires_at < utcnow():
+    session = db.get(m.AuthSession, _token_hash(token))
+    if session is None or session.expires_at < utcnow():
         raise HTTPException(401, {"code": "session_expired", "message": "Сессия истекла. Войдите снова."})
-    user = db.get(m.User, s.user_id)
+    user = db.get(m.User, session.user_id)
     if user is None or not user.is_active:
         raise HTTPException(401, {"code": "unauthenticated", "message": "Учётная запись недоступна."})
     return user
@@ -94,6 +128,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> m.User:
 
 @dataclass
 class Grant:
+    """Одно назначение роли: роль и область (organization / area / machine) со списком slug или станков."""
+
     role: str
     scope_type: str
     scope_ids: list[str]
@@ -101,18 +137,24 @@ class Grant:
 
 @dataclass
 class OrgContext:
-    """Проверенный контекст запроса: пользователь, организация и его действующие назначения в ней."""
+    """Проверенный контекст запроса: пользователь, организация и его действующие назначения в ней.
+
+    Строится в org_context на каждый запрос; кешировать между запросами нельзя — иначе снятая роль
+    продолжала бы действовать.
+    """
 
     user: m.User
     org: m.Organization
     grants: list[Grant]
-    machine_area: dict[str, str]  # machine external_id -> area slug
+    machine_area: dict[str, str]  # external_id станка → slug участка; заодно список всех станков организации
 
     @property
     def roles(self) -> set[str]:
+        """Все роли пользователя в организации (без учёта областей)."""
         return {g.role for g in self.grants}
 
     def _covers(self, g: Grant, machine_external_id: str | None) -> bool:
+        """Покрывает ли область назначения станок; действие без станка покрывает только область «организация»."""
         if g.scope_type == "organization":
             return True
         if machine_external_id is None:
@@ -124,23 +166,33 @@ class OrgContext:
         return False
 
     def can(self, permission: str, machine_external_id: str | None = None) -> bool:
+        """Есть ли разрешение для станка: нужно одно назначение, которое и даёт разрешение, и покрывает станок.
+
+        Неизвестное разрешение запрещено (запрет по умолчанию).
+        """
         allowed = permission_matrix().get(permission, set())
         return any(g.role in allowed and self._covers(g, machine_external_id) for g in self.grants)
 
     def can_any(self, permission: str) -> bool:
-        """Есть ли разрешение хоть на какую-то область (для показа раздела)."""
+        """Есть ли разрешение хоть на какую-то область — только для показа раздела, не для доступа к объекту."""
         allowed = permission_matrix().get(permission, set())
         return any(g.role in allowed for g in self.grants)
 
     def machines_with(self, permission: str) -> set[str]:
+        """Станки организации (external_id), для которых есть разрешение, — для фильтрации списков."""
         return {mx for mx in self.machine_area if self.can(permission, mx)}
 
     def require(self, permission: str, machine_external_id: str | None = None) -> None:
+        """403 forbidden, если разрешения нет. Вызывается, когда объект уже виден пользователю."""
         if not self.can(permission, machine_external_id):
             raise HTTPException(403, {"code": "forbidden", "message": "Недостаточно прав для этого действия."})
 
 
 def org_context(org_slug: str, user: m.User = Depends(current_user), db: Session = Depends(get_db)) -> OrgContext:
+    """Зависимость FastAPI: OrgContext для организации из пути запроса.
+
+    Нет организации или нет активного членства в ней — одинаковый 404, чтобы не раскрывать её существование.
+    """
     org = db.scalar(select(m.Organization).where(m.Organization.slug == org_slug))
     membership = None
     if org is not None:
@@ -150,7 +202,6 @@ def org_context(org_slug: str, user: m.User = Depends(current_user), db: Session
             )
         )
     if org is None or membership is None:
-        # Одинаковый ответ для чужой и несуществующей организации: не раскрываем факт существования.
         raise HTTPException(404, {"code": "not_found", "message": "Организация не найдена."})
     areas = {a.id: a.slug for a in db.scalars(select(m.Area).where(m.Area.organization_id == org.id))}
     machine_area = {

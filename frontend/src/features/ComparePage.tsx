@@ -1,3 +1,12 @@
+/**
+ * Экран 11 «Что, если убрать замедления?» — `/scenarios/compare?source=…&shift=…[&target=…]`.
+ * Данные: `POST /scenario-comparisons` — детерминированный пересчёт на сервере: те же остановки,
+ * плановое время и доля брака, но циклы эпизодов замедления — с целевой длительностью. Интерфейс
+ * ничего не считает сам, только показывает исходную и расчётную смену рядом.
+ *
+ * Целевой цикл хранится в `?target=`, поэтому выбор переживает перезагрузку и «назад».
+ * «Создать сценарий на 21 день» передаёт станок и описание на экран 05 через адрес.
+ */
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -8,6 +17,7 @@ import { IconArrow, IconBack } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
 
+/** Ответ сравнения: исходные (`original`) и расчётные (`scenario`) показатели, что сохранено (`kept`). */
 interface Cmp {
   shift: { id: string; external_id: string; machine: string; product: string; source: string; target_good: number }
   condition: { slow_cycle_s: number; target_cycle_s: number; ideal_cycle_s: number; episodes: number }
@@ -24,7 +34,7 @@ interface Cmp {
   note: string
 }
 
-/** /scenarios/compare?shift=… — экран 11: детерминированный расчёт «что, если убрать замедления». */
+/** Сравнение исходной смены с расчётом «без замедлений». */
 export function ComparePage() {
   const { org, caps } = useSession()
   const [search, setSearch] = useSearchParams()
@@ -55,6 +65,8 @@ export function ComparePage() {
     )
 
   const back = `/shifts/${c.shift.id}${qs({ source })}`
+  // варианты целевого цикла: от идеального до фактического медленного с шагом 1 с;
+  // 1e-9 — допуск сравнения дробных секунд, округление до 0,1 с убирает хвосты сложения
   const options: number[] = []
   for (let v = c.condition.ideal_cycle_s; v <= c.condition.slow_cycle_s + 1e-9; v += 1)
     options.push(Math.round(v * 10) / 10)
@@ -64,15 +76,15 @@ export function ComparePage() {
     setSearch(next, { replace: true })
   }
   const desc = `Как смена ${c.shift.external_id}: участки замедления ${Math.round(c.condition.slow_cycle_s)} с вместо ${c.condition.ideal_cycle_s} с, постепенный рост цикла.`
-  const o = c.original
-  const n = c.scenario
+  const orig = c.original
+  const calc = c.scenario
 
   const rows: [string, string, string][] = [
-    ['Годные изделия', int(o.good), int(n.good)],
-    ['Выполнение задания', pct(o.fulfillment, 1), pct(n.fulfillment, 1)],
-    ['OEE', pct(o.oee), pct(n.oee, 1)],
-    ['Остановки', minutes(o.stop_seconds), minutes(n.stop_seconds)],
-    ['Доля брака', pct(o.reject_rate), pct(n.reject_rate)],
+    ['Годные изделия', int(orig.good), int(calc.good)],
+    ['Выполнение задания', pct(orig.fulfillment, 1), pct(calc.fulfillment, 1)],
+    ['OEE', pct(orig.oee), pct(calc.oee, 1)],
+    ['Остановки', minutes(orig.stop_seconds), minutes(calc.stop_seconds)],
+    ['Доля брака', pct(orig.reject_rate), pct(calc.reject_rate)],
   ]
 
   return (

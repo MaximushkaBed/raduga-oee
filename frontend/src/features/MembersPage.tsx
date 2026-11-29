@@ -1,3 +1,17 @@
+/**
+ * Экран 17 «Участники и доступ» — `/settings/members[?tab=org][&member=…|&invite=1]`.
+ * Данные: `GET /members` (участники, каталог участков и станков, роли, что можно текущему пользователю),
+ * `GET /invitations`; действия — `PUT /members/{id}/assignments`, `POST /members/{id}/disable|enable`,
+ * `GET /members/{id}/audit`, `POST /invitations`, `POST /invitations/{id}/revoke`.
+ *
+ * Правила экрана (ADR-0007):
+ * - что можно менять, сервер сообщает в `abilities`; кнопки и редактируемые роли — только отражение,
+ *   каждое изменение сервер проверяет заново (базовые роли — владелец и администратор,
+ *   привилегированные — только владелец, свои назначения — только владелец);
+ * - назначение = роль + область: вся компания, участок целиком или отдельные станки;
+ * - `expected_revision` защищает от одновременной правки доступа двумя людьми (сервер ответит 409);
+ * - выбранный участник и открытое приглашение хранятся в адресе — панель переживает перезагрузку.
+ */
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -8,6 +22,7 @@ import { IconChevron, IconUser } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
 
+/** Назначение в формате API; `role_title` и `scope_text` — готовые подписи от сервера. */
 interface Assignment {
   role: string
   scope_type: 'organization' | 'area' | 'machine'
@@ -33,6 +48,7 @@ interface RoleInfo {
   permissions: string[]
 }
 
+/** Ответ `GET /members`; `abilities` — что текущий пользователь может делать с доступом других. */
 interface MembersData {
   organization: { slug: string; title: string }
   members: Member[]
@@ -67,6 +83,10 @@ interface Block {
 
 type Catalog = MembersData['catalog']
 
+/**
+ * Назначение API → блок редактора. Для области «станки» участок подбирается тот, в котором лежат
+ * все отмеченные станки, — так в редакторе видны флажки именно этого участка.
+ */
 function toBlock(a: Assignment, cat: Catalog): Block {
   if (a.scope_type === 'organization') return { role: a.role, area: 'org', machines: [] }
   if (a.scope_type === 'area') {
@@ -77,6 +97,11 @@ function toBlock(a: Assignment, cat: Catalog): Block {
   return { role: a.role, area: area?.slug ?? 'org', machines: [...a.scope_ids] }
 }
 
+/**
+ * Блок редактора → назначение API. Если отмечены все станки участка, сохраняется область «участок»:
+ * тогда новые станки участка попадут в доступ автоматически. Список станков сортируется, чтобы
+ * сравнение «есть ли изменения» не зависело от порядка кликов.
+ */
 function toAssignment(b: Block, cat: Catalog, roles: RoleInfo[]): Assignment {
   const info = roles.find((r) => r.role === b.role)
   if (info?.org_only || b.area === 'org') return { role: b.role, scope_type: 'organization', scope_ids: [] }
@@ -94,6 +119,7 @@ const INV_STATUS: Record<string, string> = {
   expired: 'Истекло',
 }
 
+/** Роли, которые текущий пользователь может назначать, по уровням из `abilities` сервера. */
 function assignable(roles: RoleInfo[], ab: MembersData['abilities']) {
   return new Set(
     roles
@@ -107,7 +133,7 @@ function assignable(roles: RoleInfo[], ab: MembersData['abilities']) {
   )
 }
 
-/** /settings/members — экран 17. */
+/** `/settings/members` — экран 17: таблица участников, приглашения и боковая панель редактора. */
 export function MembersPage() {
   const { org, me } = useSession()
   const [search, setSearch] = useSearchParams()
@@ -117,6 +143,7 @@ export function MembersPage() {
   const selectedId = search.get('member')
   const inviting = search.get('invite') === '1'
 
+  // участник и приглашение — взаимоисключающие панели: открытие одной закрывает другую
   const setParam = (k: string, v: string | null) => {
     const next = new URLSearchParams(search)
     if (v === null) next.delete(k)
@@ -260,13 +287,15 @@ export function MembersPage() {
   )
 }
 
-function scopeSummary(as: Assignment[]) {
+/** Колонка «Область доступа»: одна строка на участника. */
+function scopeSummary(assignments: Assignment[]) {
   // как в макете: для производственных ролей — их область, для владельца/админа — их собственная подпись
-  const prod = as.filter((a) => a.role !== 'owner' && a.role !== 'admin')
-  const list = prod.length ? prod : as
+  const prod = assignments.filter((a) => a.role !== 'owner' && a.role !== 'admin')
+  const list = prod.length ? prod : assignments
   return Array.from(new Set(list.map((a) => a.scope_text))).join('; ')
 }
 
+/** Вкладка «Организация»: каталог участков и станков (только просмотр). */
 function OrgTab({ d }: { d: MembersData }) {
   return (
     <section className="panel">
@@ -294,6 +323,10 @@ function OrgTab({ d }: { d: MembersData }) {
   )
 }
 
+/**
+ * Предпросмотр «что сможет участник» по разрешениям роли из матрицы сервера.
+ * Только подсказка для того, кто назначает: настоящая проверка — на сервере.
+ */
 function capabilityLines(roleInfo: RoleInfo | undefined, scopeLabel: string): { ok: boolean; text: string }[] {
   if (!roleInfo) return []
   const p = new Set(roleInfo.permissions)
@@ -312,6 +345,7 @@ function capabilityLines(roleInfo: RoleInfo | undefined, scopeLabel: string): { 
   return out
 }
 
+/** Область блока в родительном падеже для предпросмотра: «всей компании», «участка …» или список станков. */
 function scopeLabelOf(b: Block, cat: Catalog, info?: RoleInfo) {
   if (info?.org_only || b.area === 'org') return 'всей компании'
   const area = cat.areas.find((x) => x.slug === b.area)
@@ -319,6 +353,11 @@ function scopeLabelOf(b: Block, cat: Catalog, info?: RoleInfo) {
   return b.machines.join(', ') || '—'
 }
 
+/**
+ * Редактор назначений: по блоку на роль, у каждой роли — своя область.
+ * Роль, которую текущий пользователь назначать не вправе (`lockedRoles` или вне `assignable`),
+ * показывается, но не редактируется и не удаляется — иначе сохранение молча сняло бы её.
+ */
 function BlocksEditor({
   blocks,
   setBlocks,
@@ -334,6 +373,7 @@ function BlocksEditor({
   const used = new Set(blocks.map((b) => b.role))
   const update = (i: number, patch: Partial<Block>) =>
     setBlocks(blocks.map((b, j) => (j === i ? { ...b, ...patch } : b)))
+  // одна роль — один блок: роли, которые ещё можно добавить
   const free = d.roles.filter((r) => canAssign.has(r.role) && !used.has(r.role))
 
   return (
@@ -366,8 +406,9 @@ function BlocksEditor({
                     value={b.area}
                     disabled={locked}
                     onChange={(e) => {
-                      const a = d.catalog.areas.find((x) => x.slug === e.target.value)
-                      update(i, { area: e.target.value, machines: a ? [...a.machines] : [] })
+                      // новый участок — по умолчанию отмечены все его станки
+                      const picked = d.catalog.areas.find((x) => x.slug === e.target.value)
+                      update(i, { area: e.target.value, machines: picked ? [...picked.machines] : [] })
                     }}
                   >
                     <option value="org">Вся компания</option>
@@ -422,13 +463,14 @@ function BlocksEditor({
         <button
           className="link"
           onClick={() => {
-            const r = free[0]
-            const a = d.catalog.areas[0]
+            // новый блок: первая свободная роль на первом участке целиком (или на всю компанию)
+            const role = free[0]
+            const firstArea = d.catalog.areas[0]
             setBlocks([
               ...blocks,
-              r.org_only || !a
-                ? { role: r.role, area: 'org', machines: [] }
-                : { role: r.role, area: a.slug, machines: [...a.machines] },
+              role.org_only || !firstArea
+                ? { role: role.role, area: 'org', machines: [] }
+                : { role: role.role, area: firstArea.slug, machines: [...firstArea.machines] },
             ])
           }}
         >
@@ -439,6 +481,11 @@ function BlocksEditor({
   )
 }
 
+/**
+ * Боковая панель доступа участника. Монтируется заново на каждую ревизию участника (`key`), поэтому
+ * после сохранения начальное состояние — уже сохранённое. Изменения считаются по нормализованному
+ * виду назначений (`toAssignment`), а не по блокам: переключение туда-обратно не даёт ложного «изменено».
+ */
 function MemberEditor({
   m,
   d,
@@ -461,6 +508,7 @@ function MemberEditor({
     { action: string; actor: string | null; created_at: string; before: unknown; after: unknown }[] | null
   >(null)
   const canAssign = assignable(d.roles, d.abilities)
+  // уже назначенные роли, которые текущий пользователь менять не вправе
   const lockedRoles = new Set(m.assignments.map((a) => a.role).filter((r) => !canAssign.has(r)))
   const toPayload = (bs: Block[]) => bs.map((b) => toAssignment(b, d.catalog, d.roles))
   const dirty = JSON.stringify(toPayload(blocks)) !== JSON.stringify(toPayload(initial))
@@ -536,6 +584,7 @@ function MemberEditor({
         <BlocksEditor blocks={blocks} setBlocks={setBlocks} d={d} lockedRoles={lockedRoles} />
       )}
 
+      {/* журнал доступа загружается только при первом раскрытии */}
       <details
         className="history"
         onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && !history && void loadHistory()}
@@ -618,6 +667,10 @@ const AUDIT_TITLES: Record<string, string> = {
 }
 const roleTitle = (d: MembersData, r: string) => d.roles.find((x) => x.role === r)?.title ?? r
 
+/**
+ * Создание приглашения: одноразовая ссылка на 7 дней с заранее заданными ролями. Письма не отправляются —
+ * ссылка показывается один раз (сервер хранит только хеш токена), её передают сотруднику вручную.
+ */
 function InviteEditor({
   d,
   org,
@@ -725,6 +778,7 @@ function InviteEditor({
   )
 }
 
+/** Таблица приглашений; ожидающее можно отозвать, если есть право приглашать. */
 function Invitations({
   rows,
   canInvite,

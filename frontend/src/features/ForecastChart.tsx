@@ -1,23 +1,44 @@
+/**
+ * Тёмный график «годные по сменам» для экранов 06 (симуляция) и 07 (прогноз) — SVG, ADR-0012.
+ *
+ * Ось X — расписание сценария по индексам дней (D01…D21), а не по времени: смены идут раз в день,
+ * и равный шаг читается проще. Будущие дни показаны только подписями оси — значений там нет:
+ * на виртуальный момент прогона эти смены ещё не наступили.
+ */
 import { int } from '../shared/format'
 import type { ForecastInfo, ForecastView } from '../shared/types'
 
 const W = 860
 const H = 300
+/** Запас оси Y снизу и сверху от крайних значений; границы затем округляются до сотен. */
+const Y_FLOOR = 0.95
+const Y_HEADROOM = 1.03
+/** Примерное число подписей дат на оси X, чтобы при 21–28 днях они не слипались. */
+const X_LABELS = 6
+const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
 
+/** `2026-11-05` → «5 ноя». Разбор строки, без Date: дата уже местная, пояс не нужен. */
 const shortDate = (d: string) => {
   const [, mm, dd] = d.split('-')
-  const months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
-  return `${Number(dd)} ${months[Number(mm) - 1]}`
+  return `${Number(dd)} ${MONTHS_SHORT[Number(mm) - 1]}`
 }
 
+/** День расписания сценария: код смены (D01…) и местная дата. */
 export interface ChartDay {
   shift: string
   date: string
 }
 
 /**
- * Тёмный график годных по сменам: наблюдения (только уже наступившие смены), выпущенные прогнозы с диапазоном,
+ * Годные по сменам: наблюдения (только уже наступившие смены), выпущенные прогнозы с диапазоном,
  * факт целевой смены после проверки. Будущие смены показаны только как ось расписания, без значений.
+ *
+ * Линия наблюдений соединяет только полные смены; неполные — отдельные точки другого вида, потому что
+ * их «годные» относятся лишь к зарегистрированной части смены.
+ *
+ * @param days расписание сценария (`scheduleDays`), задаёт ось X.
+ * @param target задание на смену — горизонтальная линия «План».
+ * @param highlight id прогноза, который выделить крупнее.
  */
 export function ForecastChart({
   days,
@@ -31,23 +52,29 @@ export function ForecastChart({
   highlight?: string | null
 }) {
   const pad = { l: 56, r: 16, t: 30, b: 34 }
+  // код смены → позиция на оси X
   const idx = new Map(days.map((d, i) => [d.shift, i]))
+  // ось Y охватывает задание, все наблюдения и все диапазоны прогнозов
   const values: number[] = [target]
   view.observations.forEach((o) => o.good != null && values.push(o.good))
   view.forecasts.forEach((f) => values.push(f.range_low, f.range_high))
-  const lo = Math.floor((Math.min(...values) * 0.95) / 100) * 100
-  const hi = Math.ceil((Math.max(...values) * 1.03) / 100) * 100
-  const n = Math.max(days.length - 1, 1)
-  const sx = (i: number) => pad.l + (i / n) * (W - pad.l - pad.r)
+  const lo = Math.floor((Math.min(...values) * Y_FLOOR) / 100) * 100
+  const hi = Math.ceil((Math.max(...values) * Y_HEADROOM) / 100) * 100
+  const lastIndex = Math.max(days.length - 1, 1)
+  const sx = (i: number) => pad.l + (i / lastIndex) * (W - pad.l - pad.r)
+  // `|| 1` защищает от деления на ноль, если все значения совпали
   const sy = (v: number) => pad.t + (1 - (v - lo) / (hi - lo || 1)) * (H - pad.t - pad.b)
   const complete = view.observations.filter((o) => o.complete && o.good != null)
   const linePts = complete.map((o) => `${sx(idx.get(o.shift) ?? 0).toFixed(1)},${sy(o.good!).toFixed(1)}`).join(' ')
+  // «Сейчас» — у последней наступившей смены
   const nowIdx = view.observations.length ? (idx.get(view.observations[view.observations.length - 1].shift) ?? 0) : null
-  const step = Math.max(1, Math.round(days.length / 6))
+  const step = Math.max(1, Math.round(days.length / X_LABELS))
+  // пять равных делений оси Y
   const ticks: number[] = []
   for (let v = lo; v <= hi; v += (hi - lo) / 5) ticks.push(Math.round(v))
 
-  // диапазоны всех выпущенных прогнозов — полоса по целевым сменам
+  // Диапазоны всех выпущенных прогнозов — одна полоса по целевым сменам: многоугольник идёт по верхним
+  // границам слева направо и возвращается по нижним справа налево.
   const fs = [...view.forecasts].sort((a, b) => (idx.get(a.target_shift) ?? 0) - (idx.get(b.target_shift) ?? 0))
   const band =
     fs.length > 0
@@ -79,6 +106,7 @@ export function ForecastChart({
         План {int(target)}
       </text>
       {fs.length > 1 && <polygon points={band} className="band" />}
+      {/* из одной точки многоугольник не построить — единственный прогноз показан узкой полосой */}
       {fs.length === 1 && (
         <rect
           x={sx(idx.get(fs[0].target_shift) ?? 0) - 8}
@@ -126,6 +154,7 @@ export function ForecastChart({
   )
 }
 
+/** Прогноз на оси: вертикальный отрезок диапазона, точка прогноза и, после проверки, точка факта. */
 function ForecastMark({ f, x, sy, hl }: { f: ForecastInfo; x: number; sy: (v: number) => number; hl: boolean }) {
   return (
     <g>

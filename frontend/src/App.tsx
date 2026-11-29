@@ -1,3 +1,12 @@
+/**
+ * Маршруты приложения. Номера экранов — по `spec/docs/screens_and_copy.md`:
+ * `/overview` — 16 сводка руководителя, `/shifts/:id` — 01 обзор смены, `/shifts/:id/cycles` — 04 замедление,
+ * `/events/:id` — 03 разбор остановки, `/scenarios/new` — 05, `/scenarios/runs/:id` — эмулятор / 06 симуляция,
+ * `/forecasts/:id` — 07 прогноз, `/scenarios/compare` — 11 «что, если», `/settings/members` — 17 участники.
+ *
+ * Все разделы, кроме входа и приглашения, требуют сессии. Видимость разделов в меню — по `/capabilities`,
+ * но доступ к данным всё равно решает сервер (ADR-0007).
+ */
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useSession } from './app/session'
@@ -17,6 +26,7 @@ import { EpisodePage } from './features/EpisodePage'
 import { Shell } from './app/Shell'
 import { Empty, Loading } from './features/common'
 
+/** Без сессии — на вход; исходный адрес сохраняется в `state.from`, чтобы вернуться после входа. */
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useSession()
   const loc = useLocation()
@@ -25,7 +35,11 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/** Начальный экран по роли: производственные роли — обзор, мастер — очередь, администратор — источники. */
+/**
+ * Начальный экран по разрешениям (первое подходящее): подтверждающий причины (мастер) — очередь
+ * остановок на проверке; читающий производство — сводка; администратор доступа — участники;
+ * технический администратор — источники.
+ */
 function Landing() {
   const { caps, me } = useSession()
   if (!me?.organizations.length)

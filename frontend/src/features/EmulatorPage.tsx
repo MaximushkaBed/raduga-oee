@@ -1,3 +1,16 @@
+/**
+ * Раздел «Сценарии»: `/scenarios` — список сценариев и запуск эмулятора ТПА; `/scenarios/runs/:runId` —
+ * живой экран прогона. Прогон сценария (`kind = 'scenario'`) показывает экран 06 (`ScenarioRunView`),
+ * воспроизведение исторической смены (`kind = 'replay'`) — экран эмулятора ниже.
+ *
+ * Данные: `GET /shifts?source=training-01` (шаблоны), `GET /runs`, `GET /scenarios`, `POST /runs`,
+ * `POST /scenarios/{id}/runs`; на экране прогона — `GET /runs/{id}`, `POST /runs/{id}/commands`
+ * и `GET /shifts/{id}/analysis` воспроизводимой смены.
+ *
+ * Правила: эмулятор пишет события в отдельный источник через обычный приём событий — учебные данные
+ * не меняются; управлять прогоном может только тот, кто его запустил (`can_control` от сервера);
+ * кнопки запуска — по `/capabilities` (`runs.control_own`, `scenarios.create`).
+ */
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -18,23 +31,37 @@ const RUN_STATUS: Record<string, string> = {
   failed: 'Ошибка',
 }
 
-/** /scenarios — запуск эмулятора ТПА и список прогонов. */
+/** Шаблоны эмулятора — смены учебного набора; по умолчанию S01, как в макете. */
+const TEMPLATE_SOURCE = 'training-01'
+const DEFAULT_TEMPLATE = 'S01'
+/** Скорости запуска: ×1 — реальное время, ×5000 — восьмичасовая смена примерно за 6 с. */
+const START_SPEEDS = [1, 60, 600, 5000]
+const DEFAULT_SPEED = 600
+/** Скорость прогона сценария: многодневный сценарий должен проходить за минуты, а не за дни. */
+const SCENARIO_SPEED = 5000
+/** Длительность учебной смены для подсказки «смена ≈ …». */
+const SHIFT_SECONDS = 8 * 3600
+/** Опрос живого прогона: при ×600 и выше события идут потоком, график должен успевать за ними. */
+const RUN_POLL_MS = 800
+
+/** `/scenarios` — сценарии на несколько дней, запуск эмулятора ТПА и список прогонов. */
 export function ScenariosPage() {
   const { org, caps } = useSession()
   const navigate = useNavigate()
   const shifts = useAsync(
-    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source: 'training-01' })}`)),
+    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source: TEMPLATE_SOURCE })}`)),
     [org],
   )
   const runs = useAsync(() => api.get<{ data: RunInfo[] }>(orgUrl(org!, '/runs')), [org])
   const [template, setTemplate] = useState<string>('')
-  const [speed, setSpeed] = useState(600)
+  const [speed, setSpeed] = useState(DEFAULT_SPEED)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const canRun = caps?.permissions['runs.control_own']?.any
 
-  const s01 = shifts.data?.data.find((s) => s.external_id === 'S01')
-  const chosen = template || s01?.id || ''
+  // пока пользователь ничего не выбрал — S01 (после загрузки списка шаблонов)
+  const defaultTemplate = shifts.data?.data.find((s) => s.external_id === DEFAULT_TEMPLATE)
+  const chosen = template || defaultTemplate?.id || ''
 
   async function start() {
     setBusy(true)
@@ -81,7 +108,7 @@ export function ScenariosPage() {
               </select>
             </label>
             <div className="segmented" role="radiogroup" aria-label="Скорость">
-              {[1, 60, 600, 5000].map((v) => (
+              {START_SPEEDS.map((v) => (
                 <button
                   key={v}
                   role="radio"
@@ -149,14 +176,18 @@ export function ScenariosPage() {
   )
 }
 
+/** Сколько реального времени займёт смена при выбранной скорости. */
 function speedHint(speed: number) {
-  const sec = (8 * 3600) / speed
+  const sec = SHIFT_SECONDS / speed
   if (sec >= 3600) return `смена ≈ ${Math.round(sec / 3600)} ч`
   if (sec >= 60) return `смена ≈ ${Math.round(sec / 60)} мин`
   return `смена ≈ ${Math.round(sec)} с`
 }
 
-/** /scenarios/runs/:runId — живой экран прогона. */
+/**
+ * `/scenarios/runs/:runId` — живой экран прогона. Пока прогон идёт, прогон и анализ смены опрашиваются
+ * каждые 0,8 с; на паузе и после завершения опрос останавливается.
+ */
 export function RunPage() {
   const { runId } = useParams()
   const { org } = useSession()
@@ -173,13 +204,14 @@ export function RunPage() {
 
   useEffect(() => {
     if (!live) return
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       void run.reload(true)
       void analysis.reload(true)
-    }, 800)
-    return () => clearInterval(t)
+    }, RUN_POLL_MS)
+    return () => clearInterval(timer)
   }, [live, run, analysis])
 
+  /** Команда прогону (`pause`, `resume`, `finish`, `speed`); сервер возвращает новое состояние прогона. */
   async function cmd(action: string, speed?: number) {
     setBusy(true)
     setErr(null)
@@ -193,6 +225,7 @@ export function RunPage() {
     }
   }
 
+  /** Новый прогон с тем же шаблоном и скоростью; старый остаётся в списке прогонов. */
   async function restart() {
     if (!run.data?.template) return
     setBusy(true)
@@ -224,6 +257,7 @@ export function RunPage() {
   const r = run.data
   if (r.kind === 'scenario') return <ScenarioRunView r={r} org={org!} setRun={run.setData} />
   const a = analysis.data
+  // live есть только у идущей смены: до её конца брак и OEE неизвестны, показываем A и P на сейчас
   const lm = a?.metrics.live
   const mt = a?.metrics
   const src = qs({ source: r.source.slug })
@@ -437,6 +471,7 @@ export function RunPage() {
   )
 }
 
+/** Строки сверки «прогон ↔ исходная смена»: при честном воспроизведении все значения совпадают. */
 const num = (v: number | null) => int(v)
 const mins = (v: number | null) => minutes(v)
 const p1 = (v: number | null) => pct(v, 1)
@@ -453,6 +488,7 @@ const COMPARE_ROWS: [string, string, (v: number | null) => string][] = [
   ['oee', 'OEE', p1],
 ]
 
+/** Строка списка сценариев (`GET /scenarios`). */
 interface ScenarioRow {
   id: string
   draft_id: string
@@ -468,6 +504,7 @@ interface ScenarioRow {
   own_draft: boolean
 }
 
+/** Сценарии на несколько дней: запуск (`runs.control_own`) и правка своего черновика. */
 function ScenarioList() {
   const { org, caps } = useSession()
   const navigate = useNavigate()
@@ -479,7 +516,7 @@ function ScenarioList() {
   async function run(id: string) {
     setErr(null)
     try {
-      const r = await api.post<RunInfo>(orgUrl(org!, `/scenarios/${id}/runs`), { speed: 5000 })
+      const r = await api.post<RunInfo>(orgUrl(org!, `/scenarios/${id}/runs`), { speed: SCENARIO_SPEED })
       navigate(`/scenarios/runs/${r.id}`)
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Не удалось запустить.')

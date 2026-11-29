@@ -4,7 +4,9 @@
     python -m app.seed demo --import-fixtures  # плюс импорт basic/S01 и advanced через обычный импорт
 
 Пароль демо-учёток берётся из переменной окружения DEMO_PASSWORD (в репозитории его нет).
-Участнические CSV не импортируются незаметно в каждую новую компанию — только этой командой.
+Участнические CSV не импортируются незаметно в каждую новую компанию — только этой командой,
+и идут через обычный preview → commit с теми же проверками
+(docs/architecture/adr/0003-immutable-source-records.md). Повторный запуск ничего не дублирует.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ FIXTURES = BACKEND_DIR / "fixtures" / "participant"
 
 
 def _get_or_create(db, model, defaults=None, **where):
+    """Находит объект по where или создаёт его с defaults; на этом держится повторяемость seed."""
     obj = db.scalar(select(model).filter_by(**where))
     if obj is None:
         obj = model(**where, **(defaults or {}))
@@ -35,6 +38,10 @@ def _get_or_create(db, model, defaults=None, **where):
 
 
 def seed_demo(password: str) -> m.Organization:
+    """Создаёт демо-организацию, участок, станки, источники и учётки с ролями из demo_accounts.example.json.
+
+    Существующих пользователей не меняет (пароль не перезаписывается), роли выдаёт только новому членству.
+    """
     spec = json.loads((REPO_DIR / "spec" / "contracts" / "demo_accounts.example.json").read_text(encoding="utf-8"))
     db = session_factory()()
     try:
@@ -76,7 +83,7 @@ def seed_demo(password: str) -> m.Organization:
             ms = _get_or_create(
                 db, m.Membership, user_id=user.id, organization_id=org.id, defaults={"status": "active"}
             )
-            if not ms.assignments:
+            if not ms.assignments:  # роли — только при первом запуске, ручные правки не затираются
                 for a in acc["assignments"]:
                     db.add(
                         m.RoleAssignment(
@@ -90,6 +97,11 @@ def seed_demo(password: str) -> m.Organization:
 
 
 def import_fixtures(org_slug: str = "raduga-demo", source_slug: str = "training-01") -> list[dict]:
+    """Импортирует basic/S01 и advanced в один источник обычным preview → commit.
+
+    При повторном запуске уже принятые строки распознаются как дубликаты и не удваивают данные.
+    Возвращает число новых записей по каждой папке; отклонённый пакет останавливает команду.
+    """
     db = session_factory()()
     results = []
     try:
@@ -110,8 +122,9 @@ def import_fixtures(org_slug: str = "raduga-demo", source_slug: str = "training-
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Точка входа CLI; DEMO_PASSWORD короче 8 символов не принимается."""
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8")  # консоль Windows по умолчанию не в UTF-8 — кириллица ломается
     p = argparse.ArgumentParser(prog="python -m app.seed")
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("demo", help="создать демонстрационную организацию и учётки")

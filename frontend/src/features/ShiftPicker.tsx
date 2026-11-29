@@ -1,10 +1,19 @@
+/**
+ * Выбор станка и даты в шапке экрана 01. Загружает `GET /shifts?source=…` и переходит на
+ * существующую смену, а не собирает адрес из выбранных значений.
+ */
 import { api, orgUrl, qs } from '../shared/api'
 import { date } from '../shared/format'
 import type { Analysis, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useSession } from '../app/session'
 
-/** Выбор станка и даты выбирает существующую доступную смену; источник не переключается молча. */
+/**
+ * Выбор станка и даты выбирает существующую доступную смену; источник не переключается молча —
+ * он показан отдельной плашкой только для чтения.
+ * @param current контекст открытой смены (станок и дата — текущие значения списков).
+ * @param onPick вызывается с id найденной смены.
+ */
 export function ShiftPicker({
   org,
   source,
@@ -26,9 +35,10 @@ export function ShiftPicker({
   const dates = Array.from(new Set(shifts.filter((s) => s.machine === current.machine).map((s) => s.date))).sort()
   const sourceTitle = caps?.sources.find((s) => s.slug === source)?.title ?? source
 
-  const pick = (machine: string, d: string | null) => {
+  // при смене станка пытаемся сохранить дату; если на этом станке её нет — берём его первую смену
+  const pick = (machine: string, day: string | null) => {
     const sameMachine = shifts.filter((s) => s.machine === machine)
-    const hit = sameMachine.find((s) => s.date === d) ?? sameMachine[0]
+    const hit = sameMachine.find((s) => s.date === day) ?? sameMachine[0]
     if (hit) onPick(hit.id)
   }
 

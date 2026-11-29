@@ -1,3 +1,11 @@
+"""Сборка приложения FastAPI: маршруты, единый формат ошибок, жизненный цикл и раздача собранного SPA.
+
+При старте анализы ИИ, оборванные прошлым процессом, помечаются прерванными, и запускается фоновый
+движок эмулятора (выключается REPLAY_ENGINE=off), см. docs/architecture/adr/0009-virtual-clock-no-future-leakage.md.
+Frontend отдаётся тем же сервером: docs/architecture/adr/0012-spa-served-by-api-with-svg-charts.md.
+Бизнес-логики здесь нет: маршруты — в api.py, расчёты — в services.py и metrics.py.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -21,6 +29,7 @@ logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    """Старт: пометить оборванные анализы ИИ и запустить движок; остановка: остановить движок."""
     from .services import interrupt_stale_assessments
 
     db = session_factory()()
@@ -43,6 +52,7 @@ app.include_router(router)
 
 
 def _error(status: int, code: str, message: str, details=None):
+    """Единый формат ошибки API: {"error": {code, message, details}, "request_id"}."""
     return JSONResponse(
         status_code=status,
         content={"error": {"code": code, "message": message, "details": details or {}}, "request_id": uuid.uuid4().hex},
@@ -51,6 +61,7 @@ def _error(status: int, code: str, message: str, details=None):
 
 @app.exception_handler(HTTPException)
 async def http_error(_: Request, exc: HTTPException):
+    """HTTPException из кода — в единый формат; detail-словарь несёт code и текст для пользователя."""
     d = exc.detail if isinstance(exc.detail, dict) else {"code": "error", "message": str(exc.detail)}
     return _error(exc.status_code, d.get("code", "error"), d.get("message", ""), d.get("details"))
 
@@ -64,6 +75,7 @@ async def integrity_error(_: Request, exc: IntegrityError):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(_: Request, exc: RequestValidationError):
+    """Ошибка валидации запроса: только пути полей, без присланных значений."""
     return _error(
         422,
         "validation_error",
@@ -74,6 +86,7 @@ async def validation_error(_: Request, exc: RequestValidationError):
 
 @app.get("/api/health")
 def health():
+    """Проверка живости процесса; БД не трогает."""
     return {"ok": True}
 
 
@@ -84,8 +97,10 @@ if (_dist / "index.html").exists():
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
-        if path.startswith("api/"):
+        """Статический файл сборки, иначе index.html — маршрутизацию страниц делает клиент."""
+        if path.startswith("api/"):  # неизвестный API-маршрут — честный 404, а не страница SPA
             raise HTTPException(404, {"code": "not_found", "message": "Маршрут не найден."})
+        # resolve + is_relative_to: путь вида ../../.env не выведет за пределы каталога сборки.
         candidate = (_dist / path).resolve()
         if path and candidate.is_relative_to(_dist.resolve()) and candidate.is_file():
             return FileResponse(candidate)

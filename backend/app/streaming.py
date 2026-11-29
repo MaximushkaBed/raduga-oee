@@ -1,16 +1,21 @@
-"""Поток событий от станка: события приходят по одному в порядке возникновения.
+"""Единый приём потока событий от станка: события приходят по одному в порядке возникновения.
 
-Формат строк тот же, что в участнических CSV, плюс два потоковых типа:
+Формат строк тот же, что в участнических CSV, и разбираются они той же функцией (ingestion._parse_row),
+плюс два потоковых типа:
 - state_change — станок перешёл в состояние (record_id, start, state); предыдущее состояние закрывается этим моментом;
 - shift_end — смена закончилась (end); закрывается последнее открытое состояние.
 
-Повтор события с тем же ключом и содержимым не создаёт дубля; тот же ключ с иным содержимым — конфликт.
-Используется эмулятором ТПА и HTTP-входом для внешних источников.
+Онлайн конец состояния заранее неизвестен, поэтому состояние хранится открытым (end = NULL), а остановка
+(StopEvent) создаётся только после того, как STOP закрылся. Каждое событие сохраняется в raw_records
+с порядковым seq и available_at. Повтор с тем же ключом и содержимым не создаёт дубля; тот же ключ
+с иным содержимым — конфликт (см. docs/architecture/adr/0008-event-stream-and-publication-model.md).
+
+Вызывают эмулятор ТПА, генератор сценариев (через эмулятор) и HTTP-вход для внешних источников.
+Модуль не делает commit, не двигает виртуальные часы и не проверяет права — это задача вызывающего.
 """
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -20,6 +25,7 @@ from . import ingestion
 from . import models as m
 from .db import utcnow
 
+# Тип события → схема записи в raw_records (для типов из CSV совпадает со схемой файла).
 STREAM_TYPES = {
     "shift": "shifts",
     "planned_break": "planned_breaks",
@@ -30,6 +36,7 @@ STREAM_TYPES = {
     "quality": "quality",
     "shift_end": "shift_end",
 }
+# Естественный ключ события — те же поля, что у строк CSV (ingestion.KEY_FIELDS).
 KEYS = {
     "shift": ("machine_id", "shift_id"),
     "planned_break": ("machine_id", "shift_id", "start"),
@@ -43,6 +50,8 @@ KEYS = {
 
 
 class StreamError(Exception):
+    """Событие отклонено: номер события в пачке, код ошибки и поле; пачка целиком не принимается."""
+
     def __init__(self, index: int, code: str, field: str | None = None):
         super().__init__(f"event {index}: {code}")
         self.index, self.code, self.field = index, code, field
@@ -52,13 +61,15 @@ class StreamError(Exception):
 
 
 def _parse(etype: str, row: dict[str, str], index: int) -> dict:
+    """Типизирует строку события; для типов из CSV — теми же проверками, что и импорт файла."""
     if etype in ("shift", "planned_break", "cycle", "message", "note", "quality"):
         an = ingestion.Analysis()
         parsed = ingestion._parse_row(STREAM_TYPES[etype], row, an, "stream", index)
         if parsed is None:
-            e = an.errors[0]
+            e = an.errors[0]  # в потоке достаточно первой ошибки: событие всё равно отклоняется целиком
             raise StreamError(index, e["code"], e["field"])
         return parsed
+    # Потоковые типы (state_change, shift_end) в CSV не встречаются — разбираем их здесь.
     out: dict = {}
     try:
         out["machine_id"] = row["machine_id"].strip()
@@ -79,6 +90,7 @@ def _parse(etype: str, row: dict[str, str], index: int) -> dict:
 
 
 def _stop_event(db: Session, org_id: str, source_id: str, st: m.StateObservation):
+    """Создаёт StopEvent для закрытого STOP: разбирать незаконченную остановку нечего."""
     if st.state == "STOP" and st.end is not None:
         db.add(
             m.StopEvent(
@@ -93,6 +105,7 @@ def _stop_event(db: Session, org_id: str, source_id: str, st: m.StateObservation
 
 
 def _close_open_state(db: Session, org_id: str, source_id: str, shift_id: str, at: datetime, index: int):
+    """Закрывает открытое состояние смены моментом at; время назад — ошибка state_out_of_order."""
     open_state = db.scalar(
         select(m.StateObservation).where(m.StateObservation.shift_id == shift_id, m.StateObservation.end.is_(None))
     )
@@ -112,7 +125,12 @@ def ingest_events(
     events: list[dict],
     available_at: list[datetime] | None = None,
 ) -> dict:
-    """Принимает пачку событий атомарно (вызывающий делает commit). Возвращает счётчики."""
+    """Принимает пачку событий атомарно: при первой ошибке — StreamError, вызывающий откатывает транзакцию.
+
+    events — словари {"type", "row"}; available_at[i] — момент, когда событие стало известно
+    (эмулятор передаёт виртуальное время; без списка — момент приёма на сервере).
+    Возвращает счётчики {"accepted", "duplicate"}. Commit делает вызывающий.
+    """
     machines = {mc.external_id: mc for mc in db.scalars(select(m.Machine).where(m.Machine.organization_id == org.id))}
     seq = db.scalar(select(func.max(m.RawRecord.seq)).where(m.RawRecord.source_id == source.id)) or 0
     stats = {"accepted": 0, "duplicate": 0}
@@ -121,12 +139,12 @@ def ingest_events(
         etype, row = ev.get("type"), ev.get("row")
         if etype not in STREAM_TYPES or not isinstance(row, dict):
             raise StreamError(i, "unknown_event_type", "type")
-        row = {k: str(v) for k, v in row.items()}
+        row = {k: str(v) for k, v in row.items()}  # payload хранится строками, как пришёл бы из CSV
         p = _parse(etype, row, i)
         if p["machine_id"] not in machines:
             raise StreamError(i, "unknown_machine", "machine_id")
         key = "|".join(row[f].strip() for f in KEYS[etype])
-        payload_hash = ingestion.sha256(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+        payload_hash = ingestion.sha256(ingestion._canonical(row))
         prev = db.scalar(
             select(m.RawRecord).where(
                 m.RawRecord.organization_id == org.id,
@@ -149,6 +167,7 @@ def ingest_events(
             )
         )
         if etype == "shift":
+            # Смена уже есть в источнике, хотя её исходной записи нет: не перезаписываем молча.
             if shift is not None:
                 raise StreamError(i, "conflict_existing_key")
             shift = m.Shift(
@@ -171,6 +190,7 @@ def ingest_events(
         elif etype == "planned_break":
             db.add(m.PlannedBreak(shift_id=shift.id, start=p["start"], end=p["end"]))
         elif etype == "state_change":
+            # Переход ровно в момент конца смены не имеет длительности внутри неё — отклоняется.
             if not (shift.start <= p["start"] < shift.end):
                 raise StreamError(i, "outside_shift_window", "start")
             _close_open_state(db, org.id, source.id, shift.id, p["start"], i)
@@ -211,6 +231,7 @@ def ingest_events(
         elif etype == "shift_end":
             _close_open_state(db, org.id, source.id, shift.id, p["end"], i)
 
+        # seq — сквозной порядок принятых событий источника; он же номер «строки» потока.
         seq += 1
         db.add(
             m.RawRecord(

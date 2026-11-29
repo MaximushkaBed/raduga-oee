@@ -125,3 +125,16 @@ def test_raw_records_filtered_before_limit(as_user):
     c = as_user("anna")
     rows = c.get(f"{ORG}/sources/training-01/records", params={"schema": "cycles", "shift": "S10"}).json()["data"]
     assert rows and all(r["payload"]["shift_id"] == "S10" for r in rows)
+
+
+def test_preview_report_in_db_does_not_contain_file_text():
+    """Отчёт проверки хранится без текста CSV: содержимое строк — только в SourceFile и только при праве raw read."""
+    s, org, src = _ctx()
+    files = [(p.name, p.read_bytes()) for p in (FIX / "basic" / "S01").glob("*.csv")]
+    batch = ingestion.create_preview(s, org, src, files, None)
+    batch_id = s.scalar(select(m.ImportBatch.id).where(m.ImportBatch.id == batch.id))
+    s.close()
+    fresh = dbmod.session_factory()()
+    stored = fresh.get(m.ImportBatch, batch_id).report
+    fresh.close()
+    assert stored["files"] and all("_text" not in f for f in stored["files"])

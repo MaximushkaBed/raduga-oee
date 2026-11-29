@@ -1,8 +1,20 @@
 """Сценарии: черновик → (ИИ) условия → проверка → неизменяемая версия → прогон; расчёт «без замедлений».
 
-ИИ формирует только ограниченный набор эффектов ScenarioSpecV1 по описанию. Валидатор проверяет значения
-и связи (график, норматив станка, физическую ёмкость, права). Неверные условия блокируют запуск, черновик
-сохраняется. Без подключённой модели условия задаются вручную — это не выдаётся за ответ ИИ.
+Поток работы (экраны 05, 06, 11):
+- черновик создаётся с действующим нормативом станка и условиями по умолчанию;
+- ИИ по описанию словами предлагает только четыре параметра эффектов ScenarioSpecV1 (рост цикла,
+  доля брака, задержки сырья, пропуски связи) — ни циклов, ни арифметических ограничений он не создаёт;
+- validate проверяет значения и связи: график, норматив станка, физическую ёмкость смены, права.
+  Неверные условия блокируют публикацию и запуск, но черновик сохраняется вместе с ошибками;
+- опубликованная версия неизменяема; прогон по ней детерминирован по seed (generator.py, emulator.py).
+Без подключённой модели условия задаются вручную — это не выдаётся за ответ ИИ (effects_origin = manual).
+См. docs/architecture/adr/0010-deterministic-scenario-generator.md и 0005-llm-as-advisor-with-validated-output.md.
+
+Что модуль намеренно НЕ делает: не генерирует события и не двигает часы прогона (generator.py,
+emulator.py), не вызывает модель напрямую (ai.generate_scenario_effects).
+
+Известный долг: comparison считает OEE «без замедлений» сам, по той же формуле, что metrics.compute;
+перенос в metrics — в плане рефакторинга (docs/architecture/review.md, п. 15).
 """
 
 from __future__ import annotations
@@ -20,6 +32,7 @@ from . import models as m
 from .auth import OrgContext
 from .config import REPO_DIR
 from .db import utcnow
+from .services import shift_input
 
 DEFAULT_EFFECTS = {"cycle_multiplier_end": 1.0, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": False}
 SCHEDULE_PRESETS = {
@@ -31,31 +44,47 @@ SCHEDULE_PRESETS = {
         "break_minutes": 30,
     },
 }
+# Генератор поддерживает один часовой пояс данных (UTC+05:00), см. review.md, «Компромиссы».
+SCENARIO_TIMEZONE = "Asia/Almaty"
+SPEC_FIELDS = ("name", "machine_id", "duration_days", "timezone", "schedule", "baseline", "effects")
+MINUTES_PER_DAY = 1440
+SECONDS_PER_MINUTE = 60
+# Доля брака выше этой — допустимое, но подозрительное значение: предупреждение, а не ошибка.
+REJECT_RATE_WARNING = 0.5
+DEFAULT_START_DATE = "2026-11-01"
+MAX_RANDOM_SEED = 999_999
 
 
 def _err(status: int, code: str, message: str, details: dict | None = None):
+    """HTTPException в общем формате ошибки API."""
     return HTTPException(status, {"code": code, "message": message, "details": details or {}})
 
 
 def schema() -> dict:
+    """JSON Schema условий сценария (spec/contracts/scenario.schema.json)."""
     return json.loads((REPO_DIR / "spec" / "contracts" / "scenario.schema.json").read_text(encoding="utf-8"))
 
 
 def machine_baseline(db: Session, ctx: OrgContext, machine_ext: str) -> dict:
-    """Действующий норматив станка — из его последней импортированной смены (снимок, не правка истории)."""
-    mc = db.scalar(
+    """Действующий норматив станка — из его последней импортированной смены (снимок, не правка истории).
+
+    Возвращает идеальный цикл (секунды), число гнёзд, задание (шт) и изделие; если смен нет — значения None.
+    Станок чужой или вне области scenarios.read — 404.
+    """
+    machine = db.scalar(
         select(m.Machine).where(m.Machine.organization_id == ctx.org.id, m.Machine.external_id == machine_ext)
     )
-    if mc is None or not ctx.can("scenarios.read", machine_ext):
+    if machine is None or not ctx.can("scenarios.read", machine_ext):
         raise _err(404, "not_found", "Станок не найден.")
-    sh = db.scalar(
+    # Норматив берётся только из реальных (импортированных) смен, не из прогонов эмулятора.
+    shift = db.scalar(
         select(m.Shift)
         .join(m.DataSource, m.DataSource.id == m.Shift.source_id)
-        .where(m.Shift.machine_id == mc.id, m.DataSource.kind == "import")
+        .where(m.Shift.machine_id == machine.id, m.DataSource.kind == "import")
         .order_by(m.Shift.start.desc())
         .limit(1)
     )
-    if sh is None:
+    if shift is None:
         return {
             "machine_id": machine_ext,
             "ideal_cycle_s": None,
@@ -66,30 +95,39 @@ def machine_baseline(db: Session, ctx: OrgContext, machine_ext: str) -> dict:
         }
     return {
         "machine_id": machine_ext,
-        "ideal_cycle_s": sh.ideal_cycle_s,
-        "active_cavities": sh.active_cavities,
-        "target_good": sh.target_good,
-        "product": sh.product,
-        "from_shift": sh.external_id,
-        "from_date": sh.start.date().isoformat(),
+        "ideal_cycle_s": shift.ideal_cycle_s,
+        "active_cavities": shift.active_cavities,
+        "target_good": shift.target_good,
+        "product": shift.product,
+        "from_shift": shift.external_id,
+        "from_date": shift.start.date().isoformat(),
     }
 
 
-# ---------------------------------------------------------------- проверка условий
+# =====================================================================================================
+# Проверка условий
+# =====================================================================================================
 
 
 def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
+    """Проверяет условия сценария целиком и возвращает {"ok", "errors", "warnings"}.
+
+    Не бросает исключений: ошибки собираются списком с указанием поля, чтобы черновик сохранился и
+    интерфейс подсветил все проблемы сразу. ok=False блокирует публикацию. Проверяются набор полей,
+    диапазоны значений, график (одна смена в день, перерыв внутри смены, конец до полуночи), норматив,
+    физическая ёмкость смены (задание не больше теоретического максимума, шт) и права на станок.
+    Расхождение с нормативом станка — предупреждение, а не ошибка: сценарий «что, если» вправе его менять.
+    """
     errors: list[dict] = []
     warnings: list[dict] = []
 
     def err(field, message):
         errors.append({"field": field, "message": message})
 
-    req = ["name", "machine_id", "duration_days", "timezone", "schedule", "baseline", "effects"]
-    extra = set(spec) - set(req)
+    extra = set(spec) - set(SPEC_FIELDS)
     if extra:
         err(",".join(sorted(extra)), "Лишние поля условий.")
-    for k in req:
+    for k in SPEC_FIELDS:
         if k not in spec:
             err(k, "Поле обязательно.")
     if errors:
@@ -98,95 +136,115 @@ def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
     name = spec["name"]
     if not isinstance(name, str) or not (1 <= len(name.strip()) <= 120):
         err("name", "Название: от 1 до 120 символов.")
-    if spec["timezone"] != "Asia/Almaty":
+    if spec["timezone"] != SCENARIO_TIMEZONE:
         err("timezone", "Часовой пояс данных — Asia/Almaty.")
-    d = spec["duration_days"]
-    if not isinstance(d, int) or isinstance(d, bool) or not (1 <= d <= 90):
+    days = spec["duration_days"]
+    # bool — подкласс int в Python: True не должен сойти за «1 день»
+    if not isinstance(days, int) or isinstance(days, bool) or not (1 <= days <= 90):
         err("duration_days", "Длительность: от 1 до 90 дней.")
 
-    sch = spec["schedule"] if isinstance(spec["schedule"], dict) else {}
+    schedule = spec["schedule"] if isinstance(spec["schedule"], dict) else {}
     try:
-        if sch.get("shifts_per_day") != 1:
+        if schedule.get("shifts_per_day") != 1:
             err("schedule.shifts_per_day", "Поддерживается одна смена в день.")
-        hh, mm = map(int, str(sch["start_local"]).split(":"))
+        hh, mm = map(int, str(schedule["start_local"]).split(":"))
         if not (0 <= hh < 24 and 0 <= mm < 60):
             raise ValueError
-        dur, bo, bl = int(sch["duration_minutes"]), int(sch["break_offset_minutes"]), int(sch["break_minutes"])
-        if not (60 <= dur <= 1440):
+        duration_min = int(schedule["duration_minutes"])
+        break_offset_min = int(schedule["break_offset_minutes"])
+        break_min = int(schedule["break_minutes"])
+        if not (60 <= duration_min <= MINUTES_PER_DAY):
             err("schedule.duration_minutes", "Длительность смены: от 60 до 1440 минут.")
-        if hh * 60 + mm + dur > 1440:
+        if hh * 60 + mm + duration_min > MINUTES_PER_DAY:
             err("schedule.duration_minutes", "Смена должна закончиться до полуночи того же дня.")
-        if bo < 0 or bl < 0 or bo + bl > dur:
+        if break_offset_min < 0 or break_min < 0 or break_offset_min + break_min > duration_min:
             err("schedule.break_offset_minutes", "Перерыв должен лежать внутри смены.")
-        if dur - bl <= 0:
+        if duration_min - break_min <= 0:
             err("schedule.break_minutes", "После перерыва не остаётся планового времени.")
     except (KeyError, ValueError, TypeError):
         err("schedule", "График задан неверно: начало ЧЧ:ММ, длительность и перерыв — целые минуты.")
-        dur = bl = 0
+        duration_min = break_min = 0  # ёмкость смены ниже не проверяется — графика нет
 
     base = spec["baseline"] if isinstance(spec["baseline"], dict) else {}
     try:
-        ideal, cav, target = float(base["ideal_cycle_s"]), int(base["active_cavities"]), int(base["target_good"])
-        if ideal <= 0:
+        ideal_cycle_s = float(base["ideal_cycle_s"])
+        cavities = int(base["active_cavities"])
+        target_good = int(base["target_good"])
+        if ideal_cycle_s <= 0:
             err("baseline.ideal_cycle_s", "Идеальный цикл должен быть больше нуля.")
-        if cav < 1:
+        if cavities < 1:
             err("baseline.active_cavities", "Хотя бы одно гнездо.")
-        if target < 0:
+        if target_good < 0:
             err("baseline.target_good", "Задание не может быть отрицательным.")
-        if ideal > 0 and cav >= 1 and dur:
-            capacity = int((dur - bl) * 60 / (ideal / cav))
-            if target > capacity:
-                err("baseline.target_good", f"Задание {target} шт больше теоретического максимума смены {capacity} шт.")
+        if ideal_cycle_s > 0 and cavities >= 1 and duration_min:
+            # теоретический максимум, шт = плановое время смены, с / идеальное время на штуку, с
+            planned_s = (duration_min - break_min) * SECONDS_PER_MINUTE
+            capacity = int(planned_s / (ideal_cycle_s / cavities))
+            if target_good > capacity:
+                err(
+                    "baseline.target_good",
+                    f"Задание {target_good} шт больше теоретического максимума смены {capacity} шт.",
+                )
     except (KeyError, ValueError, TypeError):
         err("baseline", "Норматив задан неверно.")
 
-    eff = spec["effects"] if isinstance(spec["effects"], dict) else {}
+    effects = spec["effects"] if isinstance(spec["effects"], dict) else {}
     try:
-        cm, rr = float(eff["cycle_multiplier_end"]), float(eff["reject_rate"])
-        if not (1 <= cm <= 4):
+        cycle_multiplier_end = float(effects["cycle_multiplier_end"])
+        reject_rate = float(effects["reject_rate"])
+        if not (1 <= cycle_multiplier_end <= 4):
             err("effects.cycle_multiplier_end", "Рост цикла к концу сценария: от ×1 до ×4.")
-        if not (0 <= rr <= 1):
+        if not (0 <= reject_rate <= 1):
             err("effects.reject_rate", "Доля брака: от 0 до 1.")
-        elif rr > 0.5:
+        elif reject_rate > REJECT_RATE_WARNING:
             warnings.append(
                 {"field": "effects.reject_rate", "message": "Брак больше 50% — проверьте, это ли имелось в виду."}
             )
-        if not isinstance(eff["raw_material_delays"], bool) or not isinstance(eff["signal_gaps"], bool):
+        if not isinstance(effects["raw_material_delays"], bool) or not isinstance(effects["signal_gaps"], bool):
             err("effects", "Задержки сырья и пропуски связи — да/нет.")
     except (KeyError, ValueError, TypeError):
         err("effects", "Условия эффектов заданы неверно.")
 
-    mx = spec["machine_id"]
-    mc = db.scalar(select(m.Machine).where(m.Machine.organization_id == ctx.org.id, m.Machine.external_id == mx))
-    if mc is None or not ctx.can("scenarios.read", mx):
+    machine_ext = spec["machine_id"]
+    machine = db.scalar(
+        select(m.Machine).where(m.Machine.organization_id == ctx.org.id, m.Machine.external_id == machine_ext)
+    )
+    # станок вне области чтения описывается так же, как несуществующий (ADR-0007)
+    if machine is None or not ctx.can("scenarios.read", machine_ext):
         err("machine_id", "Станок не найден.")
-    elif not ctx.can("scenarios.create", mx):
+    elif not ctx.can("scenarios.create", machine_ext):
         err("machine_id", "Нет права создавать сценарии для этого станка.")
     else:
-        bl_ = machine_baseline(db, ctx, mx)
-        if bl_["ideal_cycle_s"] is not None and (
-            base.get("ideal_cycle_s") != bl_["ideal_cycle_s"] or base.get("active_cavities") != bl_["active_cavities"]
-        ):
+        machine_norm = machine_baseline(db, ctx, machine_ext)
+        differs = (
+            base.get("ideal_cycle_s") != machine_norm["ideal_cycle_s"]
+            or base.get("active_cavities") != machine_norm["active_cavities"]
+        )
+        if machine_norm["ideal_cycle_s"] is not None and differs:
             warnings.append(
                 {
                     "field": "baseline",
-                    "message": f"Норматив отличается от станка {mx}: {bl_['ideal_cycle_s']:g} с, {bl_['active_cavities']} гнезда.",
+                    "message": f"Норматив отличается от станка {machine_ext}: {machine_norm['ideal_cycle_s']:g} с, {machine_norm['active_cavities']} гнезда.",
                 }
             )
     return {"ok": not errors, "errors": errors, "warnings": warnings}
 
 
-# ---------------------------------------------------------------- черновики
+# =====================================================================================================
+# Черновики и версии
+# =====================================================================================================
 
 
 def _draft(db: Session, ctx: OrgContext, draft_id: str, own: bool = True) -> m.ScenarioDraft:
-    d = db.get(m.ScenarioDraft, draft_id)
-    if d is None or d.organization_id != ctx.org.id or (own and d.owner_id != ctx.user.id):
+    """Черновик организации; при own=True — только свой. Чужой и отсутствующий — одинаковый 404."""
+    draft = db.get(m.ScenarioDraft, draft_id)
+    if draft is None or draft.organization_id != ctx.org.id or (own and draft.owner_id != ctx.user.id):
         raise _err(404, "not_found", "Черновик не найден.")
-    return d
+    return draft
 
 
 def draft_dict(db: Session, d: m.ScenarioDraft) -> dict:
+    """Черновик для ответа API: условия, результат проверки, происхождение эффектов, ошибка ИИ, версии."""
     versions = db.scalars(
         select(m.ScenarioVersion).where(m.ScenarioVersion.draft_id == d.id).order_by(m.ScenarioVersion.version)
     ).all()
@@ -207,6 +265,11 @@ def draft_dict(db: Session, d: m.ScenarioDraft) -> dict:
 def create_draft(
     db: Session, ctx: OrgContext, name: str, machine_id: str, duration_days: int, schedule_preset: str, description: str
 ) -> m.ScenarioDraft:
+    """Создаёт черновик с нормативом станка, пресетом графика и эффектами по умолчанию.
+
+    Требует scenarios.create на станок (403). Станок без импортированных смен — 422 no_baseline:
+    без норматива сценарий не с чем сравнивать. Неизвестный пресет графика заменяется дневным.
+    """
     if not ctx.can("scenarios.create", machine_id):
         raise _err(403, "forbidden", "Нет права создавать сценарии для этого станка.")
     base = machine_baseline(db, ctx, machine_id)
@@ -216,7 +279,7 @@ def create_draft(
         "name": name.strip() or "Новый сценарий",
         "machine_id": machine_id,
         "duration_days": int(duration_days),
-        "timezone": "Asia/Almaty",
+        "timezone": SCENARIO_TIMEZONE,
         "schedule": dict(SCHEDULE_PRESETS.get(schedule_preset, SCHEDULE_PRESETS["day"])),
         "baseline": {
             "ideal_cycle_s": base["ideal_cycle_s"],
@@ -225,88 +288,107 @@ def create_draft(
         },
         "effects": dict(DEFAULT_EFFECTS),
     }
-    d = m.ScenarioDraft(
+    draft = m.ScenarioDraft(
         organization_id=ctx.org.id,
         owner_id=ctx.user.id,
         description=description.strip(),
         spec=spec,
         effects_origin="manual",
     )
-    d.validation = validate(db, ctx, spec)
-    db.add(d)
+    draft.validation = validate(db, ctx, spec)
+    db.add(draft)
     db.commit()
-    return d
+    return draft
 
 
 def generate(db: Session, ctx: OrgContext, draft_id: str) -> m.ScenarioDraft:
-    """ИИ переводит описание в эффекты. Ошибка модели сохраняется в черновике, условия не выдумываются."""
-    d = _draft(db, ctx, draft_id)
-    if not d.description.strip():
+    """ИИ переводит описание в эффекты. Ошибка модели сохраняется в черновике, условия не выдумываются.
+
+    Только для владельца черновика; пустое описание — 422. Ответ модели заменяет только эффекты,
+    затем условия проходят обычную проверку validate (ADR-0005, ADR-0010).
+    """
+    draft = _draft(db, ctx, draft_id)
+    if not draft.description.strip():
         raise _err(422, "required", "Опишите, что моделируем.")
     try:
-        res = ai.generate_scenario_effects(d.description, d.spec)
+        res = ai.generate_scenario_effects(draft.description, draft.spec)
     except ai.AssessmentError as e:
-        d.ai_error = e.message
-        d.updated_at = utcnow()
+        # прежние условия остаются, ошибка показывается рядом с кнопкой
+        draft.ai_error = e.message
+        draft.updated_at = utcnow()
         db.commit()
-        return d
-    spec = dict(d.spec)
+        return draft
+    spec = dict(draft.spec)
     spec["effects"] = res["effects"]
-    d.spec = spec
-    d.effects_origin = "ai"
-    d.ai_explanation = res["explanation"]
-    d.ai_model = res["model"]
-    d.ai_error = None
-    d.validation = validate(db, ctx, spec)
-    d.revision += 1
-    d.updated_at = utcnow()
+    draft.spec = spec  # новый объект, чтобы SQLAlchemy заметил изменение JSON-поля
+    draft.effects_origin = "ai"
+    draft.ai_explanation = res["explanation"]
+    draft.ai_model = res["model"]
+    draft.ai_error = None
+    draft.validation = validate(db, ctx, spec)
+    draft.revision += 1
+    draft.updated_at = utcnow()
     db.commit()
-    return d
+    return draft
 
 
 def patch(db: Session, ctx: OrgContext, draft_id: str, changes: dict, expected_revision: int) -> m.ScenarioDraft:
-    d = _draft(db, ctx, draft_id)
-    if d.revision != expected_revision:
-        raise _err(409, "version_conflict", "Черновик изменился. Обновите данные.", {"current_revision": d.revision})
-    spec = json.loads(json.dumps(d.spec))
+    """Частично меняет черновик и заново проверяет условия.
+
+    Только для владельца; устаревшая expected_revision — 409 version_conflict. Вложенные schedule,
+    baseline и effects сливаются с текущими значениями поле за полем. Черновик сохраняется даже
+    с ошибками проверки — их видно в validation.
+    """
+    draft = _draft(db, ctx, draft_id)
+    if draft.revision != expected_revision:
+        raise _err(
+            409, "version_conflict", "Черновик изменился. Обновите данные.", {"current_revision": draft.revision}
+        )
+    spec = json.loads(json.dumps(draft.spec))  # глубокая копия: изменение не должно задеть загруженный объект
     for key in ("name", "duration_days", "machine_id"):
         if key in changes:
             spec[key] = changes[key]
     for key in ("schedule", "baseline", "effects"):
         if key in changes and isinstance(changes[key], dict):
             spec[key] = {**spec[key], **changes[key]}
-    if "effects" in changes and d.effects_origin == "ai":
-        d.effects_origin = "manual"  # условия правил человек — подпись «составлено с ИИ» снимается
+    if "effects" in changes and draft.effects_origin == "ai":
+        draft.effects_origin = "manual"  # условия правил человек — подпись «составлено с ИИ» снимается
     if "description" in changes:
-        d.description = str(changes["description"]).strip()
-    d.spec = spec
-    d.validation = validate(db, ctx, spec)  # черновик сохраняется даже с ошибками
-    d.revision += 1
-    d.updated_at = utcnow()
+        draft.description = str(changes["description"]).strip()
+    draft.spec = spec
+    draft.validation = validate(db, ctx, spec)  # черновик сохраняется даже с ошибками
+    draft.revision += 1
+    draft.updated_at = utcnow()
     db.commit()
-    return d
+    return draft
 
 
 def publish(db: Session, ctx: OrgContext, draft_id: str) -> m.ScenarioVersion:
-    d = _draft(db, ctx, draft_id)
-    v = validate(db, ctx, d.spec)
-    d.validation = v
-    if not v["ok"]:
-        db.commit()
-        raise _err(422, "scenario_invalid", "Запуск заблокирован: исправьте условия.", {"errors": v["errors"]})
-    last = db.scalar(select(func.max(m.ScenarioVersion.version)).where(m.ScenarioVersion.draft_id == d.id)) or 0
+    """Публикует неизменяемую версию условий черновика.
+
+    Условия проверяются заново на момент публикации (права и норматив могли измениться); ошибки —
+    422 scenario_invalid, запуск заблокирован. Повторная публикация тех же условий возвращает
+    прежнюю версию, а не плодит одинаковые.
+    """
+    draft = _draft(db, ctx, draft_id)
+    validation = validate(db, ctx, draft.spec)
+    draft.validation = validation
+    if not validation["ok"]:
+        db.commit()  # сохраняем свежий результат проверки, чтобы интерфейс показал ошибки
+        raise _err(422, "scenario_invalid", "Запуск заблокирован: исправьте условия.", {"errors": validation["errors"]})
+    last = db.scalar(select(func.max(m.ScenarioVersion.version)).where(m.ScenarioVersion.draft_id == draft.id)) or 0
     prev = db.scalar(
-        select(m.ScenarioVersion).where(m.ScenarioVersion.draft_id == d.id, m.ScenarioVersion.version == last)
+        select(m.ScenarioVersion).where(m.ScenarioVersion.draft_id == draft.id, m.ScenarioVersion.version == last)
     )
-    if prev is not None and prev.spec == d.spec:
+    if prev is not None and prev.spec == draft.spec:
         return prev  # те же условия — та же версия
     ver = m.ScenarioVersion(
         organization_id=ctx.org.id,
-        draft_id=d.id,
+        draft_id=draft.id,
         version=last + 1,
-        spec=d.spec,
-        description=d.description,
-        effects_origin=d.effects_origin,
+        spec=draft.spec,
+        description=draft.description,
+        effects_origin=draft.effects_origin,
         created_by=ctx.user.id,
     )
     db.add(ver)
@@ -317,20 +399,26 @@ def publish(db: Session, ctx: OrgContext, draft_id: str) -> m.ScenarioVersion:
 def start_run(
     db: Session, ctx: OrgContext, version_id: str, speed: float, seed: int | None, start_date: str | None
 ) -> m.SimulationRun:
+    """Запускает прогон по версии сценария.
+
+    Версия вне области scenarios.read — 404; нет runs.control_own — 403; неверная дата — 422.
+    seed не задан — выбирается случайно и сохраняется в прогоне: прогон можно воспроизвести (ADR-0010).
+    """
     ver = db.get(m.ScenarioVersion, version_id)
     if ver is None or ver.organization_id != ctx.org.id or not ctx.can("scenarios.read", ver.spec["machine_id"]):
         raise _err(404, "not_found", "Сценарий не найден.")
     if not ctx.can("runs.control_own", ver.spec["machine_id"]):
         raise _err(403, "forbidden", "Нет права запускать прогоны для этого станка.")
     try:
-        start = date.fromisoformat(start_date or "2026-11-01").isoformat()
+        start = date.fromisoformat(start_date or DEFAULT_START_DATE).isoformat()
     except ValueError:
         raise _err(422, "invalid_date", "Дата начала: ГГГГ-ММ-ДД.") from None
-    seed = seed if seed is not None else random.SystemRandom().randint(1, 999_999)
+    seed = seed if seed is not None else random.SystemRandom().randint(1, MAX_RANDOM_SEED)
     return emulator.create_scenario_run(db, ctx.org, ver, speed, seed, start, ctx.user.id)
 
 
 def list_scenarios(db: Session, ctx: OrgContext) -> list[dict]:
+    """Опубликованные версии сценариев по станкам из области scenarios.read, новые сверху, с числом прогонов."""
     out = []
     for ver in db.scalars(
         select(m.ScenarioVersion)
@@ -362,43 +450,54 @@ def list_scenarios(db: Session, ctx: OrgContext) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------- «Что, если убрать замедления?» (экран 11)
+# =====================================================================================================
+# «Что, если убрать замедления?» (экран 11)
+# =====================================================================================================
 
 
 def comparison(db: Session, ctx: OrgContext, shift: m.Shift, target_cycle_s: float | None) -> dict:
-    """Детерминированный пересчёт: эпизоды замедления идут с заданным циклом, остановки и доля брака не меняются."""
-    from .services import shift_input
+    """Детерминированный пересчёт: эпизоды замедления идут с заданным циклом, остановки и доля брака не меняются.
 
+    Модель расчёта:
+    - циклы вне эпизодов дают столько же штук, сколько дали фактически;
+    - время циклов эпизодов (секунды) делится на целевое время на штуку (target_cycle_s / гнёзда);
+    - брак — та же доля от произведённого; плановое и рабочее время, остановки — без изменений;
+    - OEE = годные × tизд / Tплан — та же формула, что в metrics.compute.
+    target_cycle_s не задан — идеальный цикл; допустимо от идеального до среднего цикла эпизодов (иначе 422).
+    Неполная смена (итоги неизвестны) и смена без эпизодов — 422. Количества дробные: это расчёт,
+    а не прогноз, округление — в интерфейсе.
+    """
     inp = shift_input(db, shift)
-    c = metrics.compute(inp)
-    if not c["complete"]:
+    calc = metrics.compute(inp)
+    if not calc["complete"]:
         raise _err(422, "incomplete_shift", "Смена с неполными данными: расчёт «без замедлений» не выполняется.")
-    eps = metrics.slowdown_episodes(inp)
-    ideal, cav = shift.ideal_cycle_s, shift.active_cavities
+    episodes = metrics.slowdown_episodes(inp)
+    ideal, cavities = shift.ideal_cycle_s, shift.active_cavities
     target = float(target_cycle_s) if target_cycle_s is not None else ideal
-    if not eps:
+    if not episodes:
         raise _err(422, "no_slowdown", "В смене нет эпизодов замедления.")
-    slow_avg = sum(e["avg_duration_s"] * e["cycles"] for e in eps) / sum(e["cycles"] for e in eps)
+    # средний цикл в эпизодах, взвешенный числом циклов, — верхняя граница целевого цикла
+    slow_avg = sum(ep["avg_duration_s"] * ep["cycles"] for ep in episodes) / sum(ep["cycles"] for ep in episodes)
     if not (ideal <= target <= slow_avg):
         raise _err(422, "invalid_condition", f"Целевой цикл должен быть от {ideal:g} до {slow_avg:g} с.")
-    ep_cycles = {n for e in eps for n in range(e["first_cycle_no"], e["last_cycle_no"] + 1)}
-    outside = sum(cy.produced for cy in inp.cycles if cy.cycle_no not in ep_cycles)
-    ep_time = sum(cy.duration_s for cy in inp.cycles if cy.cycle_no in ep_cycles)
-    produced_new = outside + ep_time / (target / cav)
-    reject_rate = c["rejected"] / c["produced"]
+    slow_cycle_nos = {n for ep in episodes for n in range(ep["first_cycle_no"], ep["last_cycle_no"] + 1)}
+    produced_outside = sum(cy.produced for cy in inp.cycles if cy.cycle_no not in slow_cycle_nos)
+    slow_time_s = sum(cy.duration_s for cy in inp.cycles if cy.cycle_no in slow_cycle_nos)
+    produced_new = produced_outside + slow_time_s / (target / cavities)
+    reject_rate = calc["rejected"] / calc["produced"]
     rejected_new = produced_new * reject_rate
     good_new = produced_new - rejected_new
-    t = ideal / cav
+    ideal_per_unit = ideal / cavities  # tизд, секунды на штуку
     new = {
         "produced": produced_new,
         "rejected": rejected_new,
         "good": good_new,
         "fulfillment": good_new / shift.target_good if shift.target_good else None,
-        "oee": good_new * t / c["planned_seconds"],
-        "stop_seconds": c["stop_seconds"],
+        "oee": good_new * ideal_per_unit / calc["planned_seconds"],
+        "stop_seconds": calc["stop_seconds"],
         "reject_rate": reject_rate,
     }
-    old = {k: c[k] for k in ("produced", "rejected", "good", "fulfillment", "oee", "stop_seconds")} | {
+    old = {k: calc[k] for k in ("produced", "rejected", "good", "fulfillment", "oee", "stop_seconds")} | {
         "reject_rate": reject_rate
     }
     return {
@@ -410,16 +509,21 @@ def comparison(db: Session, ctx: OrgContext, shift: m.Shift, target_cycle_s: flo
             "source": db.get(m.DataSource, shift.source_id).slug,
             "target_good": shift.target_good,
         },
-        "condition": {"slow_cycle_s": slow_avg, "target_cycle_s": target, "ideal_cycle_s": ideal, "episodes": len(eps)},
-        "kept": {
-            "planned_seconds": c["planned_seconds"],
-            "run_seconds": c["run_seconds"],
+        "condition": {
+            "slow_cycle_s": slow_avg,
+            "target_cycle_s": target,
             "ideal_cycle_s": ideal,
-            "active_cavities": cav,
+            "episodes": len(episodes),
+        },
+        "kept": {
+            "planned_seconds": calc["planned_seconds"],
+            "run_seconds": calc["run_seconds"],
+            "ideal_cycle_s": ideal,
+            "active_cavities": cavities,
             "reject_rate": reject_rate,
         },
         "original": old,
         "scenario": new,
-        "delta_good": good_new - c["good"],
+        "delta_good": good_new - calc["good"],
         "note": "Расчёт при заданных условиях, а не прогноз и не проведённый эксперимент. Фактический результат может отличаться.",
     }

@@ -1,4 +1,14 @@
+/**
+ * Форматирование чисел и времени для интерфейса (ADR-0012).
+ *
+ * Сервер отдаёт точные значения в ISO 8601 и `null` для неизвестного; округление и местное время —
+ * только здесь. Правило ТЗ: неизвестное показывается «—», никогда не 0.
+ * Все даты выводятся в поясе завода (Asia/Almaty, UTC+05:00 без перехода на летнее время),
+ * независимо от пояса браузера проверяющего.
+ */
 const TZ = 'Asia/Almaty'
+/** Полдень местного дня: от него день не «уезжает» на соседний при переводе в любой пояс. */
+const LOCAL_NOON = 'T12:00:00+05:00'
 
 const intFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const pct1 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
@@ -18,6 +28,7 @@ const dateTimeFmt = new Intl.DateTimeFormat('ru-RU', {
   timeZone: TZ,
 })
 
+/** Целое с разделителем тысяч: «1 368»; `null` → «—». */
 export const int = (n: number | null | undefined) => (n == null ? '—' : intFmt.format(n))
 
 /** Доля 0..1 → «91,2%». Целые проценты без дробной части: «76%». */
@@ -28,15 +39,23 @@ export function pct(x: number | null | undefined, digits: 'auto' | 1 = 'auto') {
   return `${pct1.format(v)}%`
 }
 
+/** Секунды → «50 мин» (округление до минуты); `null` → «—». */
 export const minutes = (sec: number | null | undefined) =>
   sec == null ? '—' : `${intFmt.format(Math.round(sec / 60))} мин`
-export const date = (iso: string) => dateFmt.format(new Date(iso.length === 10 ? `${iso}T12:00:00+05:00` : iso))
+/**
+ * «1 ноября 2026». Голая дата `YYYY-MM-DD` трактуется как полдень по Алматы: `new Date('2026-11-01')`
+ * дал бы полночь UTC, и в западных поясах вышло бы 31 октября.
+ */
+export const date = (iso: string) => dateFmt.format(new Date(iso.length === 10 ? `${iso}${LOCAL_NOON}` : iso))
 export const time = (iso: string) => timeFmt.format(new Date(iso))
 export const timeSec = (iso: string) => timeSecFmt.format(new Date(iso))
 export const dateTime = (iso: string) => dateTimeFmt.format(new Date(iso))
+/** Интервал «09:40–10:10» по местному времени. */
 export const range = (a: string, b: string) => `${time(a)}–${time(b)}`
+/** ISO → миллисекунды эпохи; для координат на графиках. */
 export const ms = (iso: string) => new Date(iso).getTime()
 
+/** Категории причин остановки (контракт API) и их подписи; порядок кнопок в решении мастера — `CATEGORIES`. */
 export const CATEGORY_TITLES: Record<string, string> = {
   failure: 'Поломка',
   changeover: 'Переналадка',
@@ -45,6 +64,7 @@ export const CATEGORY_TITLES: Record<string, string> = {
 }
 export const CATEGORIES = ['failure', 'changeover', 'material_wait', 'other'] as const
 
+/** Состояния станка. NO_SIGNAL — «неизвестно», а не простой (ТЗ). */
 export const STATE_TITLES: Record<string, string> = {
   RUN: 'Работа',
   STOP: 'Остановка',

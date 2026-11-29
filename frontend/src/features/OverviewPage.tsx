@@ -1,3 +1,14 @@
+/**
+ * Экран 01 «Обзор смены» — `/shifts/:shiftId?source=…&tab=cycles|states|output&episode=N`.
+ * Данные: `GET /shifts/{id}/analysis` (показатели, циклы, состояния, эпизоды, остановки — всё считает сервер).
+ *
+ * Правила экрана:
+ * - неизвестное показывается «—», не 0: при неполных данных OEE, выполнение и структура потерь не выводятся;
+ * - линия циклов рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL), «нет связи» — штриховка с подписью;
+ * - идущая смена (эмулятор) опрашивается каждые 2 с, закрытая — загружается один раз;
+ * - вкладка и выбранный эпизод хранятся в адресе, чтобы «назад» с экранов 03/04 возвращал то же состояние;
+ * - янтарный участок ведёт на 04, строка остановки — на 03, «Что, если…» — на 11.
+ */
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -13,6 +24,10 @@ import { ShiftPicker } from './ShiftPicker'
 
 type Tab = 'cycles' | 'states' | 'output'
 
+/** Опрос идущей смены: компромисс между свежестью и нагрузкой (ADR-0012: опрос вместо SSE). */
+const LIVE_POLL_MS = 2000
+
+/** Обзор одной смены: показатели OEE, графики, структура потерь и список остановок. */
 export function OverviewPage() {
   const { shiftId } = useParams()
   const { org } = useSession()
@@ -31,18 +46,20 @@ export function OverviewPage() {
   useEffect(() => {
     // идущая смена (эмулятор или поток): обновляем по мере поступления событий
     if (!isOpen) return
-    const t = setInterval(() => void reload(true), 2000)
-    return () => clearInterval(t)
+    const timer = setInterval(() => void reload(true), LIVE_POLL_MS)
+    return () => clearInterval(timer)
   }, [isOpen, reload])
 
+  // выбранный эпизод следует за адресом (возврат с экрана 04, переход на другую смену)
   useEffect(() => setEpisode(search.get('episode') ? Number(search.get('episode')) : null), [shiftId, search])
 
-  const setTab = (t: Tab) => {
+  // replace: переключение вкладок не засоряет историю браузера
+  const setTab = (nextTab: Tab) => {
     const next = new URLSearchParams(search)
-    next.set('tab', t)
+    next.set('tab', nextTab)
     setSearch(next, { replace: true })
   }
-  // выбор янтарного участка открывает экран 04
+  // выбор янтарного участка открывает экран 04; источник передаём дальше, чтобы он не сменился молча
   const selectEpisode = (i: number) => navigate(`/shifts/${shiftId}/cycles${qs({ source, episode: String(i) })}`)
 
   if (error)
@@ -59,6 +76,7 @@ export function OverviewPage() {
     )
 
   const mt = a.metrics
+  // секунды простоя по причинам из решений мастера; `total` — сумма, `pending` — остановки ещё без решения
   const cats = a.downtime_by_category_seconds
   const hasUnknown = a.states.some((s) => s.state === 'NO_SIGNAL')
 
@@ -119,6 +137,7 @@ export function OverviewPage() {
           </span>
         </div>
         <div className="kpi">
+          {/* формулу раскрываем только при полных данных: из неизвестного OEE её не собрать */}
           <button
             className="kpi-button"
             onClick={() => setShowFormula((v) => !v)}
@@ -247,6 +266,7 @@ export function OverviewPage() {
               <div className="eyebrow">Требует внимания</div>
               <h3>{a.status === 'completed' ? 'В смене было замедление' : 'Станок работает. Темп снижается.'}</h3>
               <p>
+                {/* как в макете: четыре участка — словом («на четырёх участках»), иначе числом */}
                 {Math.round(a.episodes[0].avg_duration_s)} с вместо {mt.ideal_cycle_s} с на{' '}
                 {a.episodes.length === 4 ? 'четырёх' : a.episodes.length} участк{a.episodes.length === 1 ? 'е' : 'ах'}{' '}
                 смены, пока станок работал.
@@ -370,21 +390,25 @@ export function OverviewPage() {
   )
 }
 
-function LossBar({ l }: { l: NonNullable<Analysis['metrics']['losses']> }) {
-  const t = l.total_units || 1
+/** Полоса структуры потерь: доли остановок, замедлений и брака от суммы потерь. */
+function LossBar({ l: losses }: { l: NonNullable<Analysis['metrics']['losses']> }) {
+  // `|| 1` — без потерь полоса пустая, а не NaN%
+  const total = losses.total_units || 1
+  const share = (units: number) => `${(units / total) * 100}%`
   return (
     <div
       className="lossbar"
       role="img"
-      aria-label={`Остановки ${int(l.stops_units)}, замедления ${int(l.slowdown_units)}, брак ${int(l.scrap_units)} шт`}
+      aria-label={`Остановки ${int(losses.stops_units)}, замедления ${int(losses.slowdown_units)}, брак ${int(losses.scrap_units)} шт`}
     >
-      <span className="dot-stop" style={{ width: `${(l.stops_units / t) * 100}%` }} />
-      <span className="dot-slow" style={{ width: `${(l.slowdown_units / t) * 100}%` }} />
-      <span className="dot-scrap" style={{ width: `${(l.scrap_units / t) * 100}%` }} />
+      <span className="dot-stop" style={{ width: share(losses.stops_units) }} />
+      <span className="dot-slow" style={{ width: share(losses.slowdown_units) }} />
+      <span className="dot-scrap" style={{ width: share(losses.scrap_units) }} />
     </div>
   )
 }
 
+/** Ячейка «Вероятная причина»: состояние анализа ИИ или предложенная категория (это не решение). */
 export function AiCell({ e }: { e: EventRow }) {
   const as = e.assessment
   if (!as) return <span className="muted">Анализ не выполнен</span>
@@ -399,6 +423,10 @@ export function AiCell({ e }: { e: EventRow }) {
   )
 }
 
+/**
+ * Ячейка «Решение»: категория мастера, «нужен пересмотр» (после решения появились новые свидетельства),
+ * «нужно уточнить» или «на проверке».
+ */
 export function DecisionCell({ e }: { e: EventRow }) {
   if (e.decision && e.review_status === 'needs_review')
     return (

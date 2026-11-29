@@ -1,5 +1,10 @@
+/**
+ * Иконки интерфейса — линейные SVG 24×24, цвет берут из `currentColor`.
+ * Декоративные (`aria-hidden`): смысл всегда дублируется текстом или `aria-label` рядом.
+ */
 import type { SVGProps } from 'react'
 
+/** Общие атрибуты; переданные пропсы (размер, класс) переопределяют значения по умолчанию. */
 const base = (p: SVGProps<SVGSVGElement>) => ({
   width: 20,
   height: 20,

@@ -1,3 +1,12 @@
+/**
+ * Раздел «Источники» — `/sources`: источники данных организации, история пакетов импорта и загрузка CSV.
+ * Данные: `GET /sources`; импорт в два шага — `POST /imports/preview` (проверка; данные смен не меняются)
+ * и `POST /imports/{batch}/commit` (явное принятие пакета).
+ *
+ * Правила: повтор тех же строк не удваивает данные (дубликаты видны в предпросмотре); пакет с ошибками
+ * или без новых записей принять нельзя (`can_commit` решает сервер); блок импорта — только при
+ * разрешении `sources.import`, но проверку прав всё равно делает сервер.
+ */
 import { useState } from 'react'
 import { Shell } from '../app/Shell'
 import { useSession } from '../app/session'
@@ -31,6 +40,7 @@ interface Report {
   new_records: number
 }
 
+/** Коды ошибок и предупреждений проверки пакета → понятный текст; неизвестный код показывается как есть. */
 const CODE_TITLES: Record<string, string> = {
   no_signal: 'есть интервалы без связи (данные неполные)',
   cycles_quality_mismatch: 'сумма выпуска по циклам не совпадает со сводкой качества',
@@ -43,6 +53,7 @@ const CODE_TITLES: Record<string, string> = {
   machine_outside_scope: 'станок вне вашей области импорта',
 }
 
+/** Список источников и форма импорта CSV. */
 export function SourcesPage() {
   const { org, caps } = useSession()
   const list = useAsync(() => api.get<{ data: SourceInfo[] }>(orgUrl(org!, '/sources')), [org])
@@ -171,6 +182,7 @@ export function SourcesPage() {
                   {w.shift} {w.machine}: {CODE_TITLES[w.code] ?? w.code}
                 </div>
               ))}
+              {/* первые 20 ошибок: при битом файле их бывают сотни, а смысл виден по первым */}
               {preview.report.errors.slice(0, 20).map((er, i) => (
                 <div key={i} className="alert alert-error small">
                   {er.filename ?? 'пакет'}

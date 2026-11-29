@@ -1,3 +1,16 @@
+/**
+ * Экран 03 «События и остановка» — `/events/:eventId?source=…&shift=…&status=pending|needs_clarification|confirmed|all`.
+ * Данные: `GET /events/{id}` (остановка, доказательства, история), `GET /events?shift&status` (очередь слева),
+ * `GET /shifts/{id}/analysis` (простой и OEE в шапке); действия — `POST /events/{id}/assessments`
+ * (анализ ИИ), `PUT /events/{id}/decision` (решение мастера), `GET /sources/{s}/records` (исходная строка).
+ *
+ * Правила экрана:
+ * - ИИ только предлагает категорию; окончательное решение — мастер. Без права `decide` блок выбора не
+ *   показывается вовсе, а не выглядит рабочим (ТЗ: не показывать неработающее подтверждение);
+ * - кнопки берутся из `permissions` события, но решение всё равно проверяет сервер (ADR-0007);
+ * - фильтр, смена и источник живут в адресе: переход между строками очереди их сохраняет;
+ * - пока анализ выполняется, событие опрашивается каждые 1,5 с.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -10,6 +23,12 @@ import { useAsync } from '../shared/useAsync'
 import { StateBar } from './charts'
 import { Empty, ErrorBox, Loading } from './common'
 
+/** Опрос события, пока выполняется анализ ИИ: мастер ждёт ответа на экране, поэтому интервал короткий. */
+const ASSESSMENT_POLL_MS = 1500
+/** Окно ленты состояний вокруг остановки: видно, что было до и после неё. */
+const WINDOW_BEFORE_MS = 40 * 60_000
+const WINDOW_AFTER_MS = 50 * 60_000
+
 const FILTERS = [
   ['pending', 'На проверке'],
   ['needs_clarification', 'Нужно уточнить'],
@@ -17,7 +36,11 @@ const FILTERS = [
   ['all', 'Все'],
 ] as const
 
-/** /events без выбора: первая смена источника и первое событие очереди. */
+/**
+ * `/events` без выбранного события: перенаправляет на первое событие очереди. Смена — из `?shift=`,
+ * иначе первая смена источника с остановками на проверке (иначе просто первая). Если с текущим
+ * фильтром очередь пуста, открывается первое событие смены с любым статусом, а не пустой экран.
+ */
 export function EventsIndex() {
   const { org } = useSession()
   const [search] = useSearchParams()
@@ -58,6 +81,7 @@ export function EventsIndex() {
   return <Navigate to={`/events/${data.events[0].id}${qs({ source, shift: data.shift, status })}`} replace />
 }
 
+/** Очередь остановок смены слева и разбор выбранной справа. */
 export function EventsPage() {
   const { eventId } = useParams()
   const { org } = useSession()
@@ -67,6 +91,7 @@ export function EventsPage() {
   const status = search.get('status') ?? 'pending'
 
   const detail = useAsync(() => api.get<EventDetail>(orgUrl(org!, `/events/${eventId}`)), [org, eventId])
+  // смена из адреса, а при прямой ссылке на событие — из самого события
   const shiftId = search.get('shift') ?? detail.data?.shift_id ?? null
   const queue = useAsync(
     () =>
@@ -84,9 +109,10 @@ export function EventsPage() {
   const running = detail.data?.assessment?.status === 'running'
   useEffect(() => {
     if (!running) return
-    const t = setInterval(() => void detail.reload(true), 1500)
-    return () => clearInterval(t)
+    const timer = setInterval(() => void detail.reload(true), ASSESSMENT_POLL_MS)
+    return () => clearInterval(timer)
   }, [running, detail])
+  // Когда анализ закончился, обновляем очередь и шапку: в них тоже видна предложенная категория.
   const wasRunning = useRef(false)
   useEffect(() => {
     if (wasRunning.current && !running) {
@@ -209,6 +235,7 @@ export function EventsPage() {
   )
 }
 
+/** Короткий статус анализа ИИ для строки очереди. */
 function aiStatusShort(q: EventRow) {
   const s = q.assessment?.status
   return s === 'running'
@@ -222,6 +249,7 @@ function aiStatusShort(q: EventRow) {
           : 'Предложение ИИ'
 }
 
+/** Подпись статуса разбора остановки. */
 function reviewTitle(s: string) {
   return s === 'confirmed'
     ? 'Подтверждено'
@@ -232,6 +260,10 @@ function reviewTitle(s: string) {
         : 'На проверке'
 }
 
+/**
+ * Разбор одной остановки: лента состояний вокруг неё, доказательства, анализ ИИ и решение мастера.
+ * Монтируется заново на каждое событие (`key`), чтобы черновик решения не перетекал между событиями.
+ */
 function EventDetailView({
   e,
   org,
@@ -251,9 +283,10 @@ function EventDetailView({
   const [askError, setAskError] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
 
-  const windowStart = new Date(new Date(e.start).getTime() - 40 * 60_000).toISOString()
-  const windowEnd = new Date(new Date(e.end).getTime() + 50 * 60_000).toISOString()
+  const windowStart = new Date(new Date(e.start).getTime() - WINDOW_BEFORE_MS).toISOString()
+  const windowEnd = new Date(new Date(e.end).getTime() + WINDOW_AFTER_MS).toISOString()
 
+  /** Исходная строка CSV для записи-доказательства («Открыть в источнике»). */
   async function openRaw(recordId: string, schema: string) {
     setRaw({ ev: recordId })
     try {
@@ -266,6 +299,7 @@ function EventDetailView({
     }
   }
 
+  /** Запускает анализ ИИ; дальше ход анализа подхватывает опрос в `EventsPage`. */
   async function ask() {
     setAsking(true)
     setAskError(null)
@@ -367,6 +401,10 @@ function EventDetailView({
   )
 }
 
+/**
+ * Блок «Анализ ИИ»: не выполнялся / выполняется / ошибка / предложение. Ошибка модели не блокирует
+ * ручное решение мастера. Кнопка запроса — только при праве `ask_ai`.
+ */
 function AiBlock({
   e,
   asking,
@@ -442,6 +480,18 @@ function AiBlock({
   )
 }
 
+/**
+ * Решение мастера о причине остановки.
+ *
+ * - Без права `decide` — только просмотр сохранённого решения.
+ * - Если ИИ предложил категорию, она предвыбрана: «Подтвердить» сохраняет её, «Изменить причину»
+ *   переводит фокус в выбор. Комментарий появляется, когда выбор отличается от предложения или решения.
+ * - `expected_version` — оптимистичная блокировка: если событие успели изменить (новое решение,
+ *   новые свидетельства), сервер отвечает 409 и предлагается «Обновить данные».
+ * - `Idempotency-Key` создаётся один раз на попытку сохранения и переиспользуется при повторе после
+ *   сетевой ошибки, чтобы двойная отправка не создала две ревизии. После успеха или 409 ключ
+ *   сбрасывается: следующее сохранение — уже другое намерение.
+ */
 function DecisionBlock({
   e,
   org,
@@ -467,6 +517,7 @@ function DecisionBlock({
   const idemKey = useRef<string | null>(null)
   const radios = useRef<HTMLDivElement>(null)
 
+  // предложение ИИ может прийти позже монтирования (анализ закончился) — тогда предвыбираем его
   useEffect(() => {
     if (!current && choice === null && suggested) setChoice(suggested)
   }, [suggested, current, choice])

@@ -1,3 +1,12 @@
+/**
+ * Типы ответов API (ADR-0012: типизированный контракт, strict TypeScript).
+ *
+ * Описаны только поля, которые читает интерфейс. Правило для всех чисел: `null` — «неизвестно»
+ * (нет связи, неполная сводка качества, смена идёт), а не ноль; показывать его как «—».
+ * Время — строки ISO 8601 со смещением, форматируются в `shared/format.ts`.
+ */
+
+/** `GET /api/v1/me` — пользователь и его назначения (роль + область) по организациям. */
 export interface Me {
   user: { username: string; display_name: string }
   organizations: {
@@ -7,6 +16,11 @@ export interface Me {
   }[]
 }
 
+/**
+ * `GET /organizations/{org}/capabilities` — разрешения текущего пользователя.
+ * Только для отображения меню и кнопок: решение всё равно принимает сервер (ADR-0007).
+ * `any` — есть ли разрешение хоть на одном станке, `machines` — на каких именно.
+ */
 export interface Capabilities {
   organization: { slug: string; title: string }
   roles: string[]
@@ -14,6 +28,7 @@ export interface Capabilities {
   sources: { slug: string; title: string; kind: string }[]
 }
 
+/** Строка списка смен (`GET /shifts`). */
 export interface ShiftSummary {
   id: string
   external_id: string
@@ -33,6 +48,7 @@ export interface ShiftSummary {
   pending_events: number
 }
 
+/** Показатели за прошедшую часть идущей смены; брак и OEE до конца смены неизвестны. */
 export interface LiveMetrics {
   as_of: string
   planned_elapsed_seconds: number
@@ -46,6 +62,10 @@ export interface LiveMetrics {
   progress: number | null
 }
 
+/**
+ * Показатели смены, рассчитанные сервером (`backend/app/metrics.py`); интерфейс их не пересчитывает.
+ * При `complete = false` итоговые OEE, выполнение и `losses` равны `null`.
+ */
 export interface Metrics {
   complete: boolean
   open: boolean
@@ -82,6 +102,10 @@ export interface Metrics {
   } | null
 }
 
+/**
+ * Эпизод замедления: непрерывная серия циклов дольше идеального более чем на 10 % (`backend/app/metrics.py`).
+ * Серия рвётся на любом разрыве между циклами, поэтому потери замедления не дублируют остановки.
+ */
 export interface Episode {
   index: number
   start: string
@@ -97,6 +121,7 @@ export interface Episode {
   evidence_ids: string[]
 }
 
+/** Интервал состояния станка (RUN / STOP / BREAK / NO_SIGNAL); `open` — интервал ещё не закрыт. */
 export interface StateRow {
   record_id: string
   start: string
@@ -105,6 +130,7 @@ export interface StateRow {
   open?: boolean
 }
 
+/** Оценка причины остановки моделью ИИ. Это предложение, а не решение; `stale` — свидетельства изменились. */
 export interface Assessment {
   id: string
   status: 'running' | 'proposed' | 'needs_clarification' | 'insufficient_evidence' | 'error'
@@ -123,6 +149,7 @@ export interface Assessment {
   stale: boolean
 }
 
+/** Решение мастера о причине остановки; каждая правка — новая ревизия. */
 export interface Decision {
   id: string
   revision: number
@@ -160,6 +187,10 @@ export interface Evidence {
   text: string
 }
 
+/**
+ * Остановка с доказательствами (экран 03). `version` — для оптимистичной блокировки при сохранении
+ * решения; `permissions` — что можно этому пользователю на этом станке.
+ */
 export interface EventDetail extends EventRow {
   source: string
   product: string
@@ -171,6 +202,7 @@ export interface EventDetail extends EventRow {
   permissions: { decide: boolean; ask_ai: boolean; raw_read: boolean }
 }
 
+/** `GET /shifts/{id}/analysis` — всё для обзора смены (экран 01): контекст, показатели, циклы, состояния, события. */
 export interface Analysis {
   context: {
     organization: string
@@ -198,6 +230,7 @@ export interface Analysis {
   permissions: { decide: boolean; ask_ai: boolean; raw_read: boolean }
 }
 
+/** Исходная строка CSV, из которой получена запись («Открыть в источнике»). */
 export interface RawRecord {
   schema: string
   record_key: string
@@ -207,6 +240,10 @@ export interface RawRecord {
   batch_id: string
 }
 
+/**
+ * Прогон эмулятора: `replay` — воспроизведение одной исторической смены, `scenario` — синтетический
+ * сценарий на несколько дней. Время `virtual_*` — виртуальные часы прогона.
+ */
 export interface RunInfo {
   id: string
   status: 'running' | 'paused' | 'completed' | 'failed'
@@ -240,6 +277,7 @@ export interface RunInfo {
   }
 }
 
+/** Условия сценария, которые проверяет сервер перед запуском. */
 export interface ScenarioSpec {
   name: string
   machine_id: string
@@ -273,6 +311,7 @@ export interface ScenarioInfo {
   next_shift: { shift: string; start: string; end: string } | null
 }
 
+/** Черновик сценария (экран 05); `revision` — для оптимистичной блокировки при сохранении. */
 export interface Draft {
   id: string
   description: string
@@ -290,6 +329,7 @@ export interface Draft {
   versions: { id: string; version: number; created_at: string }[]
 }
 
+/** Проверка прогноза по факту; `deferred` — целевая смена с неполными данными, сравнивать не с чем. */
 export interface ForecastEval {
   status: 'evaluated' | 'deferred'
   actual_good: number | null
@@ -299,6 +339,7 @@ export interface ForecastEval {
   evaluated_at: string
 }
 
+/** Выпущенный прогноз годных на одну смену вперёд; после выпуска не меняется. */
 export interface ForecastInfo {
   id: string
   run_id: string
@@ -324,6 +365,7 @@ export interface ForecastInfo {
   evaluation: ForecastEval | null
 }
 
+/** Наблюдения и прогнозы прогона на момент `as_of` (экраны 06, 07). */
 export interface ForecastView {
   as_of: string
   observations: {

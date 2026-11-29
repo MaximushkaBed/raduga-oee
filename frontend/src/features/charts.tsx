@@ -1,15 +1,46 @@
+/**
+ * Графики смены на SVG (ADR-0012): длительность циклов, лента состояний, накопленный выпуск.
+ *
+ * Используются на экранах 01 (обзор смены), 03 (окно вокруг остановки), 04 (замедление) и в живом
+ * эмуляторе. Библиотеку графиков не берём намеренно: нужны честные разрывы линии там, где циклов нет
+ * (STOP, BREAK, NO_SIGNAL), штриховка «нет связи» и кликабельные полосы эпизодов.
+ *
+ * Все графики рисуются в координатах viewBox фиксированной ширины и масштабируются CSS по ширине
+ * контейнера. Время по оси X — миллисекунды эпохи, подписи — местное время Алматы (`shared/format`).
+ */
 import { useId, useMemo } from 'react'
 import type { Analysis, Episode, StateRow } from '../shared/types'
 import { int, ms, range, STATE_TITLES, time, timeSec } from '../shared/format'
 
+/** Ширина viewBox всех графиков смены; высота у каждого своя. */
 const W = 820
+const HOUR_MS = 3_600_000
+/** Шаг подписей оси времени для полной смены. */
+const HOUR_TICK_STEP_MS = 2 * HOUR_MS
+/** Окно короче этого (экраны 03, 04) подписывается с секундами пятью равными делениями. */
+const SHORT_WINDOW_MS = 3 * HOUR_MS
+/**
+ * Допуск стыка циклов: если следующий цикл начался позже конца предыдущего больше чем на секунду,
+ * между ними был разрыв (остановка, перерыв, нет связи) и линия прерывается. Тот же допуск 1 с —
+ * у сервера при поиске эпизодов (`CONTIGUITY_TOLERANCE_S` в `backend/app/metrics.py`).
+ */
+const CYCLE_GAP_TOLERANCE_MS = 1000
+/** Нижняя граница оси Y — 75 % идеального цикла, чтобы линия идеала не лежала на оси. */
+const CYCLE_Y_FLOOR = 0.75
+/** Запас сверху над самым долгим циклом. */
+const CYCLE_Y_HEADROOM = 1.15
+/** Запас сверху над заданием или выпуском на графике «Выпуск». */
+const OUTPUT_Y_HEADROOM = 1.08
+/** Зазор между соседними интервалами ленты состояний, px viewBox: границы видны и без цвета. */
+const STATE_GAP = 1.5
 
+/**
+ * Подписи каждые 2 ч, начиная с первого целого часа не раньше начала. Пояс Алматы — целый час от UTC,
+ * поэтому целый час UTC совпадает с целым местным часом: 08:00, 10:00 … 16:00.
+ */
 function hourTicks(start: number, end: number) {
   const out: number[] = []
-  // от начала смены с шагом 2 ч: 08:00, 10:00 … 16:00 по местному времени
-  const step = 2 * 3600_000
-  const hour = 3600_000
-  for (let t = Math.ceil(start / hour) * hour; t <= end; t += step) out.push(t)
+  for (let t = Math.ceil(start / HOUR_MS) * HOUR_MS; t <= end; t += HOUR_TICK_STEP_MS) out.push(t)
   return out
 }
 
@@ -18,6 +49,7 @@ function windowTicks(start: number, end: number) {
   return [0, 1, 2, 3, 4].map((i) => start + ((end - start) * i) / 4)
 }
 
+/** Цикл в том виде, как его передаёт контроллер: время завершения и длительность. */
 export interface CycleRow {
   no: number
   end: string
@@ -26,16 +58,22 @@ export interface CycleRow {
 }
 
 export interface CyclesChartProps {
+  /** Границы окна по оси X (ISO): вся смена или окно вокруг эпизода. */
   start: string
   end: string
   cycles: CycleRow[]
+  /** Идеальный цикл, с — горизонтальная линия-норматив. */
   ideal: number
+  /** Эпизоды замедления — янтарные полосы; их средние длительности попадают в подписи оси Y. */
   episodes: Pick<Episode, 'index' | 'start' | 'end' | 'avg_duration_s'>[]
   selected?: number | null
+  /** Если задан, полосы эпизодов становятся кнопками (мышь, Enter, пробел). */
   onSelect?: (index: number) => void
+  /** Подпись для экранных чтецов. */
   label: string
 }
 
+/** Пропсы графика циклов для целой смены из ответа `/shifts/{id}/analysis`. */
 export const shiftChartProps = (a: Analysis): CyclesChartProps => ({
   start: a.context.start,
   end: a.context.end,
@@ -45,7 +83,11 @@ export const shiftChartProps = (a: Analysis): CyclesChartProps => ({
   label: `Длительность циклов смены ${a.context.shift}`,
 })
 
-/** Длительность циклов по времени их завершения. Линия рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL). */
+/**
+ * Длительность циклов по времени. Каждый цикл — горизонтальная ступенька от начала до завершения на
+ * высоте своей длительности. Линия рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL): соединять
+ * точки через остановку значило бы нарисовать работу, которой не было.
+ */
 export function CyclesChart({
   start,
   end,
@@ -60,49 +102,55 @@ export function CyclesChart({
   const pad = { l: 44, r: 12, t: 12, b: 26 }
   const x0 = ms(start)
   const x1 = ms(end)
-  const short = x1 - x0 <= 3 * 3600_000
+  const short = x1 - x0 <= SHORT_WINDOW_MS
   const maxDur = Math.max(ideal, ...cycles.map((c) => c.duration_s))
-  const yMin = ideal * 0.75
-  const yMax = maxDur * 1.15
+  const yMin = ideal * CYCLE_Y_FLOOR
+  const yMax = maxDur * CYCLE_Y_HEADROOM
+  // время → x; значения за пределами окна прижимаются к краю, чтобы полосы и ступеньки не вылезали за ось
   const sx = (t: number) => pad.l + ((Math.min(Math.max(t, x0), x1) - x0) / (x1 - x0)) * (W - pad.l - pad.r)
+  // секунды → y; ось SVG направлена вниз, поэтому 1 − доля
   const sy = (v: number) => pad.t + (1 - (v - yMin) / (yMax - yMin)) * (H - pad.t - pad.b)
 
   const path = useMemo(() => {
     let d = ''
     let prevEnd: number | null = null
     for (const c of cycles) {
-      const e = ms(c.end)
-      const s0 = e - c.duration_s * 1000
-      if (e < x0 || s0 > x1) continue
-      const gap = prevEnd === null || Math.abs(s0 - prevEnd) > 1000
-      // ступенька: цикл занимает отрезок [начало, завершение] на своей длительности
-      d += `${gap ? 'M' : 'L'}${sx(s0).toFixed(1)},${sy(c.duration_s).toFixed(1)}L${sx(e).toFixed(1)},${sy(c.duration_s).toFixed(1)}`
-      prevEnd = e
+      const cycleEnd = ms(c.end)
+      // контроллер сообщает только завершение; начало = завершение − длительность
+      const cycleStart = cycleEnd - c.duration_s * 1000
+      if (cycleEnd < x0 || cycleStart > x1) continue
+      const gap = prevEnd === null || Math.abs(cycleStart - prevEnd) > CYCLE_GAP_TOLERANCE_MS
+      // M начинает новый отрезок (разрыв), L продолжает линию от конца предыдущего цикла
+      d += `${gap ? 'M' : 'L'}${sx(cycleStart).toFixed(1)},${sy(c.duration_s).toFixed(1)}L${sx(cycleEnd).toFixed(1)},${sy(c.duration_s).toFixed(1)}`
+      prevEnd = cycleEnd
     }
     return d
+    // sx и sy зависят только от start, end, ideal и cycles
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cycles, start, end, ideal])
 
-  const yTicks = Array.from(new Set([ideal, ...episodes.map((e) => Math.round(e.avg_duration_s))])).sort(
+  // на оси Y только значимые уровни: идеал и средние длительности эпизодов («30 с», «40 с»)
+  const yTicks = Array.from(new Set([ideal, ...episodes.map((ep) => Math.round(ep.avg_duration_s))])).sort(
     (p, q) => p - q,
   )
   const xTicks = short ? windowTicks(x0, x1) : hourTicks(x0, x1)
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`${label}, идеальный цикл ${ideal} с`}>
-      {episodes.map((e) => (
+      {episodes.map((ep) => (
         <rect
-          key={e.index}
-          className={`episode-band${selected === e.index ? ' selected' : ''}${onSelect ? '' : ' static'}`}
-          x={sx(ms(e.start))}
+          key={ep.index}
+          className={`episode-band${selected === ep.index ? ' selected' : ''}${onSelect ? '' : ' static'}`}
+          x={sx(ms(ep.start))}
           y={pad.t}
-          width={Math.max(2, sx(ms(e.end)) - sx(ms(e.start)))}
+          // минимум 2 px, чтобы короткий эпизод оставался видимым и кликабельным
+          width={Math.max(2, sx(ms(ep.end)) - sx(ms(ep.start)))}
           height={H - pad.t - pad.b}
-          onClick={onSelect ? () => onSelect(e.index) : undefined}
+          onClick={onSelect ? () => onSelect(ep.index) : undefined}
           tabIndex={onSelect ? 0 : undefined}
           role={onSelect ? 'button' : undefined}
-          aria-label={onSelect ? `Замедление ${e.index}: ${range(e.start, e.end)}` : undefined}
-          onKeyDown={onSelect ? (ev) => (ev.key === 'Enter' || ev.key === ' ') && onSelect(e.index) : undefined}
+          aria-label={onSelect ? `Замедление ${ep.index}: ${range(ep.start, ep.end)}` : undefined}
+          onKeyDown={onSelect ? (ev) => (ev.key === 'Enter' || ev.key === ' ') && onSelect(ep.index) : undefined}
         />
       ))}
       <line x1={pad.l} x2={pad.l} y1={pad.t} y2={H - pad.b} className="axis" />
@@ -122,6 +170,7 @@ export function CyclesChart({
           key={t}
           x={sx(t)}
           y={H - 6}
+          // крайние подписи короткого окна выравниваются внутрь, иначе обрезаются краем viewBox
           textAnchor={short && i === 0 ? 'start' : short && i === xTicks.length - 1 ? 'end' : 'middle'}
           className="tick"
         >
@@ -139,7 +188,13 @@ const STATE_CLASS: Record<string, string> = {
   NO_SIGNAL: 'st-unknown',
 }
 
-/** Лента состояний. Неизвестность (нет связи) отличается штриховкой и подписью, а не только цветом. */
+/**
+ * Лента состояний. Неизвестность (нет связи) отличается штриховкой и подписью, а не только цветом —
+ * это требование доступности и ТЗ («нет связи» ≠ простой).
+ *
+ * @param highlight `record_id` интервала, который нужно выделить (остановка на экране 03).
+ * @param showTimes подписать время на границах интервалов.
+ */
 export function StateBar({
   states,
   start,
@@ -155,6 +210,7 @@ export function StateBar({
   showTimes?: boolean
   height?: number
 }) {
+  // id штриховки уникален для каждого экземпляра: на странице бывает несколько лент; «:» из useId недопустим в url(#…)
   const pid = useId().replace(/:/g, '')
   const x0 = ms(start)
   const x1 = ms(end)
@@ -170,8 +226,8 @@ export function StateBar({
         </pattern>
       </defs>
       {visible.map((s) => {
-        const xa = sx(ms(s.start)) + 1.5
-        const xb = sx(ms(s.end)) - 1.5
+        const xa = sx(ms(s.start)) + STATE_GAP
+        const xb = sx(ms(s.end)) - STATE_GAP
         return (
           <rect
             key={s.record_id}
@@ -188,6 +244,7 @@ export function StateBar({
         )
       })}
       {showTimes &&
+        // общие границы соседних интервалов подписываются один раз
         Array.from(new Set(visible.flatMap((s) => [s.start, s.end])))
           .filter((t) => ms(t) >= x0 && ms(t) <= x1)
           .map((t, i, arr) => (
@@ -205,6 +262,7 @@ export function StateBar({
   )
 }
 
+/** Легенда ленты состояний; «Нет связи» показывается, только если такие интервалы есть. */
 export function StateLegend({ withUnknown }: { withUnknown: boolean }) {
   return (
     <div className="legend">
@@ -226,7 +284,10 @@ export function StateLegend({ withUnknown }: { withUnknown: boolean }) {
   )
 }
 
-/** Накопленный произведённый объём по циклам и задание по годным. */
+/**
+ * Накопленный произведённый объём по циклам и задание по годным (вкладка «Выпуск» экрана 01).
+ * Линия включает брак: брак известен только из сводки качества и по циклам не распределяется.
+ */
 export function OutputChart({ a }: { a: Analysis }) {
   const H = 210
   const pad = { l: 52, r: 12, t: 12, b: 26 }
@@ -234,9 +295,11 @@ export function OutputChart({ a }: { a: Analysis }) {
   const x1 = ms(a.context.end)
   const target = a.metrics.target_good
   const total = a.cycles.reduce((s, c) => s + c.produced, 0)
-  const yMax = Math.max(target, total) * 1.08
+  const yMax = Math.max(target, total) * OUTPUT_Y_HEADROOM
   const sx = (t: number) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r)
   const sy = (v: number) => pad.t + (1 - v / yMax) * (H - pad.t - pad.b)
+  // середина оси Y, округлённая до сотен, — вторая подпись рядом с нулём
+  const midTick = Math.round(yMax / 2 / 100) * 100
   let acc = 0
   let d = `M${sx(x0)},${sy(0)}`
   for (const c of a.cycles) {
@@ -251,7 +314,7 @@ export function OutputChart({ a }: { a: Analysis }) {
       <text x={pad.l + 6} y={sy(target) - 6} className="tick">
         Задание · {int(target)} годных
       </text>
-      {[0, Math.round(yMax / 2 / 100) * 100].map((v) => (
+      {[0, midTick].map((v) => (
         <text key={v} x={pad.l - 8} y={sy(v) + 4} textAnchor="end" className="tick">
           {int(v)}
         </text>

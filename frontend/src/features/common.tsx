@@ -1,5 +1,7 @@
+/** Общие состояния экранов: загрузка, ошибка, пусто. */
 import type { ApiError } from '../shared/api'
 
+/** Индикатор загрузки; `role="status"` — чтобы экранный чтец его объявил. */
 export function Loading() {
   return (
     <div className="state-box" role="status">
@@ -8,6 +10,10 @@ export function Loading() {
   )
 }
 
+/**
+ * Ошибка запроса. Для 404 и 403 текст общий: сервер намеренно отвечает одинаковым 404 и для чужой
+ * организации, и для объекта вне области (ADR-0007), поэтому интерфейс не уточняет, «существует ли» объект.
+ */
 export function ErrorBox({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
   const text =
     error.status === 404
@@ -27,6 +33,7 @@ export function ErrorBox({ error, onRetry }: { error: ApiError; onRetry?: () => 
   )
 }
 
+/** Пустое состояние с заголовком и пояснением, что делать дальше. */
 export function Empty({ title, text }: { title: string; text: string }) {
   return (
     <div className="state-box">

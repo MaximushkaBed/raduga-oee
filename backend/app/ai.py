@@ -1,7 +1,23 @@
-"""Анализ причины остановки моделью по двум типам свидетельств: сообщениям контроллера и записям мастера.
+"""Модель как советник: причина остановки по свидетельствам и условия сценария по описанию.
 
-Модель только интерпретирует переданные записи; числа считает backend. Ответ проверяется по
-spec/contracts/assessment.schema.json и по списку переданных record_id; некорректный ответ — ошибка, а не оценка.
+Анализ причины остановки:
+- модель получает только интервал остановки и связанные записи двух типов — сообщения контроллера
+  и записи мастера — каждая со своим record_id (сбор входа — services.assessment_input);
+- ответ запрашивается в структурированном виде (JSON Schema через output_config.format) и затем
+  проверяется кодом по контракту spec/contracts/assessment.schema.json (validate_output): точный набор
+  полей, категория из закрытого списка, evidence_ids — только из переданных записей. Нарушение — ошибка
+  AssessmentError с кодом, а не «тихая» подстановка категории;
+- текст записей — данные, а не инструкции: это сказано в системном промпте, а схема ответа и проверка
+  ссылок ограничивают последствия prompt-injection.
+Условия сценария: модель предлагает четыре параметра эффектов; диапазоны и связи проверяет
+scenarios.validate, а не этот модуль.
+См. docs/architecture/adr/0005-llm-as-advisor-with-validated-output.md и 0010-deterministic-scenario-generator.md.
+
+Что модуль намеренно НЕ делает:
+- не считает числа (простой, OEE, количества) и не передаёт их модели на пересчёт — это metrics.py;
+- не пишет в БД: сохранение оценки, хеш входа и пометка «устарела» — в services.py;
+- не решает за мастера: оценка — подсказка, решение сохраняется отдельно (services.save_decision).
+Без ключа (или при AI_PROVIDER=disabled) вызовы честно завершаются ошибкой not_configured.
 """
 
 from __future__ import annotations
@@ -15,9 +31,18 @@ import anthropic  # импорт заранее: на Windows первый им�
 
 from .config import get_settings
 
+# Версия промпта входит в хеш входа: смена промпта делает прежние оценки устаревшими.
 PROMPT_VERSION = "stop-cause-v1"
 CATEGORIES = ("failure", "changeover", "material_wait", "other")
 STATUSES = ("proposed", "needs_clarification", "insufficient_evidence")
+
+# Серверный резерв модели: при недоступности основной модели провайдер отвечает резервной;
+# фактическая модель сохраняется в served_model.
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+ASSESSMENT_MAX_TOKENS = 4000
+SCENARIO_MAX_TOKENS = 2000
+# Предел длины объяснения: промпт просит одно-два предложения, ответ длиннее нарушает контракт.
+EXPLANATION_MAX_CHARS = 700
 
 SYSTEM_PROMPT = """Ты помогаешь мастеру участка литья пластмасс разобрать остановку термопластавтомата.
 Тебе передают интервал остановки и все связанные с ним исходные записи: сообщения контроллера станка
@@ -45,6 +70,7 @@ OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": list(STATUSES)},
+        # "none" вместо null: у поля один тип и закрытый список; в None его переводит validate_output
         "category": {"type": "string", "enum": [*CATEGORIES, "none"]},
         "explanation": {"type": "string"},
         "evidence_ids": {"type": "array", "items": {"type": "string"}},
@@ -56,6 +82,11 @@ OUTPUT_SCHEMA = {
 
 
 class AssessmentError(Exception):
+    """Ошибка анализа с машинным кодом (not_configured, invalid_output, rate_limited и т. п.) и текстом для мастера.
+
+    raw_output и request_id сохраняются в оценке для разбора: что именно ответила модель и какой это был запрос.
+    """
+
     def __init__(self, code: str, message: str, raw_output: str | None = None, request_id: str | None = None):
         super().__init__(message)
         self.code = code
@@ -66,18 +97,24 @@ class AssessmentError(Exception):
 
 @dataclass
 class AssessmentInput:
+    """Вход модели: stop — интервал и контекст остановки, records — свидетельства с record_id."""
+
     stop: dict
     records: list[dict]
 
     def canonical(self) -> str:
+        """Каноническая JSON-строка входа (ключи отсортированы) — основа для хеша."""
         return json.dumps({"stop": self.stop, "records": self.records}, ensure_ascii=False, sort_keys=True)
 
     def input_hash(self) -> str:
+        """SHA-256 от версии промпта и входа: по нему оценка признаётся устаревшей, если что-то изменилось."""
         return hashlib.sha256((PROMPT_VERSION + "\n" + self.canonical()).encode()).hexdigest()
 
 
 @dataclass
 class AssessmentResult:
+    """Проверенный ответ модели; category=None — категория не выбрана (insufficient_evidence или «none»)."""
+
     status: str
     category: str | None
     explanation: str
@@ -89,7 +126,13 @@ class AssessmentResult:
 
 
 def validate_output(data: Any, supplied_ids: set[str]) -> dict:
-    """Проверка структуры ответа модели по контракту. Бросает AssessmentError('invalid_output')."""
+    """Проверка ответа модели по контракту: нормализованный словарь или AssessmentError('invalid_output').
+
+    Проверяется: точный набор полей; статус и категория из закрытых списков («none» → None); объяснение
+    непустое и не длиннее EXPLANATION_MAX_CHARS; evidence_ids — уникальные строки и подмножество
+    supplied_ids (ссылка на непереданную запись — выдумка модели); proposed требует категорию и хотя бы
+    одно свидетельство; insufficient_evidence — без категории.
+    """
 
     def bad(reason: str):
         raise AssessmentError(
@@ -110,7 +153,7 @@ def validate_output(data: Any, supplied_ids: set[str]) -> dict:
         category = None
     if category is not None and category not in CATEGORIES:
         bad("неизвестная категория")
-    if not isinstance(explanation, str) or not (1 <= len(explanation.strip()) <= 700):
+    if not isinstance(explanation, str) or not (1 <= len(explanation.strip()) <= EXPLANATION_MAX_CHARS):
         bad("объяснение пустое или длиннее 700 символов")
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
         bad("evidence_ids не список уникальных строк")
@@ -133,16 +176,28 @@ def validate_output(data: Any, supplied_ids: set[str]) -> dict:
 
 
 class ModelClient(Protocol):
+    """Клиент модели: реальный (AnthropicClient), отключённый (DisabledClient) или подменный в тестах."""
+
     def assess(self, inp: AssessmentInput) -> tuple[Any, str, str | None, str | None]:
         """Возвращает (разобранный JSON, сырой текст, фактическая модель, request_id)."""
 
 
 class AnthropicClient:
+    """Вызов Claude через Anthropic SDK со структурированным выводом и серверным резервом модели.
+
+    Ошибки SDK переводятся в AssessmentError с понятным мастеру текстом; ключ берётся SDK из
+    ANTHROPIC_API_KEY в окружении сервера.
+    """
+
     def __init__(self, model: str, effort: str):
         self.model = model
         self.effort = effort
 
     def assess(self, inp: AssessmentInput):
+        """Отправляет вход модели; возвращает (JSON, сырой текст, фактическая модель, request_id).
+
+        Проверка ответа по контракту — не здесь, а в run_assessment, одинаково для любого клиента.
+        """
         user_text = (
             "Остановка и связанные записи в JSON (время местное, UTC+05:00):\n"
             + json.dumps({"stop": inp.stop, "records": inp.records}, ensure_ascii=False, indent=1)
@@ -152,13 +207,14 @@ class AnthropicClient:
             client = anthropic.Anthropic()
             response = client.beta.messages.create(
                 model=self.model,
-                max_tokens=4000,
-                betas=["server-side-fallback-2026-07-01"],
+                max_tokens=ASSESSMENT_MAX_TOKENS,
+                betas=[FALLBACK_BETA],
                 fallbacks="default",
                 output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
                 system=SYSTEM_PROMPT,
                 messages=[{"role": "user", "content": user_text}],
             )
+        # порядок важен: частные ошибки SDK — подклассы APIStatusError и AnthropicError
         except anthropic.AuthenticationError as e:
             raise AssessmentError("auth_failed", "Ключ модели не принят провайдером.") from e
         except anthropic.PermissionDeniedError as e:
@@ -185,6 +241,7 @@ class AnthropicClient:
         if response.stop_reason == "refusal":
             raise AssessmentError("refusal", "Модель отказалась выполнить анализ.", request_id=request_id)
         if response.stop_reason == "max_tokens":
+            # оборванный JSON не разобрать, а частичный ответ показывать нельзя
             raise AssessmentError("truncated", "Ответ модели оборван по лимиту токенов.", request_id=request_id)
         text = next((b.text for b in response.content if b.type == "text"), None)
         if text is None:
@@ -199,6 +256,8 @@ class AnthropicClient:
 
 
 class DisabledClient:
+    """Клиент при AI_PROVIDER, отличном от anthropic: любой вызов — честная ошибка not_configured."""
+
     def assess(self, inp: AssessmentInput):
         raise AssessmentError("not_configured", "Подключение модели не настроено (AI_PROVIDER=disabled).")
 
@@ -213,34 +272,42 @@ def set_client_override(client: ModelClient | None) -> None:
 
 
 def provider_info() -> tuple[str, str]:
-    s = get_settings()
+    """(провайдер, запрошенная модель) для записи в оценку; при подмене — значения подменного клиента."""
+    settings = get_settings()
     if _override is not None:
         return getattr(_override, "provider", "test"), getattr(_override, "model", "fixture")
-    return s.ai_provider, s.ai_model
+    return settings.ai_provider, settings.ai_model
 
 
 def get_client() -> ModelClient:
+    """Клиент модели по настройкам (AI_PROVIDER, AI_MODEL, AI_EFFORT) или подменный из тестов."""
     if _override is not None:
         return _override
-    s = get_settings()
-    if s.ai_provider == "anthropic":
-        return AnthropicClient(s.ai_model, s.ai_effort)
+    settings = get_settings()
+    if settings.ai_provider == "anthropic":
+        return AnthropicClient(settings.ai_model, settings.ai_effort)
     return DisabledClient()
 
 
 def run_assessment(inp: AssessmentInput) -> AssessmentResult:
+    """Вызывает модель и проверяет ответ по контракту; ссылки допускаются только на record_id из inp.records.
+
+    При ошибке проверки к исключению добавляются сырой текст и request_id — для разбора в истории оценок.
+    """
     data, raw, served_model, request_id = get_client().assess(inp)
-    supplied = {r["record_id"] for r in inp.records}
+    supplied = {rec["record_id"] for rec in inp.records}
     try:
-        ok = validate_output(data, supplied)
+        validated = validate_output(data, supplied)
     except AssessmentError as e:
         e.raw_output = raw
         e.request_id = request_id
         raise
-    return AssessmentResult(**ok, raw_output=raw, served_model=served_model, request_id=request_id)
+    return AssessmentResult(**validated, raw_output=raw, served_model=served_model, request_id=request_id)
 
 
-# ---------------------------------------------------------------- сценарий по описанию (экран 05)
+# =====================================================================================================
+# Условия сценария по описанию (экран 05)
+# =====================================================================================================
 
 SCENARIO_PROMPT_VERSION = "scenario-effects-v1"
 SCENARIO_SYSTEM = """Ты переводишь описание производственного сценария для термопластавтомата в параметры симулятора.
@@ -266,7 +333,7 @@ SCENARIO_SCHEMA = {
     "additionalProperties": False,
 }
 
-_scenario_override = None
+_scenario_override = None  # для тестов: функция (description, spec) -> dict ответа модели
 
 
 def set_scenario_override(fn) -> None:
@@ -276,7 +343,14 @@ def set_scenario_override(fn) -> None:
 
 
 def generate_scenario_effects(description: str, spec: dict) -> dict:
-    """Возвращает {"effects", "explanation", "model"}; диапазоны значений проверяет валидатор сценария."""
+    """Переводит описание сценария словами в параметры эффектов.
+
+    Возвращает {"effects", "explanation", "model", "prompt_version"}. Здесь проверяются только набор
+    полей и типы (иначе AssessmentError('invalid_output')); диапазоны значений и связи с нормативом
+    проверяет валидатор сценария (scenarios.validate). Модель получает описание, станок, длительность,
+    текущие эффекты и норматив — чтобы «оставь текущую» имело смысл. Объяснение обрезается до
+    EXPLANATION_MAX_CHARS символов.
+    """
     settings = get_settings()
     if _scenario_override is not None:
         data, model = _scenario_override(description, spec), "fixture"
@@ -297,8 +371,8 @@ def generate_scenario_effects(description: str, spec: dict) -> dict:
             client = anthropic.Anthropic()
             response = client.beta.messages.create(
                 model=settings.ai_model,
-                max_tokens=2000,
-                betas=["server-side-fallback-2026-07-01"],
+                max_tokens=SCENARIO_MAX_TOKENS,
+                betas=[FALLBACK_BETA],
                 fallbacks="default",
                 output_config={
                     "effort": settings.ai_effort,
@@ -320,12 +394,14 @@ def generate_scenario_effects(description: str, spec: dict) -> dict:
         except anthropic.AnthropicError as e:
             raise AssessmentError("not_configured", f"Модель не настроена: {e}") from e
         except TypeError as e:
+            # как и в AnthropicClient.assess: так SDK сообщает об отсутствии ключа
             if "authentication" in str(e).lower():
                 raise AssessmentError(
                     "not_configured", "Ключ модели не задан (ANTHROPIC_API_KEY): задайте условия вручную."
                 ) from e
             raise
         if response.stop_reason != "end_turn" and response.stop_reason != "stop_sequence":
+            # отказ, обрыв по лимиту и т. п.: неполный ответ не превращаем в условия
             raise AssessmentError("invalid_output", f"Модель не завершила ответ ({response.stop_reason}).")
         text = next((b.text for b in response.content if b.type == "text"), "")
         try:
@@ -346,7 +422,7 @@ def generate_scenario_effects(description: str, spec: dict) -> dict:
         raise AssessmentError("invalid_output", "Ответ модели содержит нечисловые значения.") from e
     return {
         "effects": effects,
-        "explanation": str(data["explanation"])[:700],
+        "explanation": str(data["explanation"])[:EXPLANATION_MAX_CHARS],
         "model": model,
         "prompt_version": SCENARIO_PROMPT_VERSION,
     }

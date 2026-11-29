@@ -1,3 +1,12 @@
+/**
+ * Прогноз: `/forecasts` — список прогнозов всех доступных прогонов, `/forecasts/:forecastId` — экран 07.
+ * Данные: `GET /forecasts`, `GET /forecasts/{id}` (прогноз, прогон и вид прогноза прогона).
+ *
+ * Правила экрана:
+ * - выпущенный прогноз не меняется после поступления фактов; проверка — отдельная запись;
+ * - целевая смена с неполными данными — «Проверка отложена», а не ошибка, посчитанная по нулю;
+ * - «Исходные наблюдения» открывают список смен с отсечкой `until` = момент выпуска прогноза.
+ */
 import { Link, useParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession } from '../app/session'
@@ -10,9 +19,10 @@ import { Empty, ErrorBox, Loading } from './common'
 import { ForecastChart, ForecastLegend } from './ForecastChart'
 import { scheduleDays } from './ScenarioRunView'
 
+/** ISO → «ДД.ММ» прямо из строки: сервер отдаёт время уже в местном смещении +05:00. */
 const short = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`
 
-/** /forecasts — прогнозы всех доступных прогонов по сценарию. */
+/** `/forecasts` — прогнозы всех доступных прогонов по сценарию. */
 export function ForecastsPage() {
   const { org } = useSession()
   const { data, error } = useAsync(
@@ -69,6 +79,7 @@ export function ForecastsPage() {
   )
 }
 
+/** Статус проверки прогноза: ожидается / отложен из-за неполных данных / в диапазоне или вне. */
 function statusCell(f: ForecastInfo) {
   if (!f.evaluation)
     return (
@@ -89,6 +100,7 @@ function statusCell(f: ForecastInfo) {
   )
 }
 
+/** Таблица прогнозов прогона; `selected` подсвечивает открытый прогноз. */
 function ForecastTable({ rows, selected }: { rows: ForecastInfo[]; selected?: string }) {
   return (
     <table className="table clickable">
@@ -128,7 +140,7 @@ function ForecastTable({ rows, selected }: { rows: ForecastInfo[]; selected?: st
   )
 }
 
-/** /forecasts/:id — экран 07: выпущенный прогноз, его проверка и все прогнозы прогона. */
+/** `/forecasts/:forecastId` — экран 07: выпущенный прогноз, его проверка и все прогнозы прогона. */
 export function ForecastPage() {
   const { forecastId } = useParams()
   const { org } = useSession()
@@ -150,6 +162,7 @@ export function ForecastPage() {
       </Shell>
     )
   const { forecast: f, run: r, view: v } = data
+  // прогнозы бывают только у прогонов по сценарию, поэтому scenario здесь всегда есть
   const s = r.scenario!
   const ev = f.evaluation
   const checked = v.forecasts.filter((x) => x.evaluation?.status === 'evaluated').length

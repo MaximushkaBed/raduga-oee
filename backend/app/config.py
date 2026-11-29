@@ -1,4 +1,9 @@
-"""Настройки приложения из переменных окружения; файл .env в корне репозитория читается при импорте."""
+"""Настройки приложения из переменных окружения; файл .env в корне репозитория читается при импорте.
+
+Секреты (ключ модели, DEMO_PASSWORD) живут только в окружении или .env, которого нет в репозитории.
+Значения по умолчанию подобраны для локального запуска «с нуля»: SQLite-файл в backend/, собранный
+frontend в frontend/dist. Модуль только читает настройки и не проверяет их смысл.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,11 @@ REPO_DIR = BACKEND_DIR.parent
 
 
 def _load_dotenv() -> None:
-    """Минимальный загрузчик .env: KEY=VALUE, без перезаписи уже заданных переменных."""
+    """Минимальный загрузчик .env: KEY=VALUE, без перезаписи уже заданных переменных.
+
+    Порядок: корень репозитория, затем backend/; побеждает окружение, затем первый файл.
+    Свой загрузчик вместо python-dotenv — чтобы не добавлять зависимость ради двадцати строк.
+    """
     for path in (REPO_DIR / ".env", BACKEND_DIR / ".env"):
         if not path.exists():
             continue
@@ -28,6 +37,8 @@ _load_dotenv()
 
 @dataclass(frozen=True)
 class Settings:
+    """Снимок настроек: БД, провайдер и модель ИИ, срок сессии (дни), cookie, пояс отображения, путь к SPA."""
+
     database_url: str
     ai_provider: str
     ai_model: str
@@ -39,6 +50,7 @@ class Settings:
 
 
 def get_settings() -> Settings:
+    """Читает окружение заново при каждом вызове (тесты меняют его); пустое значение = значение по умолчанию."""
     return Settings(
         database_url=os.environ.get("DATABASE_URL") or f"sqlite:///{(BACKEND_DIR / 'raduga.db').as_posix()}",
         ai_provider=(os.environ.get("AI_PROVIDER") or "anthropic"),

@@ -1,3 +1,17 @@
+/**
+ * Экран 05 «Новый сценарий» — `/scenarios/new[?draft=…]` или с предзаполнением `?machine=&name=&description=`
+ * (переход с экрана 11).
+ * Данные: `GET /machines/{id}/baseline` (норматив станка), `POST /scenario-drafts` + `POST …/generate`
+ * (ИИ составляет условия по описанию), `PATCH /scenario-drafts/{id}` (правка), `POST …/publish`
+ * и `POST /scenarios/{version}/runs` (запуск).
+ *
+ * Правила экрана:
+ * - базовые параметры (цикл, гнёзда, задание) наследуются из действующего норматива станка, а не вводятся;
+ * - ИИ только предлагает условия; если модель недоступна, условия задаются вручную и так и помечаются;
+ * - запуск заблокирован, пока сервер не подтвердил условия (`validation.ok`);
+ * - id черновика хранится в адресе, поэтому перезагрузка не теряет сформированный сценарий;
+ * - станки в списке — те, где у пользователя есть `scenarios.create`; решение всё равно за сервером.
+ */
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -7,6 +21,10 @@ import { IconBack, IconSpark } from '../shared/icons'
 import type { Draft, RunInfo } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 
+/** Скорость прогона сценария, как и при запуске из списка сценариев. */
+const SCENARIO_SPEED = 5000
+
+/** Действующий норматив станка (по последней его смене); `null` — смен станка ещё нет. */
 interface Baseline {
   machine_id: string
   ideal_cycle_s: number | null
@@ -17,6 +35,7 @@ interface Baseline {
   from_date?: string
 }
 
+/** Подписи полей для ошибок проверки условий (сервер возвращает путь поля в спецификации). */
 const FIELD_TITLES: Record<string, string> = {
   'effects.cycle_multiplier_end': 'Рост цикла',
   'effects.reject_rate': 'Доля брака',
@@ -24,7 +43,7 @@ const FIELD_TITLES: Record<string, string> = {
   'schedule.break_offset_minutes': 'Перерыв',
 }
 
-/** /scenarios/new — экран 05: описание → (ИИ) условия → проверка → запуск. */
+/** `/scenarios/new` — экран 05: описание → (ИИ) условия → проверка → запуск. */
 export function ScenarioNewPage() {
   const { org, caps } = useSession()
   const [search, setSearch] = useSearchParams()
@@ -47,20 +66,21 @@ export function ScenarioNewPage() {
     [org, draftId],
   )
 
+  /** Создаёт черновик и сразу просит ИИ составить по описанию условия. */
   async function form() {
     setBusy('form')
     setError(null)
     try {
-      const d = await api.post<Draft>(orgUrl(org!, '/scenario-drafts'), {
+      const created = await api.post<Draft>(orgUrl(org!, '/scenario-drafts'), {
         name,
         machine_id: machine,
         duration_days: days,
         schedule: 'day',
         description,
       })
-      const g = await api.post<Draft>(orgUrl(org!, `/scenario-drafts/${d.id}/generate`))
-      draft.setData(g)
-      setSearch({ draft: d.id }, { replace: true })
+      const generated = await api.post<Draft>(orgUrl(org!, `/scenario-drafts/${created.id}/generate`))
+      draft.setData(generated)
+      setSearch({ draft: created.id }, { replace: true })
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Не удалось сформировать сценарий.')
     } finally {
@@ -194,6 +214,11 @@ export function ScenarioNewPage() {
   )
 }
 
+/**
+ * Редактор сформированного черновика. Несохранённые правки (`dirty`) сохраняются перед проверкой,
+ * повторным формированием и запуском. `expected_revision` — оптимистичная блокировка: если черновик
+ * изменили в другой вкладке, сервер ответит 409 и правка не затрёт чужую.
+ */
 function DraftEditor({
   d,
   org,
@@ -207,25 +232,27 @@ function DraftEditor({
   onStarted: (r: RunInfo) => void
   onReset: () => void
 }) {
-  const e = d.spec.effects
-  const [eff, setEff] = useState(e)
+  const [eff, setEff] = useState(d.spec.effects)
   const [target, setTarget] = useState(d.spec.baseline.target_good)
   const [desc, setDesc] = useState(d.description)
   const [seed, setSeed] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // новый ответ сервера (сохранение, формирование заново) заменяет локальные значения полей
   useEffect(() => {
     setEff(d.spec.effects)
     setTarget(d.spec.baseline.target_good)
     setDesc(d.description)
   }, [d])
 
+  // effects — плоский объект с постоянным порядком ключей, поэтому сравнение через JSON корректно
   const dirty =
     JSON.stringify(eff) !== JSON.stringify(d.spec.effects) ||
     target !== d.spec.baseline.target_good ||
     desc !== d.description
 
+  /** Сохраняет правки; возвращает новый черновик с результатом проверки или `null` при ошибке. */
   async function save(): Promise<Draft | null> {
     try {
       const nd = await api.patch<Draft>(orgUrl(org, `/scenario-drafts/${d.id}`), {
@@ -242,6 +269,7 @@ function DraftEditor({
     }
   }
 
+  /** Формирует условия заново по описанию (несохранённые правки сначала сохраняются). */
   async function regenerate() {
     setBusy('gen')
     setError(null)
@@ -256,6 +284,7 @@ function DraftEditor({
     }
   }
 
+  /** Сохранить → убедиться, что проверка пройдена → опубликовать версию → запустить прогон. */
   async function launch() {
     setBusy('run')
     setError(null)
@@ -266,9 +295,10 @@ function DraftEditor({
         setError('Запуск заблокирован: исправьте условия.')
         return
       }
-      const v = await api.post<{ version_id: string }>(orgUrl(org, `/scenario-drafts/${d.id}/publish`))
-      const run = await api.post<RunInfo>(orgUrl(org, `/scenarios/${v.version_id}/runs`), {
-        speed: 5000,
+      const published = await api.post<{ version_id: string }>(orgUrl(org, `/scenario-drafts/${d.id}/publish`))
+      const run = await api.post<RunInfo>(orgUrl(org, `/scenarios/${published.version_id}/runs`), {
+        speed: SCENARIO_SPEED,
+        // пустой seed — сервер выберет случайный и сохранит его для воспроизведения
         seed: seed ? Number(seed) : null,
       })
       onStarted(run)
@@ -414,6 +444,7 @@ function DraftEditor({
         <button className="btn btn-ghost" onClick={regenerate} disabled={!!busy}>
           {busy === 'gen' ? 'Формирование…' : 'Сформировать заново по описанию'}
         </button>
+        {/* с несохранёнными правками запуск доступен: сначала сохранение, затем проверка сервера */}
         <button className="btn btn-dark" onClick={launch} disabled={!!busy || (!d.validation.ok && !dirty)}>
           {busy === 'run' ? 'Запуск…' : '▶ Запустить'}
         </button>

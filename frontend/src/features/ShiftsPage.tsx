@@ -1,3 +1,11 @@
+/**
+ * Экран 02 «Смены» — `/shifts?source=…[&until=…]`. Данные: `GET /shifts`.
+ *
+ * - Неполная смена (нет связи, неполная сводка качества) помечается «*»: её годные — только по
+ *   зарегистрированной части, а выполнение и OEE с сервера приходят `null` и показываются «—».
+ * - `until` — отсечка истории: сюда ведёт ссылка «Исходные наблюдения» с экрана 07, чтобы показать
+ *   ровно те смены, по которым выпущен прогноз.
+ */
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
@@ -7,6 +15,7 @@ import type { ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
 
+/** Таблица смен источника; строка ведёт на обзор смены (экран 01) с тем же источником. */
 export function ShiftsPage() {
   const { org } = useSession()
   const [search] = useSearchParams()
@@ -28,6 +37,7 @@ export function ShiftsPage() {
           <h1>Смены</h1>
           <div className="subtitle">
             Производственные смены и их результаты
+            {/* ДД.ММ ЧЧ:ММ прямо из ISO: сервер отдаёт отсечку уже в местном смещении +05:00 */}
             {until ? ` · история с отсечкой ${until.slice(8, 10)}.${until.slice(5, 7)} ${until.slice(11, 16)}` : ''}
           </div>
         </div>
@@ -58,6 +68,7 @@ export function ShiftsPage() {
               {rows.map((s) => (
                 <tr key={s.id} onClick={() => navigate(`/shifts/${s.id}${qs({ source })}`)}>
                   <td>
+                    {/* настоящая ссылка — для клавиатуры и «открыть в новой вкладке»; клик обрабатывает строка */}
                     <a href={`/shifts/${s.id}${qs({ source })}`} onClick={(e) => e.preventDefault()}>
                       {s.external_id}
                     </a>

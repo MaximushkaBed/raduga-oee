@@ -1,3 +1,10 @@
+/**
+ * Общая оболочка всех экранов: боковое меню, хлебные крошки «Радуга / …», роли и меню профиля.
+ *
+ * Пункты меню фильтруются по `/capabilities` — это только отображение, сервер проверяет доступ сам
+ * (ADR-0007). Недоделанный раздел не прячется и не притворяется рабочим: он показан неактивным
+ * с пометкой «скоро» (правило AGENTS.md).
+ */
 import { useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from './session'
@@ -17,7 +24,9 @@ interface NavItem {
   to: string
   label: string
   icon: ReactNode
+  /** Разрешение, без которого пункт скрыт (достаточно иметь его хотя бы на одном станке). */
   needs?: string
+  /** Раздел ещё не сделан: пункт неактивен, текст — подсказка. */
   soon?: string
 }
 
@@ -34,34 +43,40 @@ const BOTTOM: NavItem[] = [
   { to: '/help', label: 'Помощь', icon: <IconHelp />, soon: 'Центр помощи — следующий этап' },
 ]
 
+/**
+ * Каркас страницы.
+ * @param crumbs хвост хлебных крошек после «Радуга» (строки или ссылки).
+ */
 export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: ReactNode }) {
   const { me, caps, logout } = useSession()
   const navigate = useNavigate()
   const location = useLocation()
   const [menu, setMenu] = useState(false)
-  const allowed = (n: NavItem) => !n.needs || caps?.permissions[n.needs]?.any
+  const allowed = (item: NavItem) => !item.needs || caps?.permissions[item.needs]?.any
 
-  const renderItem = (n: NavItem) =>
-    n.soon ? (
-      <span key={n.to} className="nav-item disabled" title={n.soon} aria-disabled="true">
-        {n.icon}
-        <span>{n.label}</span>
+  const renderItem = (item: NavItem) => {
+    // «Смены» подсвечены только на списке (`end`), а карточка смены `/shifts/:id` относится к «Обзору»
+    const overviewOfShift = item.to === '/overview' && location.pathname.startsWith('/shifts/')
+    return item.soon ? (
+      <span key={item.to} className="nav-item disabled" title={item.soon} aria-disabled="true">
+        {item.icon}
+        <span>{item.label}</span>
         <span className="soon">скоро</span>
       </span>
     ) : (
       <NavLink
-        key={n.to}
-        to={n.to}
-        end={n.to === '/shifts'}
-        className={({ isActive }) =>
-          `nav-item${isActive || (n.to === '/overview' && location.pathname.startsWith('/shifts/')) ? ' active' : ''}`
-        }
+        key={item.to}
+        to={item.to}
+        end={item.to === '/shifts'}
+        className={({ isActive }) => `nav-item${isActive || overviewOfShift ? ' active' : ''}`}
       >
-        {n.icon}
-        <span>{n.label}</span>
+        {item.icon}
+        <span>{item.label}</span>
       </NavLink>
     )
+  }
 
+  // «Иван Петров» → «ИП» для аватара
   const initials = (me?.user.display_name ?? '?')
     .split(' ')
     .map((w) => w[0])
@@ -98,6 +113,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
           <div className="topbar-right">
             {me?.organizations[0]?.assignments.length ? (
               <span className="role-chip" title="Ваши роли в организации">
+                {/* одна роль может быть назначена на несколько областей — показываем её один раз */}
                 {Array.from(new Set(me.organizations[0].assignments.map((a) => a.role_title))).join(' · ')}
               </span>
             ) : null}

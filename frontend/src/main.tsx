@@ -1,3 +1,4 @@
+/** Точка входа SPA: роутер → сессия → маршруты. Сборку раздаёт тот же FastAPI (ADR-0012). */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'

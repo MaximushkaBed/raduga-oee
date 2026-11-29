@@ -1,3 +1,14 @@
+/**
+ * Экран 04 «Замедление цикла» — `/shifts/:shiftId/cycles?source=…&episode=N`.
+ * Данные: `GET /shifts/{id}/episodes/{N}` (эпизод, циклы, окно графика ±10 мин, записи об интервале);
+ * наблюдения — `POST /notes`, правка своего наблюдения — `POST /notes/{id}/revisions`.
+ *
+ * Правила экрана:
+ * - причина замедления не классифицируется автоматически: показываем сообщения станка и записи людей;
+ * - норматив, изделие и гнёзда закрытой смены — контекст только для чтения;
+ * - добавить наблюдение можно, только если сервер разрешил `notes_create` для этого станка;
+ * - номер эпизода хранится в адресе, «К обзору смены» и «Все эпизоды» возвращают тот же источник.
+ */
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -10,6 +21,7 @@ import { useAsync } from '../shared/useAsync'
 import { CyclesChart, type CycleRow } from './charts'
 import { ErrorBox, Loading } from './common'
 
+/** Запись об интервале: импортированная (станок, журнал мастера) или добавленная сотрудником с версиями. */
 interface EpisodeEvidence extends Evidence {
   origin: 'import' | 'user'
   note_id?: string
@@ -57,10 +69,11 @@ interface EpisodeDetail {
   permissions: { notes_create: boolean; raw_read: boolean }
 }
 
+/** Сколько циклов эпизода показывать в таблице до «Показать все». */
 const SHOWN = 6
 const hms = (iso: string) => timeSec(iso)
 
-/** /shifts/:shiftId/cycles?episode=N — экран 04 «Замедление цикла». */
+/** Разбор одного эпизода замедления с листанием «предыдущий / следующий». */
 export function EpisodePage() {
   const { shiftId } = useParams()
   const { org } = useSession()
@@ -79,6 +92,7 @@ export function EpisodePage() {
   const [showAll, setShowAll] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
 
+  // replace: листание эпизодов — одна запись в истории, «назад» сразу ведёт к обзору
   const go = (i: number) => {
     setShowAll(false)
     setFormOpen(false)
@@ -297,11 +311,19 @@ export function EpisodePage() {
   )
 }
 
+/**
+ * Время из поля `<input type="time">` (ЧЧ:ММ или ЧЧ:ММ:СС) на дату смены → ISO с местным смещением
+ * Алматы. Смещение фиксированное: перехода на летнее время в поясе нет.
+ */
 function toIso(day: string, hhmmss: string) {
   const t = hhmmss.length === 5 ? `${hhmmss}:00` : hhmmss
   return `${day}T${t}+05:00`
 }
 
+/**
+ * Новое наблюдение об интервале. По умолчанию интервал — границы эпизода; сервер проверяет,
+ * что он лежит внутри смены. Исходные данные станка не меняются — наблюдение хранится отдельно.
+ */
 function NoteForm({
   org,
   shiftId,
@@ -385,6 +407,10 @@ function NoteForm({
   )
 }
 
+/**
+ * Запись об интервале. Своё наблюдение (`editable`) можно изменить: сохраняется новая версия,
+ * `expected_revision` защищает от перезаписи параллельной правки, например из другой вкладки (сервер ответит 409).
+ */
 function EvidenceItem({ r, org, onSaved }: { r: EpisodeEvidence; org: string; onSaved: () => Promise<void> }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(r.text)

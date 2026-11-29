@@ -1,3 +1,9 @@
+/**
+ * Принятие приглашения — `/invite/:token` (открывается без входа).
+ * Данные: `GET /api/v1/invitations/lookup?token=…` (организация, роли, срок); действия —
+ * `POST /invitations/accept` (своей учётной записью, если уже вошли) или `POST /invitations/accept-new`
+ * (создать учётную запись и сразу войти). Ссылка одноразовая: после принятия или отзыва lookup вернёт ошибку.
+ */
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useSession } from '../app/session'
@@ -13,7 +19,7 @@ interface Lookup {
   assignments: { role_title: string; scope_text: string }[]
 }
 
-/** /invite/:token — принять приглашение: своей учётной записью или создав новую. */
+/** `/invite/:token` — принять приглашение: своей учётной записью или создав новую. */
 export function InvitePage() {
   const { token } = useParams()
   const { me, refresh } = useSession()
