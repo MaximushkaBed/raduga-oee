@@ -1,12 +1,15 @@
 /**
  * Чистая логика экрана 01 «Обзор смены»: состояние адреса (вкладка, эпизод), ссылки на соседние экраны
- * и текстовые подписи. Числа считает сервер (`backend/app/metrics.py`); здесь только форматирование,
+ * и текстовые подписи. Числа считает сервер (`backend/app/shifts/metrics.py`); здесь только форматирование,
  * неизвестное — «—», не 0.
  */
 import { qs } from '../../shared/api'
 import { CATEGORY_TITLES, int, minutes, pct } from '../../shared/format'
 import type { Metrics } from '../../shared/types'
 import { plural } from '../../shared/plural'
+
+/** Первая крошка обзора смены и сводки (экраны 01 и 16), в том числе в состоянии загрузки и ошибки. */
+export const AREA_CRUMB = 'Пластмассы'
 
 export type Tab = 'cycles' | 'states' | 'output'
 
@@ -17,7 +20,7 @@ export const TABS: [Tab, string][] = [
   ['output', 'Выпуск'],
 ]
 
-/** Опрос идущей смены: компромисс между свежестью и нагрузкой (ADR-0012: опрос вместо SSE). */
+/** Запасной опрос идущей смены, если SSE недоступен: компромисс между свежестью и нагрузкой (ADR-0014). */
 export const LIVE_POLL_MS = 2000
 
 export type Losses = NonNullable<Metrics['losses']>

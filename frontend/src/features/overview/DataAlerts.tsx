@@ -5,15 +5,15 @@
 import { minutes, pct, timeSec } from '../../shared/format'
 import type { Analysis } from '../../shared/types'
 
-export function DataAlerts({ a }: { a: Analysis }) {
-  const mt = a.metrics
+export function DataAlerts({ analysis }: { analysis: Analysis }) {
+  const mt = analysis.metrics
   return (
     <>
       {mt.open && mt.live && (
         <div className="alert alert-info" role="status">
-          <strong>Смена идёт.</strong> Данные на {timeSec(mt.live.as_of)} ({a.context.source_title}); показатели за
-          прошедшую часть: доступность {pct(mt.live.availability, 1)}, производительность {pct(mt.live.performance, 1)}.
-          Брак, OEE и выполнение задания станут известны в конце смены.
+          <strong>Смена идёт.</strong> Данные на {timeSec(mt.live.as_of)} ({analysis.context.source_title}); показатели
+          за прошедшую часть: доступность {pct(mt.live.availability, 1)}, производительность{' '}
+          {pct(mt.live.performance, 1)}. Брак, OEE и выполнение задания станут известны в конце смены.
         </div>
       )}
       {!mt.complete && !mt.open && (

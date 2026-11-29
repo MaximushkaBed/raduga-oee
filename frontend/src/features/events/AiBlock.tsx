@@ -10,18 +10,18 @@ import { assessmentInputHint, assessmentTitle } from './labels'
 
 /** Состояние анализа ИИ для выбранной остановки и кнопка его запуска или повтора. */
 export function AiBlock({
-  e,
+  event,
   asking,
   askError,
   onAsk,
 }: {
-  e: EventDetail
+  event: EventDetail
   asking: boolean
   askError: string | null
   onAsk: () => void
 }) {
-  const as = e.assessment
-  const canAsk = e.permissions.ask_ai
+  const as = event.assessment
+  const canAsk = event.permissions.ask_ai
   const button = (label: string) =>
     canAsk && (
       <button type="button" className="btn btn-ghost" onClick={onAsk} disabled={asking}>
@@ -34,7 +34,7 @@ export function AiBlock({
     body = (
       <>
         <div className="ai-title">Анализ ИИ ещё не выполнялся</div>
-        <p className="muted">Модель получит {assessmentInputHint(e.evidence)} и предложит категорию.</p>
+        <p className="muted">Модель получит {assessmentInputHint(event.evidence)} и предложит категорию.</p>
         {button('Запросить анализ ИИ')}
       </>
     )

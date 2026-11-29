@@ -6,7 +6,7 @@ import { int } from '../../shared/format'
 import { type Losses, lossShares } from './shiftView'
 
 /** Полоса структуры потерь: доли остановок, замедлений и брака от суммы потерь. */
-function LossBar({ l: losses }: { l: Losses }) {
+function LossBar({ losses }: { losses: Losses }) {
   const w = lossShares(losses)
   return (
     <div
@@ -36,7 +36,7 @@ export function LossesPanel({ losses }: { losses: Losses | null }) {
           остановки = STOP / t_изд (state_observations), замедления = RUN / t_изд − produced, брак = rejected
           (quality_summaries); это другая база, чем недовыпуск к заданию */}
       <div className="muted small">К максимуму {int(losses.max_units)} шт</div>
-      <LossBar l={losses} />
+      <LossBar losses={losses} />
       <dl>
         <div>
           <dt>

@@ -3,7 +3,7 @@
  * доказательства с исходными записями, анализ ИИ, предложения сотрудников и решение мастера.
  */
 import { useState } from 'react'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import { minutes, range } from '../../shared/format'
 import type { EventDetail, EventRow } from '../../shared/types'
 import { StateBar } from '../charts'
@@ -22,34 +22,34 @@ import { useRawRecord } from './useRawRecord'
  * не перетекал между событиями.
  */
 export function EventDetailView({
-  e,
+  event,
   org,
   source,
   onChanged,
   queue,
   onNext,
 }: {
-  e: EventDetail
+  event: EventDetail
   org: string
   source: string
   onChanged: () => Promise<void>
   queue: EventRow[]
   onNext: (id: string) => void
 }) {
-  const { raw, open: openRaw, close: closeRaw } = useRawRecord(org, source, e.shift)
+  const { raw, open: openRaw, close: closeRaw } = useRawRecord(org, source, event.shift)
   const [askError, setAskError] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
-  const win = stopWindow(e.start, e.end)
+  const win = stopWindow(event.start, event.end)
 
-  /** Запускает анализ ИИ; дальше ход анализа подхватывает опрос в `EventsPage`. */
+  /** Запускает анализ ИИ; дальше ход анализа подхватывает `EventsPage` (SSE или запасной опрос). */
   async function ask() {
     setAsking(true)
     setAskError(null)
     try {
-      await api.post(orgUrl(org, `/events/${e.id}/assessments`))
+      await api.post(orgUrl(org, `/events/${event.id}/assessments`))
       await onChanged()
     } catch (err) {
-      setAskError(err instanceof ApiError ? err.message : 'Не удалось запустить анализ.')
+      setAskError(errorText(err, 'Не удалось запустить анализ.'))
     } finally {
       setAsking(false)
     }
@@ -58,32 +58,32 @@ export function EventDetailView({
   return (
     <>
       <div className="detail-head">
-        <h2>Остановка {range(e.start, e.end)}</h2>
+        <h2>Остановка {range(event.start, event.end)}</h2>
         <div className="detail-meta">
-          <span className={`status status-${reviewTone(e.review_status)} pill`}>
-            <i /> {reviewTitle(e.review_status)}
+          <span className={`status status-${reviewTone(event.review_status)} pill`}>
+            <i /> {reviewTitle(event.review_status)}
           </span>
-          <span className="muted">Длительность</span> <b>{minutes(e.duration_seconds)}</b>
+          <span className="muted">Длительность</span> <b>{minutes(event.duration_seconds)}</b>
         </div>
       </div>
-      <StateBar states={e.states} start={win.start} end={win.end} highlight={e.record_id} showTimes />
+      <StateBar states={event.states} start={win.start} end={win.end} highlight={event.record_id} showTimes />
 
-      <EvidenceList evidence={e.evidence} canReadRaw={e.permissions.raw_read} onOpenRaw={openRaw} />
+      <EvidenceList evidence={event.evidence} canReadRaw={event.permissions.raw_read} onOpenRaw={openRaw} />
       {raw && <RawRecordDialog raw={raw} onClose={closeRaw} />}
 
-      <AiBlock e={e} asking={asking} askError={askError} onAsk={ask} />
+      <AiBlock event={event} asking={asking} askError={askError} onAsk={ask} />
 
       {/* Предложения — перед решением: мастер читает мнения сотрудников, а затем решает сам. */}
-      <ProposalsBlock e={e} org={org} onChanged={onChanged} onOpenRaw={openRaw} />
+      <ProposalsBlock event={event} org={org} onChanged={onChanged} onOpenRaw={openRaw} />
 
       <DecisionBlock
-        e={e}
+        event={event}
         org={org}
         source={source}
         onSaved={onChanged}
         queue={queue}
         onNext={onNext}
-        suggested={suggestedCategory(e.assessment)}
+        suggested={suggestedCategory(event.assessment)}
       />
     </>
   )

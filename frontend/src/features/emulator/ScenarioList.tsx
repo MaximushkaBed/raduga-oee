@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useSession } from '../../app/session'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import type { RunInfo } from '../../shared/types'
 import { useAsync } from '../../shared/useAsync'
 import { SCENARIO_SPEED } from './constants'
@@ -28,7 +28,7 @@ export function ScenarioList() {
       const r = await api.post<RunInfo>(orgUrl(org!, `/scenarios/${id}/runs`), { speed: SCENARIO_SPEED })
       navigate(`/scenarios/runs/${r.id}`)
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Не удалось запустить.')
+      setErr(errorText(e, 'Не удалось запустить.'))
     }
   }
 

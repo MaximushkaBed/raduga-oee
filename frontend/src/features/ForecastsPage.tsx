@@ -19,7 +19,12 @@ export function ForecastsPage() {
     () => api.get<{ data: { run: RunInfo; forecasts: ForecastInfo[] }[] }>(orgUrl(org!, '/forecasts')),
     [org],
   )
-  if (error || !data) return <PageState crumbs={['Прогноз']} error={error} />
+  if (error || !data)
+    return (
+      <Shell crumbs={['Прогноз']}>
+        <PageState error={error} />
+      </Shell>
+    )
   return (
     <Shell crumbs={['Прогноз']}>
       <div className="page-head">

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import { retryOnConflict } from '../../shared/retryOnConflict'
 import type { RunInfo } from '../../shared/types'
 
@@ -39,7 +39,7 @@ export function useRunCommands(
       setRun(await retryOnConflict(() => api.post<RunInfo>(orgUrl(org, `/runs/${runId}/commands`), { action, speed })))
       await afterCommand?.()
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Команда не выполнена.')
+      setErr(errorText(e, 'Команда не выполнена.'))
     } finally {
       setBusy(false)
     }
@@ -54,7 +54,7 @@ export function useRunCommands(
       const r = await api.post<RunInfo>(orgUrl(org, restartRequest.path), restartRequest.body)
       navigate(`/scenarios/runs/${r.id}`)
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Не удалось запустить.')
+      setErr(errorText(e, 'Не удалось запустить.'))
     } finally {
       setBusy(false)
     }

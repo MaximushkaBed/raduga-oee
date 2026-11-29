@@ -55,7 +55,8 @@ export function scenarioConditions(effects: ScenarioSpec['effects']): string {
  * после завершения — «Смена закрыта», иначе неизвестно («—»), а не «простой».
  */
 export function machineStateLabel(lm: LiveMetrics | null | undefined, status: RunInfo['status']): string {
-  return lm?.current_state ? STATE_TITLES[lm.current_state] : status === 'completed' ? 'Смена закрыта' : '—'
+  if (lm?.current_state) return STATE_TITLES[lm.current_state]
+  return status === 'completed' ? 'Смена закрыта' : '—'
 }
 
 /** Подпись под счётчиком выпуска: последний пришедший цикл. */

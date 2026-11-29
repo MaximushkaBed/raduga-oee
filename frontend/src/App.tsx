@@ -1,18 +1,7 @@
 /**
- * Маршруты приложения. Номера экранов — по `spec/docs/screens_and_copy.md`.
- *
- * - Без сессии: `/login` — вход, `/invite/:token` — приглашение.
- * - Смены: `/overview` — 16 сводка руководителя, `/shifts` — 02 смены, `/shifts/:id` — 01 обзор смены,
- *   `/shifts/:id/cycles` — 04 замедление.
- * - События: `/events` — первое событие очереди, `/events/:id` — 03 разбор остановки.
- * - Сценарии: `/scenarios` — список и прогоны, `/scenarios/new` — 05 новый сценарий,
- *   `/scenarios/runs/:id` — живой эмулятор или 06 симуляция, `/scenarios/compare` — 11 «что, если».
- * - Прогноз: `/forecasts` — список, `/forecasts/:id` — 07 прогноз.
- * - Данные: `/sources` — источники и импорт CSV, `/sources/:slug` — 08 источник.
- * - Настройки: `/settings/members` — 17 участники и доступ.
- *
- * Все разделы, кроме входа и приглашения, требуют сессии (один layout-маршрут с `RequireAuth`).
- * Видимость разделов в меню — по `/capabilities`, но доступ к данным всё равно решает сервер (ADR-0007).
+ * Маршруты приложения; номера экранов — по `spec/docs/screens_and_copy.md`.
+ * Без сессии доступны только `/login` и `/invite/:token`, остальное — под `RequireAuth`.
+ * Меню строится по `/capabilities`, но доступ к данным всё равно решает сервер (ADR-0007).
  */
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'

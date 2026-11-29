@@ -5,26 +5,28 @@
 import { int, minutes, pct } from '../../shared/format'
 import type { Metrics } from '../../shared/types'
 
-export function OeeFormula({ mt }: { mt: Metrics }) {
+export function OeeFormula({ metrics }: { metrics: Metrics }) {
   return (
     <section className="formula" aria-label="Расчёт OEE">
       <div>
-        <b>Доступность A</b> = время работы / плановое время = {minutes(mt.run_seconds)} / {minutes(mt.planned_seconds)}{' '}
-        = {pct(mt.availability, 1)}
+        <b>Доступность A</b> = время работы / плановое время = {minutes(metrics.run_seconds)} /{' '}
+        {minutes(metrics.planned_seconds)} = {pct(metrics.availability, 1)}
       </div>
       <div>
-        <b>Производительность P</b> = произведено × идеальное время на изделие / время работы = {int(mt.produced)} шт ×{' '}
-        {mt.ideal_seconds_per_unit} с / {int(mt.run_seconds)} с = {pct(mt.performance, 1)}
+        <b>Производительность P</b> = произведено × идеальное время на изделие / время работы = {int(metrics.produced)}{' '}
+        шт × {metrics.ideal_seconds_per_unit} с / {int(metrics.run_seconds)} с = {pct(metrics.performance, 1)}
         <span className="muted">
           {' '}
-          (цикл {mt.ideal_cycle_s} с, гнёзд {mt.active_cavities})
+          (цикл {metrics.ideal_cycle_s} с, гнёзд {metrics.active_cavities})
         </span>
       </div>
       <div>
-        <b>Качество Q</b> = годные / произведено = {int(mt.good)} / {int(mt.produced)} = {pct(mt.quality, 1)}
+        <b>Качество Q</b> = годные / произведено = {int(metrics.good)} / {int(metrics.produced)} ={' '}
+        {pct(metrics.quality, 1)}
       </div>
       <div>
-        <b>OEE</b> = A × P × Q = годные × {mt.ideal_seconds_per_unit} с / {int(mt.planned_seconds)} с = {pct(mt.oee, 1)}
+        <b>OEE</b> = A × P × Q = годные × {metrics.ideal_seconds_per_unit} с / {int(metrics.planned_seconds)} с ={' '}
+        {pct(metrics.oee, 1)}
       </div>
     </section>
   )

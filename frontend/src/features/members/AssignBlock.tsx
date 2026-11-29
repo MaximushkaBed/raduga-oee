@@ -6,7 +6,7 @@ import { capabilityLines, pickArea, roleOptions, scopeLabelOf, toggleMachine } f
 import type { Block, Catalog, RoleInfo } from './types'
 
 export function AssignBlock({
-  b,
+  block,
   roles,
   catalog,
   canAssign,
@@ -16,7 +16,7 @@ export function AssignBlock({
   onChange,
   onRemove,
 }: {
-  b: Block
+  block: Block
   roles: RoleInfo[]
   catalog: Catalog
   canAssign: Set<string>
@@ -26,14 +26,14 @@ export function AssignBlock({
   onChange: (patch: Partial<Block>) => void
   onRemove: () => void
 }) {
-  const info = roles.find((r) => r.role === b.role)
-  const area = catalog.areas.find((x) => x.slug === b.area)
+  const info = roles.find((r) => r.role === block.role)
+  const area = catalog.areas.find((x) => x.slug === block.area)
   return (
     <div className="assign-block">
       <label className="field">
         Роль
-        <select value={b.role} disabled={locked} onChange={(e) => onChange({ role: e.target.value })}>
-          {roleOptions(roles, b.role, canAssign, used).map((r) => (
+        <select value={block.role} disabled={locked} onChange={(e) => onChange({ role: e.target.value })}>
+          {roleOptions(roles, block.role, canAssign, used).map((r) => (
             <option key={r.role} value={r.role}>
               {r.title}
             </option>
@@ -47,7 +47,7 @@ export function AssignBlock({
           <label className="field">
             Область доступа
             <select
-              value={b.area}
+              value={block.area}
               disabled={locked}
               // новый участок — по умолчанию отмечены все его станки
               onChange={(e) => onChange(pickArea(catalog, e.target.value))}
@@ -67,8 +67,8 @@ export function AssignBlock({
                 <label key={mc} className="check">
                   <input
                     type="checkbox"
-                    checked={b.machines.includes(mc)}
-                    onChange={(e) => onChange({ machines: toggleMachine(b.machines, mc, e.target.checked) })}
+                    checked={block.machines.includes(mc)}
+                    onChange={(e) => onChange({ machines: toggleMachine(block.machines, mc, e.target.checked) })}
                   />
                   {mc}
                 </label>
@@ -80,7 +80,7 @@ export function AssignBlock({
       <div className="caps">
         <div className="muted small">Возможности (предпросмотр)</div>
         <ul>
-          {capabilityLines(info, scopeLabelOf(b, catalog, info)).map((l) => (
+          {capabilityLines(info, scopeLabelOf(block, catalog, info)).map((l) => (
             <li key={l.text} className={l.ok ? 'ok' : 'no'}>
               {l.ok ? '✓' : '✕'} {l.text}
             </li>

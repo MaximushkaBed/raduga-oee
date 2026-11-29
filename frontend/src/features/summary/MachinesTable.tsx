@@ -10,11 +10,11 @@ import type { SummaryRow, Totals } from './types'
 /** Смена с неполными данными помечена «*»: её годные — только по зарегистрированной части. */
 export function MachinesTable({
   rows,
-  t,
+  totals,
   shiftUrl,
 }: {
   rows: SummaryRow[]
-  t: Totals
+  totals: Totals
   shiftUrl: (shiftId: string) => string
 }) {
   return (
@@ -59,9 +59,9 @@ export function MachinesTable({
       </table>
       <div className="footnote">
         Годные считаются в штуках своего изделия:{' '}
-        {t.products.length > 1 ? 'изделия разные, поэтому общей суммы деталей нет; ' : ''}
+        {totals.products.length > 1 ? 'изделия разные, поэтому общей суммы деталей нет; ' : ''}
         выполнение — доля от задания своей смены.
-        {t.incomplete > 0 && ' * Только по зарегистрированной части смены: полный OEE и выполнение неизвестны.'}
+        {totals.incomplete > 0 && ' * Только по зарегистрированной части смены: полный OEE и выполнение неизвестны.'}
       </div>
     </div>
   )

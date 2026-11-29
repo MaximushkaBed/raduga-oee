@@ -289,7 +289,7 @@ describe('EventsPage: анализ ИИ', () => {
     expect(screen.queryByRole('button', { name: /анализ/i })).not.toBeInTheDocument()
   })
 
-  it('running → опрос каждые 1,5 с → предложение; опрос останавливается, очередь и шапка обновляются', async () => {
+  it('running без SSE → запасной опрос раз в 1,5 с → предложение; опрос останавливается, очередь и шапка обновляются', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const done = makeEventDetail({ assessment: makeAssessment() })
@@ -671,7 +671,9 @@ describe('EventsPage: история решений', () => {
     expect(revs[1]).toHaveTextContent('— «Уточнили по журналу»')
     const asRows = within(assessments).getAllByRole('listitem')
     expect(asRows[0]).toHaveTextContent('ошибка: model_timeout · gpt-demo-2026-10')
-    expect(asRows[1]).toHaveTextContent('proposed: Поломка')
+    expect(asRows[1]).toHaveTextContent('предложение: Поломка')
+    // код статуса не теряется — он в подсказке
+    expect(within(asRows[1]).getByTitle('proposed')).toHaveTextContent('предложение: Поломка')
   })
 
   it('без решений истории нет', async () => {

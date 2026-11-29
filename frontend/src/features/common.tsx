@@ -1,6 +1,5 @@
 /** Общие состояния экранов: загрузка, ошибка, пусто. */
 import type { ReactNode } from 'react'
-import { Shell } from '../app/Shell'
 import type { ApiError } from '../shared/api'
 
 /** Индикатор загрузки; `role="status"` — чтобы экранный чтец его объявил. */
@@ -13,16 +12,17 @@ export function Loading() {
 }
 
 /**
- * Ошибка запроса. Для 404 и 403 текст общий: сервер намеренно отвечает одинаковым 404 и для чужой
- * организации, и для объекта вне области (ADR-0007), поэтому интерфейс не уточняет, «существует ли» объект.
+ * Общие тексты для 404 и 403: сервер намеренно отвечает одинаковым 404 и для чужой организации,
+ * и для объекта вне области (ADR-0007), поэтому интерфейс не уточняет, «существует ли» объект.
  */
+const STATUS_TEXT: Record<number, string> = {
+  404: 'Объект не найден или недоступен в вашей области.',
+  403: 'Недостаточно прав для этого раздела.',
+}
+
+/** Ошибка запроса: для 404 и 403 — общий текст, иначе — текст сервера. */
 export function ErrorBox({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
-  const text =
-    error.status === 404
-      ? 'Объект не найден или недоступен в вашей области.'
-      : error.status === 403
-        ? 'Недостаточно прав для этого раздела.'
-        : error.message
+  const text = STATUS_TEXT[error.status] ?? error.message
   // «нет прав» — не сбой: нейтральная плашка вместо розовой ошибки
   const tone = error.status === 403 ? 'alert-info' : 'alert-error'
   return (
@@ -49,17 +49,10 @@ export function Empty({ title, text }: { title: string; text: ReactNode }) {
 }
 
 /**
- * Экран целиком в ошибке или в загрузке — с теми же крошками, что и у готового экрана.
- * `onRetry` передают только там, где повтор имеет смысл (кнопка «Повторить» в ErrorBox).
+ * Тело экрана, пока данные грузятся или не пришли. Каркас `<Shell>` страница рисует сама — тот же,
+ * что у готового экрана: иначе React пересоздал бы каркас и закрыл открытое меню профиля.
+ * `onRetry` передают только там, где повтор имеет смысл.
  */
-export function PageState({
-  crumbs,
-  error,
-  onRetry,
-}: {
-  crumbs: ReactNode[]
-  error: ApiError | null
-  onRetry?: () => void
-}) {
-  return <Shell crumbs={crumbs}>{error ? <ErrorBox error={error} onRetry={onRetry} /> : <Loading />}</Shell>
+export function PageState({ error, onRetry }: { error: ApiError | null; onRetry?: () => void }) {
+  return error ? <ErrorBox error={error} onRetry={onRetry} /> : <Loading />
 }

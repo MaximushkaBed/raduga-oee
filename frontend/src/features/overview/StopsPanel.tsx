@@ -11,22 +11,22 @@ import { AiCell, DecisionCell } from './EventCells'
 import { downtimeReasonsText, eventUrl } from './shiftView'
 
 /** Ссылка в первой ячейке дублирует клик по строке — чтобы переход был доступен с клавиатуры. */
-export function StopsPanel({ a, source }: { a: Analysis; source: string }) {
+export function StopsPanel({ analysis, source }: { analysis: Analysis; source: string }) {
   const navigate = useNavigate()
-  const mt = a.metrics
+  const mt = analysis.metrics
   // секунды простоя по причинам из решений мастера; `total` — сумма, `pending` — остановки ещё без решения
-  const cats = a.downtime_by_category_seconds
+  const cats = analysis.downtime_by_category_seconds
   return (
     <section className="panel">
       <div className="panel-head">
         <h2>
-          Остановки <span className="count">{a.events.length}</span>
+          Остановки <span className="count">{analysis.events.length}</span>
         </h2>
-        <Link to={`/events${qs({ source, shift: a.context.shift_id, status: 'all' })}`} className="link">
+        <Link to={`/events${qs({ source, shift: analysis.context.shift_id, status: 'all' })}`} className="link">
           Все события <IconArrow />
         </Link>
       </div>
-      {a.events.length === 0 ? (
+      {analysis.events.length === 0 ? (
         <p className="muted">Остановок в смене нет.</p>
       ) : (
         <table className="table clickable">
@@ -40,17 +40,17 @@ export function StopsPanel({ a, source }: { a: Analysis; source: string }) {
             </tr>
           </thead>
           <tbody>
-            {a.events.map((e) => (
-              <tr key={e.id} onClick={() => navigate(eventUrl(e.id, source, a.context.shift_id))}>
+            {analysis.events.map((e) => (
+              <tr key={e.id} onClick={() => navigate(eventUrl(e.id, source, analysis.context.shift_id))}>
                 <td>
-                  <Link to={eventUrl(e.id, source, a.context.shift_id)}>{range(e.start, e.end)}</Link>
+                  <Link to={eventUrl(e.id, source, analysis.context.shift_id)}>{range(e.start, e.end)}</Link>
                 </td>
                 <td>{minutes(e.duration_seconds)}</td>
                 <td>
-                  <AiCell e={e} />
+                  <AiCell event={e} />
                 </td>
                 <td>
-                  <DecisionCell e={e} />
+                  <DecisionCell event={e} />
                 </td>
                 <td className="chev">
                   <IconChevron />
@@ -66,7 +66,7 @@ export function StopsPanel({ a, source }: { a: Analysis; source: string }) {
         {cats.total > 0 && <> · по причинам: {downtimeReasonsText(cats)}</>}
       </div>
       <div className="footnote">
-        {a.context.source_title} · {date(a.context.date)} · время местное (UTC+05:00)
+        {analysis.context.source_title} · {date(analysis.context.date)} · время местное (UTC+05:00)
       </div>
     </section>
   )

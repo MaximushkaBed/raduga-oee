@@ -13,15 +13,7 @@ export const COMPARE_ROWS: [string, (a: Analysis) => string][] = [
     'Идеальный цикл × гнёзда',
     (a) => `${a.metrics.ideal_cycle_s} с × ${a.metrics.active_cavities} = ${a.metrics.ideal_seconds_per_unit} с/шт`,
   ],
-  [
-    'Данные',
-    (a) =>
-      a.metrics.complete
-        ? 'Полные'
-        : a.metrics.open
-          ? 'Смена идёт'
-          : `Частичные, покрытие ${pct(a.metrics.coverage, 1)}`,
-  ],
+  ['Данные', (a) => completenessText(a.metrics)],
   ['Плановое время', (a) => minutes(a.metrics.planned_seconds)],
   ['Работа', (a) => minutes(a.metrics.run_seconds)],
   ['Простой', (a) => minutes(a.metrics.stop_seconds)],
@@ -36,5 +28,12 @@ export const COMPARE_ROWS: [string, (a: Analysis) => string][] = [
   ['OEE', (a) => pct(a.metrics.oee, 1)],
   ['Остановок', (a) => String(a.events.length)],
   ['Эпизодов замедления', (a) => String(a.episodes.length)],
-  ['Потеря темпа от замедлений, шт', (a) => (a.metrics.losses ? int(a.metrics.losses.slowdown_units) : '—')],
+  ['Потеря темпа от замедлений, шт', (a) => int(a.metrics.losses?.slowdown_units)],
 ]
+
+/** Полнота данных смены: полные, смена ещё идёт или частичные с покрытием. */
+function completenessText(m: Analysis['metrics']): string {
+  if (m.complete) return 'Полные'
+  if (m.open) return 'Смена идёт'
+  return `Частичные, покрытие ${pct(m.coverage, 1)}`
+}

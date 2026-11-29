@@ -87,7 +87,7 @@ function withSession(state: Partial<SessionState>) {
 describe('useSession', () => {
   it('вне SessionProvider — понятная ошибка разработчика', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(() => renderHook(() => useSession())).toThrow('SessionProvider missing')
+    expect(() => renderHook(() => useSession())).toThrow('useSession вызван вне SessionProvider')
   })
 })
 

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { api, ApiError, orgUrl, qs } from '../../shared/api'
+import { api, errorText, orgUrl, qs } from '../../shared/api'
 import type { RawRecord } from '../../shared/types'
 
 /** Состояние окна «Исходная запись»: `data` и `error` пусты, пока строка загружается. */
@@ -29,7 +29,7 @@ export function useRawRecord(org: string, source: string, shift: string) {
       // пустой ответ — запись не найдена; без этого окно навсегда осталось бы в «Загрузка…»
       next = r.data[0] ? { ev: recordId, data: r.data[0] } : { ev: recordId, error: 'Исходная запись не найдена.' }
     } catch (err) {
-      next = { ev: recordId, error: err instanceof ApiError ? err.message : 'Не удалось открыть запись.' }
+      next = { ev: recordId, error: errorText(err, 'Не удалось открыть запись.') }
     }
     if (id === seq.current) setRaw(next)
   }

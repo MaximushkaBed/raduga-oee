@@ -1,18 +1,8 @@
 /**
- * Экран 04 «Замедление цикла» — `/shifts/:shiftId/cycles?source=…&episode=N`.
- * Данные: `GET /shifts/{id}/episodes/{N}` (эпизод, циклы, окно графика ±10 мин, записи об интервале);
- * наблюдения — `POST /notes`, правка своего наблюдения — `POST /notes/{id}/revisions`.
- *
- * Правила экрана:
- * - причина замедления не классифицируется автоматически: показываем сообщения станка и записи людей;
- * - норматив, изделие и гнёзда закрытой смены — контекст только для чтения;
- * - добавить наблюдение можно, только если сервер разрешил `notes_create` для этого станка;
- * - номер эпизода хранится в адресе, «К обзору смены» и «Все эпизоды» возвращают тот же источник;
- * - окно графика (`?win=30|60|shift`, по умолчанию ±10 мин) тоже в адресе и сохраняется при листании;
- *   циклы шире окна карточки — из ленты `GET /shifts/{id}/cycles` страницами, соседние замедления —
- *   `GET /shifts/{id}/episodes` (`episode/useCycleWindow.ts`).
- *
- * Части экрана — в `episode/`: шапка, сводка, циклы, записи и форма наблюдения, чистые правила.
+ * Экран 04 «Замедление цикла» — `/shifts/:shiftId/cycles?source=…&episode=N[&win=30|60|shift]`.
+ * Причина замедления не классифицируется автоматически: показываем сообщения станка и записи людей.
+ * Наблюдение можно добавить, только если сервер разрешил `notes_create` для этого станка.
+ * Эпизод и окно графика (по умолчанию ±10 мин) — в адресе. Части экрана — в `episode/`.
  */
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -65,19 +55,24 @@ export function EpisodePage() {
     'Циклы',
   ]
 
-  if (error || !d) return <PageState crumbs={crumbs} error={error} />
+  if (error || !d)
+    return (
+      <Shell crumbs={crumbs}>
+        <PageState error={error} />
+      </Shell>
+    )
 
   return (
     <Shell crumbs={crumbs}>
       <Link className="back" to={overview}>
         <IconBack /> К обзору смены
       </Link>
-      <EpisodeHeader d={d} onGo={go} />
-      <EpisodeStats ep={d.episode} />
+      <EpisodeHeader detail={d} onGo={go} />
+      <EpisodeStats episode={d.episode} />
 
       <section className="grid-2 ep-grid">
         <EpisodeCyclesPanel
-          d={d}
+          detail={d}
           org={org!}
           shiftId={shiftId!}
           win={win}
@@ -87,7 +82,7 @@ export function EpisodePage() {
           onToggleAll={() => setShowAll((v) => !v)}
         />
         <EpisodeSide
-          d={d}
+          detail={d}
           org={org!}
           shiftId={shiftId}
           source={source}

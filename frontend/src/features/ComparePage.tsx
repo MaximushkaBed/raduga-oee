@@ -52,7 +52,12 @@ export function ComparePage() {
   )
   const [edit, setEdit] = useState(false)
 
-  if (error || !c) return <PageState crumbs={['Сценарии', 'Без замедлений']} error={error} />
+  if (error || !c)
+    return (
+      <Shell crumbs={['Сценарии', 'Без замедлений']}>
+        <PageState error={error} />
+      </Shell>
+    )
 
   const back = `/shifts/${c.shift.id}${qs({ source })}`
   // варианты целевого цикла: от идеального до фактического медленного с шагом 1 с;
@@ -72,7 +77,7 @@ export function ComparePage() {
   const rows: [string, string, string][] = [
     ['Годные изделия', int(orig.good), int(calc.good)],
     ['Выполнение задания', pct(orig.fulfillment, 1), pct(calc.fulfillment, 1)],
-    ['OEE', pct(orig.oee), pct(calc.oee, 1)],
+    ['OEE', pct(orig.oee, 1), pct(calc.oee, 1)],
     ['Остановки', minutes(orig.stop_seconds), minutes(calc.stop_seconds)],
     ['Доля брака', pct(orig.reject_rate), pct(calc.reject_rate)],
   ]

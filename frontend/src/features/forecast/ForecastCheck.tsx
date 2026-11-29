@@ -11,21 +11,21 @@ import type { ForecastInfo, ForecastView, RunInfo } from '../../shared/types'
 import { ForecastExplanationBlock } from './ForecastExplanationBlock'
 
 /** `f` — открытый прогноз, `r` — его прогон по сценарию, `v` — все прогнозы прогона. */
-export function ForecastCheck({ f, r, v }: { f: ForecastInfo; r: RunInfo; v: ForecastView }) {
+export function ForecastCheck({ forecast, run, view }: { forecast: ForecastInfo; run: RunInfo; view: ForecastView }) {
   // прогнозы бывают только у прогонов по сценарию, поэтому scenario здесь всегда есть
-  const s = r.scenario!
-  const ev = f.evaluation
-  const checked = v.forecasts.filter((x) => x.evaluation?.status === 'evaluated').length
-  const waiting = v.forecasts.filter((x) => !x.evaluation).length
+  const s = run.scenario!
+  const ev = forecast.evaluation
+  const checked = view.forecasts.filter((x) => x.evaluation?.status === 'evaluated').length
+  const waiting = view.forecasts.filter((x) => !x.evaluation).length
 
   return (
     <aside className="scen-side">
       <h2>Проверка прогноза</h2>
-      <div className="muted">Смена {date(f.target_start.slice(0, 10))}</div>
+      <div className="muted">Смена {date(forecast.target_start)}</div>
       <dl className="kv">
         <div>
           <dt>Прогноз</dt>
-          <dd>{int(f.predicted_good)} шт</dd>
+          <dd>{int(forecast.predicted_good)} шт</dd>
         </div>
         <div>
           <dt>Факт</dt>
@@ -38,7 +38,7 @@ export function ForecastCheck({ f, r, v }: { f: ForecastInfo; r: RunInfo; v: For
         <div>
           <dt>Диапазон</dt>
           <dd>
-            {int(f.range_low)}–{int(f.range_high)} шт
+            {int(forecast.range_low)}–{int(forecast.range_high)} шт
           </dd>
         </div>
         <div>
@@ -65,27 +65,27 @@ export function ForecastCheck({ f, r, v }: { f: ForecastInfo; r: RunInfo; v: For
         </span>
       </div>
       <div className="progress">
-        <span style={{ width: `${v.forecasts.length ? (checked / v.forecasts.length) * 100 : 0}%` }} />
+        <span style={{ width: `${view.forecasts.length ? (checked / view.forecasts.length) * 100 : 0}%` }} />
       </div>
       <div className="info-box small">
-        Прогноз не изменялся после поступления новых фактов. Основание: {f.basis.method.toLowerCase()} (
-        {f.basis.inputs.join(', ')}).
-        {f.basis.excluded_incomplete.length > 0 &&
-          ` Исключены неполные: ${f.basis.excluded_incomplete.join(', ')}.`}{' '}
+        Прогноз не изменялся после поступления новых фактов. Основание: {forecast.basis.method.toLowerCase()} (
+        {forecast.basis.inputs.join(', ')}).
+        {forecast.basis.excluded_incomplete.length > 0 &&
+          ` Исключены неполные: ${forecast.basis.excluded_incomplete.join(', ')}.`}{' '}
         Один проверенный результат — не точность модели.
       </div>
-      <ForecastExplanationBlock forecastId={f.id} machine={r.machine} />
+      <ForecastExplanationBlock forecastId={forecast.id} machine={run.machine} />
       <h3>Действия</h3>
       <ul className="actions-list">
         <li>
-          <Link className="link" to={`/shifts${qs({ source: r.source.slug, until: f.cutoff })}`}>
+          <Link className="link" to={`/shifts${qs({ source: run.source.slug, until: forecast.cutoff })}`}>
             Исходные наблюдения <IconArrow />
           </Link>
-          <span className="muted small">История до {dateTime(f.cutoff)}</span>
+          <span className="muted small">История до {dateTime(forecast.cutoff)}</span>
         </li>
         <li>
-          {f.target_shift_id ? (
-            <Link className="link" to={`/shifts/${f.target_shift_id}${qs({ source: r.source.slug })}`}>
+          {forecast.target_shift_id ? (
+            <Link className="link" to={`/shifts/${forecast.target_shift_id}${qs({ source: run.source.slug })}`}>
               Открыть результат смены <IconArrow />
             </Link>
           ) : (
@@ -93,11 +93,11 @@ export function ForecastCheck({ f, r, v }: { f: ForecastInfo; r: RunInfo; v: For
           )}
         </li>
         <li>
-          <Link className="link" to={`/scenarios/runs/${r.id}`}>
+          <Link className="link" to={`/scenarios/runs/${run.id}`}>
             К симуляции <IconArrow />
           </Link>
           <span className="muted small">
-            {s.name} · {r.machine}
+            {s.name} · {run.machine}
           </span>
         </li>
       </ul>

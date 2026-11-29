@@ -1,18 +1,9 @@
 /**
- * Экран 03 «События и остановка» — `/events/:eventId?source=…&(shift=…|date=…)&status=pending|needs_clarification|confirmed|all`.
- * Данные: `GET /events/{id}` (остановка, доказательства, история), `GET /events?shift|date&status` (очередь слева:
- * одна смена или все доступные смены дня, `events/scope.ts`),
- * `GET /shifts/{id}/analysis` (простой и OEE в шапке); действия — `POST /events/{id}/assessments`
- * (анализ ИИ), `PUT /events/{id}/decision` (решение мастера), `GET /sources/{s}/records` (исходная строка).
- *
- * Правила экрана:
- * - ИИ только предлагает категорию; окончательное решение — мастер. Без права `decide` блок выбора не
- *   показывается вовсе, а не выглядит рабочим (ТЗ: не показывать неработающее подтверждение);
- * - кнопки берутся из `permissions` события, но решение всё равно проверяет сервер (ADR-0007);
- * - фильтр, смена и источник живут в адресе: переход между строками очереди их сохраняет;
- * - пока анализ выполняется, событие опрашивается каждые 1,5 с.
- *
- * Части экрана — в `events/`: очередь, разбор остановки, анализ ИИ, решение мастера и их чистые правила.
+ * Экран 03 «События и остановка» — `/events/:eventId?source=…&(shift=…|date=…)&status=…`.
+ * ИИ только предлагает категорию, решает мастер; без права `decide` блок решения не показывается,
+ * а сервер всё равно проверяет каждое действие (ADR-0007). Фильтр, смена и источник живут в адресе.
+ * Пока идёт анализ, ждём `assessment.finished` по SSE; без потока — опрос раз в 1,5 с.
+ * Части экрана — в `events/`.
  */
 import { useEffect, useRef } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -30,8 +21,15 @@ import { EventQueue } from './events/EventQueue'
 import { DEFAULT_FILTER } from './events/labels'
 import { queueScope, scopeParams } from './events/scope'
 
-/** Опрос события, пока выполняется анализ ИИ: мастер ждёт ответа на экране, поэтому интервал короткий. */
+/** Запасной опрос события, пока идёт анализ ИИ: мастер ждёт ответа на экране, поэтому интервал короткий. */
 const ASSESSMENT_POLL_MS = 1500
+
+/** «Назад»: из очереди дня — в сводку этого дня, из очереди смены — в обзор смены. */
+function backUrl(day: string | null, shiftId: string | null, source: string): string {
+  if (day) return `/overview${qs({ source, date: day })}`
+  if (shiftId) return `/shifts/${shiftId}${qs({ source })}`
+  return '/overview'
+}
 
 /**
  * Очередь области (`shift` или `date`) с фильтром `status`; если она пуста — та же область со всеми
@@ -66,7 +64,12 @@ export function EventsIndex() {
     if (!shift) return { shift: null, events: [] as EventRow[] }
     return { shift, events: await queueOrAll(org!, { source, shift }, status) }
   }, [org, source, shiftParam, day, status])
-  if (error || !data) return <PageState crumbs={['События']} error={error} />
+  if (error || !data)
+    return (
+      <Shell crumbs={['События']}>
+        <PageState error={error} />
+      </Shell>
+    )
   if (!data.events.length)
     return (
       <Shell crumbs={['События']}>
@@ -137,12 +140,7 @@ export function EventsPage() {
 
   const e = detail.data
   const isDay = scope.kind === 'day'
-  // из очереди дня возвращаемся в сводку этого дня, из очереди смены — в обзор смены
-  const back = isDay
-    ? `/overview${qs({ source, date: scope.date })}`
-    : shiftId
-      ? `/shifts/${shiftId}${qs({ source })}`
-      : '/overview'
+  const back = backUrl(isDay ? scope.date : null, shiftId, source)
   const crumbs = [
     <Link key="s" to={back}>
       {isDay ? `Сводка за ${fmtDate(scope.date)}` : `Смена ${e?.shift ?? ''}`}
@@ -201,7 +199,7 @@ export function EventsPage() {
           {e && (
             <EventDetailView
               key={e.id}
-              e={e}
+              event={e}
               org={org!}
               source={source}
               onChanged={refreshAll}

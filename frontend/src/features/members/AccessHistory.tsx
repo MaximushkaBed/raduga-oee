@@ -1,6 +1,6 @@
 /** Раскрывающийся журнал доступа участника (`GET /members/{id}/audit`) в боковой панели экрана 17. */
 import { useState } from 'react'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import { dateTime } from '../../shared/format'
 import { AUDIT_TITLES, auditAfterText } from './access'
 import type { AuditEntry, RoleInfo } from './types'
@@ -17,7 +17,7 @@ export function AccessHistory({ org, memberId, roles }: { org: string; memberId:
       const r = await api.get<{ data: AuditEntry[] }>(orgUrl(org, `/members/${memberId}/audit`))
       setHistory(r.data)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Не удалось загрузить историю.')
+      setError(errorText(e, 'Не удалось загрузить историю.'))
     }
   }
 

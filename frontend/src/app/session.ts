@@ -1,19 +1,11 @@
 /**
- * Сессия пользователя: кто вошёл (`GET /api/v1/me`), в какой организации он сейчас работает
- * и что ему в ней можно (`GET /organizations/{org}/capabilities`).
- *
- * Здесь — контекст, хуки и правила выбора организации; сам загрузчик — `SessionProvider.tsx`.
- * Они разнесены, чтобы в файле с компонентом были только компоненты (горячая перезагрузка Vite).
- *
- * Разрешения — только для отображения меню и кнопок (ADR-0007): сервер проверяет каждое действие
- * сам и отвечает 404/403, даже если кнопку показали по ошибке.
- *
- * Человек может состоять в нескольких организациях (ТЗ: «войти / выбрать компанию»). Выбранная
- * запоминается в браузере, но это только удобство: при входе она берётся, лишь если пользователь
- * всё ещё в ней состоит, иначе — первая из `/me`. Подставить чужую организацию так нельзя — сервер
- * ответит 404 на любой её адрес.
+ * Сессия: кто вошёл (`/me`), текущая организация и что в ней можно (`/capabilities`).
+ * Загрузчик — `SessionProvider.tsx`: в файле с компонентом только компоненты (горячая перезагрузка Vite).
+ * Разрешения — только для меню и кнопок, каждое действие проверяет сервер (ADR-0007).
+ * Выбранная организация запоминается в браузере, но берётся, лишь если пользователь всё ещё в ней состоит.
  */
 import { createContext, useContext } from 'react'
+import { TEMPLATE_SOURCE } from '../features/emulator/constants'
 import type { Capabilities, Me } from '../shared/types'
 
 /** Членство пользователя в одной организации: её slug, название и назначения (роль + область). */
@@ -64,7 +56,7 @@ export function pickOrg(me: Me, saved: string | null): string | null {
 /** Текущая сессия; вне `SessionProvider` — ошибка разработчика. */
 export function useSession() {
   const v = useContext(SessionContext)
-  if (!v) throw new Error('SessionProvider missing')
+  if (!v) throw new Error('useSession вызван вне SessionProvider')
   return v
 }
 
@@ -74,5 +66,5 @@ export function useSession() {
  */
 export function useSourceParam(search: URLSearchParams): string {
   const { caps } = useSession()
-  return search.get('source') ?? caps?.sources[0]?.slug ?? 'training-01'
+  return search.get('source') ?? caps?.sources[0]?.slug ?? TEMPLATE_SOURCE
 }

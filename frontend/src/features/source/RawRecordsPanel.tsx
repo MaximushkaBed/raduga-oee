@@ -7,13 +7,13 @@
  * с тем, что пришло со станка.
  */
 import { useState } from 'react'
-import { api, ApiError, orgUrl, qs } from '../../shared/api'
+import { api, errorText, orgUrl, qs } from '../../shared/api'
 import { int } from '../../shared/format'
 import type { RawRecord } from '../../shared/types'
 import type { ImportedFile } from './sourceFiles'
 
 /** Строк на странице. */
-export const PAGE = 20
+const PAGE = 20
 
 export function RawRecordsPanel({ org, source, file }: { org: string; source: string; file: ImportedFile }) {
   const [rows, setRows] = useState<RawRecord[] | null>(null)
@@ -40,7 +40,7 @@ export function RawRecordsPanel({ org, source, file }: { org: string; source: st
       setRows((prev) => [...(after ? (prev ?? []) : []), ...r.data])
       setCursor(r.next_cursor)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Не удалось загрузить записи.')
+      setError(errorText(e, 'Не удалось загрузить записи.'))
     } finally {
       setBusy(false)
     }

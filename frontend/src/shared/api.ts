@@ -19,6 +19,11 @@ export class ApiError extends Error {
   }
 }
 
+/** Текст ошибки для экрана: сообщение сервера, а для прочих исключений — `fallback`. */
+export function errorText(e: unknown, fallback: string): string {
+  return e instanceof ApiError ? e.message : fallback
+}
+
 /** Тело ошибки по контракту API: `{ error: { code, message, details } }`. */
 interface ErrorBody {
   code?: string

@@ -1,13 +1,8 @@
 /**
- * Графики смены на SVG (ADR-0012): длительность циклов, лента состояний, накопленный выпуск.
- *
- * Используются на экранах 01 (обзор смены), 03 (окно вокруг остановки), 04 (замедление) и в живом
- * эмуляторе. Библиотеку графиков не берём намеренно: нужны честные разрывы линии там, где циклов нет
- * (STOP, BREAK, NO_SIGNAL), штриховка «нет связи» и кликабельные полосы эпизодов.
- *
- * Ширина viewBox равна фактической ширине графика в CSS-пикселях (`useChartWidth`), поэтому подписи
- * читаются и на телефоне; высота у каждого графика своя и не масштабируется. Время по оси X —
- * миллисекунды эпохи, подписи — местное время Алматы (`shared/format`).
+ * Графики смены на SVG (ADR-0012): циклы, лента состояний, накопленный выпуск (экраны 01, 03, 04, эмулятор).
+ * Без библиотеки намеренно: нужны честные разрывы линии там, где циклов нет, штриховка «нет связи»
+ * и кликабельные эпизоды. Ширина viewBox = ширина графика в CSS-пикселях (`useChartWidth`), чтобы
+ * подписи читались на телефоне; ось X — миллисекунды эпохи, подписи — время Алматы.
  */
 import { useId, useMemo } from 'react'
 import type { Analysis, Episode, StateRow } from '../../shared/types'
@@ -313,14 +308,14 @@ export function StateLegend({ withUnknown }: { withUnknown: boolean }) {
  * Накопленный произведённый объём по циклам и задание по годным (вкладка «Выпуск» экрана 01).
  * Линия включает брак: брак известен только из сводки качества и по циклам не распределяется.
  */
-export function OutputChart({ a }: { a: Analysis }) {
+export function OutputChart({ analysis }: { analysis: Analysis }) {
   const [svgRef, W] = useChartWidth(FALLBACK_W)
   const H = 210
   const pad = { ...PAD_X, t: 12, b: 26 }
-  const x0 = ms(a.context.start)
-  const x1 = ms(a.context.end)
-  const target = a.metrics.target_good
-  const total = a.cycles.reduce((s, c) => s + c.produced, 0)
+  const x0 = ms(analysis.context.start)
+  const x1 = ms(analysis.context.end)
+  const target = analysis.metrics.target_good
+  const total = analysis.cycles.reduce((s, c) => s + c.produced, 0)
   // при задании 0 и без выпуска ось всё равно нужна: иначе sy() делит 0 на 0 и вся геометрия — NaN
   const yMax = Math.max(target, total, 1) * OUTPUT_Y_HEADROOM
   const sx = (t: number) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r)
@@ -329,7 +324,7 @@ export function OutputChart({ a }: { a: Analysis }) {
   const midTick = Math.round(yMax / 2 / 100) * 100
   let acc = 0
   let d = `M${sx(x0)},${sy(0)}`
-  for (const c of a.cycles) {
+  for (const c of analysis.cycles) {
     acc += c.produced
     d += `L${sx(ms(c.end)).toFixed(1)},${sy(acc).toFixed(1)}`
   }

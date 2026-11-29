@@ -388,7 +388,7 @@ describe('StateLegend', () => {
 describe('OutputChart: накопленный выпуск', () => {
   it('линия не убывает и заканчивается суммой произведённого', () => {
     const a = makeAnalysis()
-    const { container } = render(<OutputChart a={a} />)
+    const { container } = render(<OutputChart analysis={a} />)
     const [pts] = segments(cyclePath(container))
     expect(pts).toHaveLength(a.cycles.length + 1)
     for (let i = 1; i < pts.length; i++) {
@@ -399,14 +399,14 @@ describe('OutputChart: накопленный выпуск', () => {
   })
 
   it('задание подписано с разделителем тысяч', () => {
-    render(<OutputChart a={makeAnalysis({ metrics: makeMetrics({ target_good: 1500 }) })} />)
+    render(<OutputChart analysis={makeAnalysis({ metrics: makeMetrics({ target_good: 1500 }) })} />)
     // getByText схлопывает пробелы, поэтому неразрывный пробел проверяется по textContent
     expect(screen.getByText(/^Задание ·/).textContent).toBe(`Задание · 1${NBSP}500 годных`)
     expect(screen.getByRole('img', { name: 'Накопленный выпуск за смену' })).toBeInTheDocument()
   })
 
   it('смена без циклов: «0 шт произведено», геометрия без NaN', () => {
-    const { container } = render(<OutputChart a={makeAnalysis({ cycles: [] })} />)
+    const { container } = render(<OutputChart analysis={makeAnalysis({ cycles: [] })} />)
     expect(screen.getByText('0 шт произведено')).toBeInTheDocument()
     expectFiniteGeometry(container)
   })
@@ -414,7 +414,7 @@ describe('OutputChart: накопленный выпуск', () => {
   // при yMax = 0 sy() делил бы 0 на 0, а подписи оси получали бы одинаковый key
   it('задание 0 и нет циклов — геометрия без NaN, подпись оси одна', () => {
     const { container } = render(
-      <OutputChart a={makeAnalysis({ cycles: [], metrics: makeMetrics({ target_good: 0 }) })} />,
+      <OutputChart analysis={makeAnalysis({ cycles: [], metrics: makeMetrics({ target_good: 0 }) })} />,
     )
     expectFiniteGeometry(container)
     expect(screen.getAllByText('0', { selector: 'text' })).toHaveLength(1)

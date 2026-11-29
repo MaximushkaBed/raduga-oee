@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { useSession } from './session'
+import { type Membership, useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
 import { DemoRoleSwitch } from './DemoRoleSwitch'
 import { savedDemoOrg } from './demoSession'
@@ -46,6 +46,12 @@ const BOTTOM: NavItem[] = [
   { to: '/settings/members', label: 'Настройки', icon: <IconSettings />, needs: 'org.members.read' },
   { to: '/help', label: 'Помощь', icon: <IconHelp />, soon: 'Центр помощи — следующий этап' },
 ]
+
+/** Область назначения в меню профиля: «вся организация», «участок …» или «станок …». */
+function scopeLabel(a: Membership['assignments'][number]): string {
+  if (a.scope_type === 'organization') return 'вся организация'
+  return `${a.scope_type === 'area' ? 'участок' : 'станок'} ${a.scope_ids.join(', ')}`
+}
 
 /**
  * Каркас страницы.
@@ -149,9 +155,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
                       {a.role_title}
                       <span className="muted">
                         {' · '}
-                        {a.scope_type === 'organization'
-                          ? 'вся организация'
-                          : `${a.scope_type === 'area' ? 'участок' : 'станок'} ${a.scope_ids.join(', ')}`}
+                        {scopeLabel(a)}
                       </span>
                     </div>
                   ))}

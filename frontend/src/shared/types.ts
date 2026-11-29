@@ -63,7 +63,7 @@ export interface LiveMetrics {
 }
 
 /**
- * Показатели смены, рассчитанные сервером (`backend/app/metrics.py`); интерфейс их не пересчитывает.
+ * Показатели смены, рассчитанные сервером (`backend/app/shifts/metrics.py`); интерфейс их не пересчитывает.
  * При `complete = false` итоговые OEE, выполнение и `losses` равны `null`.
  */
 export interface Metrics {
@@ -103,7 +103,7 @@ export interface Metrics {
 }
 
 /**
- * Эпизод замедления: непрерывная серия циклов дольше идеального более чем на 10 % (`backend/app/metrics.py`).
+ * Эпизод замедления: непрерывная серия циклов дольше идеального более чем на 10 % (`backend/app/shifts/metrics.py`).
  * Серия рвётся на любом разрыве между циклами, поэтому потери замедления не дублируют остановки.
  */
 export interface Episode {

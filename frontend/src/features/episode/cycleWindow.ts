@@ -28,7 +28,7 @@ export const DEFAULT_WINDOW: WindowKey = '10'
 /** Циклов на странице ленты (максимум, который принимает сервер). */
 export const CYCLE_PAGE = 500
 /** Предел страниц на одно окно: 40 × 500 = 20 000 циклов — больше, чем бывает в смене. */
-export const MAX_PAGES = 40
+const MAX_PAGES = 40
 
 /** Эпизод из списка `GET /shifts/{id}/episodes` (без ссылок на свидетельства). */
 export type WindowEpisode = Omit<Episode, 'evidence_ids'>

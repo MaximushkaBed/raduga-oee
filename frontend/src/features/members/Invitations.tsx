@@ -1,6 +1,6 @@
 /** Таблица приглашений экрана 17 и отзыв ожидающего приглашения (`POST /invitations/{id}/revoke`). */
 import { useState } from 'react'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import { dateTime } from '../../shared/format'
 import { INV_STATUS } from './access'
 import type { InvitationRow } from './types'
@@ -53,7 +53,7 @@ export function Invitations({
                         await api.post(orgUrl(org, `/invitations/${r.id}/revoke`))
                         onChanged()
                       } catch (e) {
-                        setErr(e instanceof ApiError ? e.message : 'Не удалось отозвать.')
+                        setErr(errorText(e, 'Не удалось отозвать.'))
                       }
                     }}
                   >

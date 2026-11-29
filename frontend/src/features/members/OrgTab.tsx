@@ -2,10 +2,10 @@
 import type { MembersData } from './types'
 
 /** Каталог, к которому привязываются области доступа; редактирование каталога — следующий этап. */
-export function OrgTab({ d }: { d: MembersData }) {
+export function OrgTab({ membersData }: { membersData: MembersData }) {
   return (
     <section className="panel">
-      <h2>{d.organization.title}</h2>
+      <h2>{membersData.organization.title}</h2>
       <p className="muted small">
         Каталог участков и станков, к которым привязываются области доступа. Изменение каталога — следующий этап.
       </p>
@@ -17,7 +17,7 @@ export function OrgTab({ d }: { d: MembersData }) {
           </tr>
         </thead>
         <tbody>
-          {d.catalog.areas.map((a) => (
+          {membersData.catalog.areas.map((a) => (
             <tr key={a.slug}>
               <td>{a.title}</td>
               <td>{a.machines.join(', ')}</td>

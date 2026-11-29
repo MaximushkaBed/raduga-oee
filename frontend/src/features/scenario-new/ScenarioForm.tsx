@@ -5,7 +5,7 @@
  */
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import { IconSpark } from '../../shared/icons'
 import type { Draft } from '../../shared/types'
 import { buildDraftCreate, canFormScenario, daysLabel, DURATION_OPTIONS, type ScenarioFormValues } from './draft'
@@ -48,7 +48,7 @@ export function ScenarioForm({
       const generated = await api.post<Draft>(orgUrl(org, `/scenario-drafts/${created.id}/generate`))
       onFormed(created.id, generated)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Не удалось сформировать сценарий.')
+      setError(errorText(e, 'Не удалось сформировать сценарий.'))
     } finally {
       setBusy(null)
     }

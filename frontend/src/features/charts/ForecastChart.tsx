@@ -143,7 +143,13 @@ export function ForecastChart({
         ),
       )}
       {fs.map((f) => (
-        <ForecastMark key={f.id} f={f} x={sx(idx.get(f.target_shift) ?? 0)} sy={sy} hl={highlight === f.id} />
+        <ForecastMark
+          key={f.id}
+          forecast={f}
+          x={sx(idx.get(f.target_shift) ?? 0)}
+          scaleY={sy}
+          highlighted={highlight === f.id}
+        />
       ))}
       {days.map((d, i) =>
         i % step === 0 || i === days.length - 1 ? (
@@ -157,16 +163,31 @@ export function ForecastChart({
 }
 
 /** Прогноз на оси: вертикальный отрезок диапазона, точка прогноза и, после проверки, точка факта. */
-function ForecastMark({ f, x, sy, hl }: { f: ForecastInfo; x: number; sy: (v: number) => number; hl: boolean }) {
+function ForecastMark({
+  forecast,
+  x,
+  scaleY,
+  highlighted,
+}: {
+  forecast: ForecastInfo
+  x: number
+  scaleY: (v: number) => number
+  highlighted: boolean
+}) {
   return (
     <g>
-      <line x1={x} x2={x} y1={sy(f.range_high)} y2={sy(f.range_low)} className="range-tick" />
-      <circle cx={x} cy={sy(f.predicted_good)} r={hl ? 7 : 5} className={`fc-dot${hl ? ' hl' : ''}`}>
-        <title>{`Прогноз ${f.target_shift}: ${int(f.predicted_good)} (${int(f.range_low)}–${int(f.range_high)})`}</title>
+      <line x1={x} x2={x} y1={scaleY(forecast.range_high)} y2={scaleY(forecast.range_low)} className="range-tick" />
+      <circle
+        cx={x}
+        cy={scaleY(forecast.predicted_good)}
+        r={highlighted ? 7 : 5}
+        className={`fc-dot${highlighted ? ' hl' : ''}`}
+      >
+        <title>{`Прогноз ${forecast.target_shift}: ${int(forecast.predicted_good)} (${int(forecast.range_low)}–${int(forecast.range_high)})`}</title>
       </circle>
-      {f.evaluation?.status === 'evaluated' && f.evaluation.actual_good != null && (
-        <circle cx={x} cy={sy(f.evaluation.actual_good)} r={4} className="fact-dot">
-          <title>{`Факт ${f.target_shift}: ${int(f.evaluation.actual_good)}`}</title>
+      {forecast.evaluation?.status === 'evaluated' && forecast.evaluation.actual_good != null && (
+        <circle cx={x} cy={scaleY(forecast.evaluation.actual_good)} r={4} className="fact-dot">
+          <title>{`Факт ${forecast.target_shift}: ${int(forecast.evaluation.actual_good)}`}</title>
         </circle>
       )}
     </g>

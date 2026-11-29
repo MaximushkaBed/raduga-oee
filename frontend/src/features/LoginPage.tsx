@@ -7,7 +7,7 @@ import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
 import { DemoRoleSwitch } from '../app/DemoRoleSwitch'
-import { api, ApiError } from '../shared/api'
+import { api, errorText } from '../shared/api'
 import { IconLogo } from '../shared/icons'
 
 /** Экран входа (`/login`). */
@@ -31,7 +31,7 @@ export function LoginPage() {
       // только свой путь: «//host» браузер понял бы как другой сайт (open redirect)
       navigate(from && from.startsWith('/') && !from.startsWith('//') ? from : '/', { replace: true })
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Не удалось войти.')
+      setError(errorText(err, 'Не удалось войти.'))
     } finally {
       setPending(false)
     }

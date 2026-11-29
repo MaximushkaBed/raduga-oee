@@ -60,8 +60,8 @@ export function ForecastTable({ rows, selected }: { rows: ForecastInfo[]; select
             <td className="num">
               {int(f.range_low)}–{int(f.range_high)}
             </td>
-            <td className="num">{f.evaluation?.actual_good != null ? int(f.evaluation.actual_good) : '—'}</td>
-            <td className="num">{f.evaluation?.abs_error != null ? int(f.evaluation.abs_error) : '—'}</td>
+            <td className="num">{int(f.evaluation?.actual_good)}</td>
+            <td className="num">{int(f.evaluation?.abs_error)}</td>
             <td>{statusCell(f)}</td>
           </tr>
         ))}

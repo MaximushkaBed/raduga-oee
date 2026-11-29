@@ -43,7 +43,7 @@ function Card() {
     void load()
   }, [load])
   if (!e) return <p>Загрузка карточки</p>
-  return <EventDetailView e={e} org="demo" source="training-01" onChanged={load} queue={[]} onNext={() => {}} />
+  return <EventDetailView event={e} org="demo" source="training-01" onChanged={load} queue={[]} onNext={() => {}} />
 }
 
 /**

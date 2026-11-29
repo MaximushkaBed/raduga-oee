@@ -1,14 +1,8 @@
 /**
  * Экран 16 «Сводка руководителя» — `/overview?source=…&date=…[&a=…&b=…]`.
- * Данные: `GET /overview?source&date` (станки за день, итоги, «требует внимания», очередь на проверке);
- * сравнение двух смен — два `GET /shifts/{id}/analysis` параллельно.
- *
- * Правила экрана:
- * - годные считаются в штуках своего изделия: у разных изделий общей суммы деталей нет, сравниваются доли;
- * - смены с неполными данными помечены «*» и не попадают в «ниже задания»; неизвестное — «—», не 0;
- * - выбранные для сравнения смены сохраняются в `?a=&b=`, чтобы «назад» со смены вернул сравнение.
- *
- * Здесь только загрузка данных и раскладка; панели и логика сравнения — в `summary/`.
+ * Годные — в штуках своего изделия: общей суммы деталей нет, сравниваются доли. Смены с неполными
+ * данными помечены «*» и не попадают в «ниже задания». Выбранные для сравнения смены — в `?a=&b=`,
+ * чтобы «назад» со смены вернул сравнение. Части экрана — в `summary/`.
  */
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -16,6 +10,7 @@ import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
+import { AREA_CRUMB } from './overview/shiftView'
 import { AttentionAside } from './summary/AttentionAside'
 import { withDay } from './summary/compare'
 import { Comparison } from './summary/Comparison'
@@ -40,10 +35,15 @@ export function SummaryPage() {
   // новый день — новые смены, поэтому выбор для сравнения сбрасываем
   const setDay = (day: string) => setSearch(withDay(search, day), { replace: true })
 
-  if (error || !o) return <PageState crumbs={['Обзор']} error={error} />
+  if (error || !o)
+    return (
+      <Shell crumbs={[AREA_CRUMB]}>
+        <PageState error={error} />
+      </Shell>
+    )
   if (!o.context.date)
     return (
-      <Shell crumbs={['Обзор']}>
+      <Shell crumbs={[AREA_CRUMB]}>
         <Empty
           title="Нет доступных смен"
           text="Импортируйте данные в разделе «Источники» или проверьте свою область доступа."
@@ -55,12 +55,12 @@ export function SummaryPage() {
   const open = (shiftId: string) => `/shifts/${shiftId}${qs({ source })}`
 
   return (
-    <Shell crumbs={['Пластмассы']}>
+    <Shell crumbs={[AREA_CRUMB]}>
       <SummaryHead context={o.context} day={o.context.date} onDay={setDay} />
-      <SummaryKpis t={o.totals} />
+      <SummaryKpis totals={o.totals} />
 
       <section className="grid-2 summary-grid">
-        <MachinesTable rows={o.machines} t={o.totals} shiftUrl={open} />
+        <MachinesTable rows={o.machines} totals={o.totals} shiftUrl={open} />
         <AttentionAside items={o.attention} shiftUrl={open} />
       </section>
 
@@ -69,7 +69,7 @@ export function SummaryPage() {
       {/* key по дате: при смене дня сравнение монтируется заново с выбором по умолчанию */}
       <Comparison
         key={o.context.date}
-        o={o}
+        summary={o}
         org={org!}
         source={source}
         search={search}

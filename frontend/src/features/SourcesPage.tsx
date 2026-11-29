@@ -11,12 +11,15 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession } from '../app/session'
-import { api, ApiError, orgUrl } from '../shared/api'
+import { api, errorText, orgUrl } from '../shared/api'
 import { dateTime } from '../shared/format'
 import { IconUpload } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
 import { codeTitle, type Report, type SourceInfo } from './source/importCodes'
+
+/** Подписи статусов пакета; незнакомый статус показывается как есть. */
+const BATCH_STATUS: Record<string, string> = { committed: 'принят', preview: 'проверка' }
 
 /** Список источников и форма импорта CSV. */
 export function SourcesPage() {
@@ -43,7 +46,7 @@ export function SourcesPage() {
     try {
       setPreview(await api.post(orgUrl(org!, '/imports/preview'), fd))
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof ApiError ? e.message : 'Ошибка проверки' })
+      setMsg({ ok: false, text: errorText(e, 'Ошибка проверки') })
     } finally {
       setBusy(false)
     }
@@ -59,7 +62,7 @@ export function SourcesPage() {
       setFiles([])
       await list.reload(true)
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof ApiError ? e.message : 'Ошибка принятия пакета' })
+      setMsg({ ok: false, text: errorText(e, 'Ошибка принятия пакета') })
     } finally {
       setBusy(false)
     }
@@ -207,7 +210,7 @@ export function SourcesPage() {
               {s.batches.map((b) => (
                 <tr key={b.id}>
                   <td className="muted">{b.id.slice(0, 8)}</td>
-                  <td>{b.status === 'committed' ? 'принят' : b.status === 'preview' ? 'проверка' : b.status}</td>
+                  <td>{BATCH_STATUS[b.status] ?? b.status}</td>
                   <td>{dateTime(b.created_at)}</td>
                   <td className="small">{b.files.join(', ')}</td>
                   <td className="num">{b.new_records ?? '—'}</td>

@@ -1,7 +1,7 @@
 /**
  * Экран 01 «Обзор смены» — `/shifts/:shiftId`. Правила экрана:
  * - числа берутся с сервера, неизвестное — «—», а не 0 (D08, D13);
- * - идущая смена опрашивается каждые 2 с, закрытая загружается один раз (ADR-0014);
+ * - идущая смена без SSE (в jsdom его нет) — запасной опрос раз в 2 с, закрытая загружается один раз (ADR-0014);
  * - вкладка и эпизод живут в адресе; янтарный участок ведёт на 04, строка остановки — на 03;
  * - объект вне области — общий текст 404 (ADR-0007).
  */
@@ -270,7 +270,7 @@ describe('OverviewPage: вкладки и переходы', () => {
   })
 })
 
-describe('OverviewPage: загрузка, ошибки и опрос', () => {
+describe('OverviewPage: загрузка, ошибки и запасной опрос', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -288,7 +288,7 @@ describe('OverviewPage: загрузка, ошибки и опрос', () => {
     expect(alert).not.toHaveTextContent('shift-s01')
   })
 
-  it('закрытая смена загружается один раз — опроса нет', async () => {
+  it('закрытая смена загружается один раз — ни потока, ни опроса', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const { fetch } = renderOverview()
     await loaded()
@@ -296,7 +296,7 @@ describe('OverviewPage: загрузка, ошибки и опрос', () => {
     expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`)).toHaveLength(1)
   })
 
-  it('идущая смена опрашивается каждые 2 с без мигания индикатора; после закрытия опрос прекращается', async () => {
+  it('идущая смена без SSE — запасной опрос раз в 2 с без мигания индикатора; после закрытия опрос прекращается', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const live = (produced: number): Analysis =>
       s01({

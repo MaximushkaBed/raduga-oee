@@ -50,7 +50,7 @@ describe('ComparePage: данные расчёта', () => {
     expect(screen.getByText(/Расчётный сценарий · S01 · TPA-01/)).toHaveTextContent('Учебный набор')
     expect(cmpRow('Годные изделия')).toEqual(['Годные изделия', '1 368', '1 520'])
     expect(cmpRow('Выполнение задания')).toEqual(['Выполнение задания', '91,2%', '101,3%'])
-    expect(cmpRow('OEE')).toEqual(['OEE', '76%', '84,4%'])
+    expect(cmpRow('OEE')).toEqual(['OEE', '76,0%', '84,4%'])
     expect(cmpRow('Остановки')).toEqual(['Остановки', '50 мин', '50 мин'])
     expect(cmpRow('Доля брака')).toEqual(['Доля брака', '5%', '5%'])
     expect(screen.getByText('+152 годных изделия')).toBeInTheDocument()

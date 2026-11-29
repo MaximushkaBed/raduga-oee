@@ -1,17 +1,8 @@
 /**
- * Раздел «Сценарии»: `/scenarios` — список сценариев и запуск эмулятора ТПА; `/scenarios/runs/:runId` —
- * живой экран прогона. Прогон сценария (`kind = 'scenario'`) показывает экран 06 (`ScenarioRunView`),
- * воспроизведение исторической смены (`kind = 'replay'`) — экран эмулятора (`emulator/ReplayRunView`).
- *
- * Данные: `GET /shifts?source=training-01` (шаблоны), `GET /runs`, `GET /scenarios`, `POST /runs`,
- * `POST /scenarios/{id}/runs`; на экране прогона — `GET /runs/{id}`, `POST /runs/{id}/commands`
- * и `GET /shifts/{id}/analysis` воспроизводимой смены.
- *
- * Правила: эмулятор пишет события в отдельный источник через обычный приём событий — учебные данные
- * не меняются; управлять прогоном может только тот, кто его запустил (`can_control` от сервера);
- * кнопки запуска — по `/capabilities` (`runs.control_own`, `scenarios.create`).
- *
- * Части экранов — в `emulator/`: панели, таблицы, команды прогона и их чистые подписи.
+ * Раздел «Сценарии»: `/scenarios` — сценарии и запуск эмулятора ТПА, `/scenarios/runs/:runId` — прогон:
+ * по сценарию (`kind = 'scenario'`) — экран 06, воспроизведение смены (`replay`) — экран эмулятора.
+ * Эмулятор пишет в отдельный источник, учебные данные не меняются; управляет прогоном только
+ * тот, кто его запустил (`can_control`). Части экранов — в `emulator/`.
  */
 import { useParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -29,7 +20,7 @@ import { ScenarioList } from './emulator/ScenarioList'
 import { useRunCommands } from './emulator/useRunCommands'
 import { ScenarioRunView } from './emulator/ScenarioRunView'
 
-/** Опрос живого прогона: при ×600 и выше события идут потоком, график должен успевать за ними. */
+/** Запасной опрос живого прогона: при ×600 и выше события идут потоком, график должен успевать за ними. */
 const RUN_POLL_MS = 800
 
 /** `/scenarios` — сценарии на несколько дней, запуск эмулятора ТПА и список прогонов. */
@@ -87,13 +78,18 @@ export function RunPage() {
     () => analysis.reload(true),
   )
 
-  if (run.error || !run.data) return <PageState crumbs={['Сценарии']} error={run.error} />
+  if (run.error || !run.data)
+    return (
+      <Shell crumbs={['Сценарии']}>
+        <PageState error={run.error} />
+      </Shell>
+    )
   const r = run.data
-  if (r.kind === 'scenario') return <ScenarioRunView r={r} org={org!} setRun={run.setData} />
+  if (r.kind === 'scenario') return <ScenarioRunView run={r} org={org!} setRun={run.setData} />
   return (
     <ReplayRunView
-      r={r}
-      a={analysis.data}
+      run={r}
+      analysis={analysis.data}
       shiftId={shiftId ?? null}
       busy={busy}
       err={err}

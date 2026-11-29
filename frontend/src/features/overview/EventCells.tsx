@@ -6,8 +6,8 @@ import { IconSpark } from '../../shared/icons'
 import type { EventRow } from '../../shared/types'
 
 /** Ячейка «Вероятная причина»: состояние анализа ИИ или предложенная категория (это не решение). */
-export function AiCell({ e }: { e: EventRow }) {
-  const as = e.assessment
+export function AiCell({ event }: { event: EventRow }) {
+  const as = event.assessment
   if (!as) return <span className="muted">Анализ не выполнен</span>
   if (as.status === 'running') return <span className="muted">Анализ выполняется…</span>
   if (as.status === 'error') return <span className="text-stop">Ошибка анализа</span>
@@ -24,20 +24,20 @@ export function AiCell({ e }: { e: EventRow }) {
  * Ячейка «Решение»: категория мастера, «нужен пересмотр» (после решения появились новые свидетельства),
  * «нужно уточнить» или «на проверке».
  */
-export function DecisionCell({ e }: { e: EventRow }) {
-  if (e.decision && e.review_status === 'needs_review')
+export function DecisionCell({ event }: { event: EventRow }) {
+  if (event.decision && event.review_status === 'needs_review')
     return (
       <span className="status status-warn" title="После решения появились новые свидетельства">
-        <i /> {e.decision.category_title} · нужен пересмотр
+        <i /> {event.decision.category_title} · нужен пересмотр
       </span>
     )
-  if (e.decision)
+  if (event.decision)
     return (
       <span className="status status-ok">
-        <i /> {e.decision.category_title}
+        <i /> {event.decision.category_title}
       </span>
     )
-  if (e.review_status === 'needs_clarification')
+  if (event.review_status === 'needs_clarification')
     return (
       <span className="status status-warn">
         <i /> Нужно уточнить

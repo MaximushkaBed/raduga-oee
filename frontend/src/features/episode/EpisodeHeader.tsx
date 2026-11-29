@@ -8,8 +8,8 @@ import { cavitiesLabel, hms } from './notes'
 import type { EpisodeDetail } from './types'
 
 /** Заголовок с интервалом, чипами контекста и пейджером эпизодов. */
-export function EpisodeHeader({ d, onGo }: { d: EpisodeDetail; onGo: (index: number) => void }) {
-  const ep = d.episode
+export function EpisodeHeader({ detail, onGo }: { detail: EpisodeDetail; onGo: (index: number) => void }) {
+  const ep = detail.episode
   return (
     <div className="page-head">
       <div>
@@ -28,29 +28,29 @@ export function EpisodeHeader({ d, onGo }: { d: EpisodeDetail; onGo: (index: num
       </div>
       <div className="episode-head-right">
         <div className="pickers" aria-label="Контекст смены (только просмотр)">
-          <span className="chip-ro">{d.context.machine}</span>
-          <span className="chip-ro">{d.context.product}</span>
-          <span className="chip-ro">{cavitiesLabel(d.context.active_cavities)}</span>
-          <span className="chip-ro">{date(d.context.date)}</span>
+          <span className="chip-ro">{detail.context.machine}</span>
+          <span className="chip-ro">{detail.context.product}</span>
+          <span className="chip-ro">{cavitiesLabel(detail.context.active_cavities)}</span>
+          <span className="chip-ro">{date(detail.context.date)}</span>
         </div>
         <div className="pager">
           <button
             type="button"
             className="btn btn-ghost icon-btn"
-            disabled={d.prev === null}
-            onClick={() => d.prev && onGo(d.prev)}
+            disabled={detail.prev === null}
+            onClick={() => detail.prev && onGo(detail.prev)}
             aria-label="Предыдущий эпизод"
           >
             <IconBack />
           </button>
           <span>
-            {ep.index} из {d.total}
+            {ep.index} из {detail.total}
           </span>
           <button
             type="button"
             className="btn btn-ghost icon-btn"
-            disabled={d.next === null}
-            onClick={() => d.next && onGo(d.next)}
+            disabled={detail.next === null}
+            onClick={() => detail.next && onGo(detail.next)}
             aria-label="Следующий эпизод"
           >
             <IconChevron />

@@ -1,18 +1,8 @@
 /**
  * Экран 17 «Участники и доступ» — `/settings/members[?tab=org][&member=…|&invite=1]`.
- * Данные: `GET /members` (участники, каталог участков и станков, роли, что можно текущему пользователю),
- * `GET /invitations`; действия — `PUT /members/{id}/assignments`, `POST /members/{id}/disable|enable`,
- * `GET /members/{id}/audit`, `POST /invitations`, `POST /invitations/{id}/revoke`.
- *
- * Правила экрана (ADR-0007):
- * - что можно менять, сервер сообщает в `abilities`; кнопки и редактируемые роли — только отражение,
- *   каждое изменение сервер проверяет заново (базовые роли — владелец и администратор,
- *   привилегированные — только владелец, свои назначения — только владелец);
- * - назначение = роль + область: вся компания, участок целиком или отдельные станки;
- * - `expected_revision` защищает от одновременной правки доступа двумя людьми (сервер ответит 409);
- * - выбранный участник и открытое приглашение хранятся в адресе — панель переживает перезагрузку.
- *
- * Здесь только загрузка данных и раскладка; таблицы, панели и правила доступа — в `members/`.
+ * Назначение = роль + область (компания, участок или станки). Что можно менять, сервер сообщает
+ * в `abilities` и каждое изменение проверяет заново (ADR-0007); `expected_revision` защищает
+ * от одновременной правки (409). Выбранный участник и приглашение — в адресе. Части — в `members/`.
  */
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -47,7 +37,12 @@ export function MembersPage() {
   const setParam = (k: string, v: string | null) => setSearch(withMembersParam(search, k, v), { replace: true })
 
   const crumbs = ['Настройки', tab === 'org' ? 'Организация' : 'Участники']
-  if (members.error || !members.data) return <PageState crumbs={crumbs} error={members.error} />
+  if (members.error || !members.data)
+    return (
+      <Shell crumbs={crumbs}>
+        <PageState error={members.error} />
+      </Shell>
+    )
   const d = members.data
   const selected = d.members.find((x) => x.id === selectedId) ?? null
   const myRoles = membership?.assignments.map((a) => a.role_title) ?? []
@@ -68,7 +63,7 @@ export function MembersPage() {
           <MembersTabs tab={tab} onOrg={() => setParam('tab', 'org')} onMembers={() => setParam('tab', null)} />
 
           {tab === 'org' ? (
-            <OrgTab d={d} />
+            <OrgTab membersData={d} />
           ) : (
             <>
               <p className="muted">Управляйте участниками, их ролями и доступом к данным производства.</p>
@@ -91,8 +86,8 @@ export function MembersPage() {
         {selected && (
           <MemberEditor
             key={`${selected.id}-${selected.revision}`}
-            m={selected}
-            d={d}
+            member={selected}
+            membersData={d}
             org={org!}
             justSaved={savedKey === `${selected.id}-${selected.revision}`}
             onClose={() => setParam('member', null)}
@@ -105,7 +100,7 @@ export function MembersPage() {
         )}
         {inviting && !selected && (
           <InviteEditor
-            d={d}
+            membersData={d}
             org={org!}
             onClose={() => setParam('invite', null)}
             onCreated={() => invitations.reload(true)}

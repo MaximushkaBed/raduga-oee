@@ -1,13 +1,8 @@
 /**
- * Экран 06 «Симуляция N дней» — `/scenarios/runs/:runId` для прогона по сценарию (`kind = 'scenario'`).
- * Данные: `RunInfo` от родителя (`RunPage` опрашивает его, пока прогон идёт), `GET /runs/{id}/forecast-view`
- * (наблюдения и прогнозы), команды — `POST /runs/{id}/commands`, повтор — `POST /scenarios/{version}/runs`.
- *
- * Правила экрана:
- * - прогноз выпускается только по полным сменам истории; пока их мало, вместо числа — сколько не хватает;
- * - на графике будущие смены — только ось расписания, значений до их наступления нет;
- * - «что влияет на прогноз» объясняется по поступившим событиям, а не по параметрам генератора;
- * - управлять прогоном может только его владелец (`can_control`), остальные видят отчёт.
+ * Экран 06 «Симуляция N дней» — `/scenarios/runs/:runId` для прогона по сценарию; прогон обновляет `RunPage`.
+ * Прогноз — только по полным сменам истории; пока их мало, вместо числа — сколько не хватает.
+ * Будущие смены на графике — только ось расписания. «Что влияет на прогноз» — по поступившим
+ * событиям, а не по параметрам генератора. Управляет прогоном только владелец (`can_control`).
  */
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
@@ -31,29 +26,29 @@ function wallEstimate(r: RunInfo) {
 
 /**
  * Экран 06: прогон по сценарию с виртуальными часами, наблюдениями и прогнозом на следующую смену.
- * @param setRun кладёт ответ команды в состояние родителя, чтобы не ждать следующего опроса.
+ * @param setRun кладёт ответ команды в состояние родителя, чтобы не ждать следующего обновления.
  */
-export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; setRun: (r: RunInfo) => void }) {
-  const view = useAsync(() => api.get<ForecastView>(orgUrl(org, `/runs/${r.id}/forecast-view`)), [org, r.id])
-  const s = r.scenario!
+export function ScenarioRunView({ run, org, setRun }: { run: RunInfo; org: string; setRun: (r: RunInfo) => void }) {
+  const view = useAsync(() => api.get<ForecastView>(orgUrl(org, `/runs/${run.id}/forecast-view`)), [org, run.id])
+  const s = run.scenario!
   // тот же сценарий, seed и дата начала — события повторятся один в один
-  const { busy, err, cmd, restart } = useRunCommands(org, r.id, setRun, {
+  const { busy, err, cmd, restart } = useRunCommands(org, run.id, setRun, {
     path: `/scenarios/${s.version_id}/runs`,
-    body: { speed: r.speed, seed: s.seed, start_date: s.start_date },
+    body: { speed: run.speed, seed: s.seed, start_date: s.start_date },
   })
   const spec = s.spec
-  const days = scheduleDays(r)
+  const days = scheduleDays(run)
   const v = view.data
   const reload = view.reload
 
   // Прогноз выпускается в конце смены, поэтому forecast-view перечитываем не по таймеру, а когда
-  // закрылась очередная смена или сменился статус прогона (данные `r` уже опрашивает RunPage).
+  // закрылась очередная смена или сменился статус прогона (сам прогон обновляет RunPage).
   useEffect(() => {
     void reload(true)
-  }, [s.days_done, r.status, reload])
+  }, [s.days_done, run.status, reload])
 
   const cur = v?.current
-  const controls = r.can_control && r.status !== 'completed' && r.status !== 'failed'
+  const controls = run.can_control && run.status !== 'completed' && run.status !== 'failed'
   const lastObs = v?.observations[v.observations.length - 1]
 
   return (
@@ -72,11 +67,11 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             <span className="chip-ro">Синтетический сценарий</span>
           </div>
           <div className="subtitle">
-            {r.machine} · {s.name} · версия {s.version} · seed {s.seed}
+            {run.machine} · {s.name} · версия {s.version} · seed {s.seed}
           </div>
         </div>
         <RunHead
-          r={r}
+          run={run}
           end={
             <Link className="btn btn-ghost" to="/scenarios/new">
               + Новый сценарий
@@ -127,7 +122,7 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             ) : (
               <>
                 <h2 className="dark-title">
-                  {r.status === 'completed' ? 'Сценарий завершён: новых прогнозов нет' : 'Прогноз ещё не выпущен'}
+                  {run.status === 'completed' ? 'Сценарий завершён: новых прогнозов нет' : 'Прогноз ещё не выпущен'}
                 </h2>
                 {v && v.history_needed > 0 && (
                   <p className="dark-muted">
@@ -155,18 +150,18 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
 
           <div className="timeline-card">
             <div className="progress big" aria-label={`День ${s.day_now} из ${s.days_total}`}>
-              <span style={{ width: `${Math.min(100, r.progress * 100)}%` }} />
+              <span style={{ width: `${Math.min(100, run.progress * 100)}%` }} />
             </div>
             <div className="progress-scale small muted">
               <span>1 день</span>
               <span>
-                закрыто смен: {s.days_done} · событий {int(r.events_delivered)} из {int(r.events_total)}
+                закрыто смен: {s.days_done} · событий {int(run.events_delivered)} из {int(run.events_total)}
               </span>
               <span>{s.days_total} день</span>
             </div>
             {controls ? (
               <div className="controls-row">
-                {r.status === 'running' ? (
+                {run.status === 'running' ? (
                   <button type="button" className="btn btn-dark" onClick={() => cmd('pause')} disabled={busy}>
                     ❚❚ Пауза
                   </button>
@@ -179,13 +174,13 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
                   {busy ? 'Обработка…' : 'Следующая смена →'}
                 </button>
                 <div className="segmented" role="radiogroup" aria-label="Скорость">
-                  {r.speeds.map((x) => (
+                  {run.speeds.map((x) => (
                     <button
                       type="button"
                       key={x}
                       role="radio"
-                      aria-checked={r.speed === x}
-                      className={r.speed === x ? 'active lime' : ''}
+                      aria-checked={run.speed === x}
+                      className={run.speed === x ? 'active lime' : ''}
                       disabled={busy}
                       onClick={() => cmd('speed', x)}
                     >
@@ -193,9 +188,9 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
                     </button>
                   ))}
                 </div>
-                <span className="muted small">{wallEstimate(r)}</span>
+                <span className="muted small">{wallEstimate(run)}</span>
               </div>
-            ) : r.can_control ? (
+            ) : run.can_control ? (
               <div className="controls-row">
                 <button type="button" className="btn btn-primary" onClick={() => void restart()} disabled={busy}>
                   Новый прогон с теми же условиями
@@ -203,11 +198,11 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
               </div>
             ) : (
               <p className="muted small">
-                Прогон запустил {r.owner}: управление доступно только ему, отчёт — в вашей области.
+                Прогон запустил {run.owner}: управление доступно только ему, отчёт — в вашей области.
               </p>
             )}
             {err && <div className="alert alert-error">{err}</div>}
-            {r.error && <div className="alert alert-error">{r.error}</div>}
+            {run.error && <div className="alert alert-error">{run.error}</div>}
           </div>
         </div>
 
@@ -268,7 +263,7 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
           )}
           <p className="muted small">Объяснение основано на поступивших событиях, а не на параметрах генератора.</p>
           {lastObs && (
-            <Link className="link" to={`/shifts${qs({ source: r.source.slug })}`}>
+            <Link className="link" to={`/shifts${qs({ source: run.source.slug })}`}>
               Открыть наблюдения <IconArrow />
             </Link>
           )}

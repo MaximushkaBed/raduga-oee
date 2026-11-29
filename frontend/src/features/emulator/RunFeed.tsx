@@ -7,13 +7,13 @@ import type { RunInfo } from '../../shared/types'
 import { feedCounts } from './labels'
 
 /** Боковая панель со счётчиками и лентой событий. */
-export function RunFeed({ r }: { r: RunInfo }) {
+export function RunFeed({ run }: { run: RunInfo }) {
   return (
     <aside className="panel side feed-panel">
       <h3>Поступившие события</h3>
-      <div className="feed-counts small muted">{feedCounts(r.counts)}</div>
+      <div className="feed-counts small muted">{feedCounts(run.counts)}</div>
       <ol className="feed">
-        {r.feed?.map((f) => (
+        {run.feed?.map((f) => (
           <li key={f.seq} className={`feed-${f.type}`}>
             <span className="feed-time">{timeSec(f.available_at)}</span>
             <span>

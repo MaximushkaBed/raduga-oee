@@ -13,7 +13,7 @@ import type { EpisodeDetail } from './types'
 
 /** Записи об интервале, форма наблюдения и ссылка на все эпизоды смены. */
 export function EpisodeSide({
-  d,
+  detail,
   org,
   shiftId,
   source,
@@ -21,7 +21,7 @@ export function EpisodeSide({
   onFormOpen,
   onReload,
 }: {
-  d: EpisodeDetail
+  detail: EpisodeDetail
   org: string
   shiftId: string | undefined
   source: string
@@ -30,10 +30,10 @@ export function EpisodeSide({
   /** тихая перезагрузка эпизода после сохранения наблюдения или его версии */
   onReload: () => Promise<void>
 }) {
-  const ep = d.episode
+  const ep = detail.episode
   return (
     <aside className="panel side ep-side">
-      {d.evidence.length === 0 ? (
+      {detail.evidence.length === 0 ? (
         <>
           <h2>Причина не установлена</h2>
           <p className="muted">Сообщений контроллера и записей мастера об этом интервале нет.</p>
@@ -45,20 +45,20 @@ export function EpisodeSide({
             Причина замедления не классифицируется автоматически — это наблюдения людей и сообщения станка.
           </p>
           <ul className="evidence">
-            {d.evidence.map((r) => (
-              <EvidenceItem key={`${r.record_id}-${r.revision ?? 0}`} r={r} org={org} onSaved={onReload} />
+            {detail.evidence.map((r) => (
+              <EvidenceItem key={`${r.record_id}-${r.revision ?? 0}`} evidence={r} org={org} onSaved={onReload} />
             ))}
           </ul>
         </>
       )}
 
       <h3>Что можно сделать</h3>
-      {d.permissions.notes_create ? (
+      {detail.permissions.notes_create ? (
         formOpen ? (
           <NoteForm
             org={org}
-            shiftId={d.context.shift_id}
-            day={d.context.date}
+            shiftId={detail.context.shift_id}
+            day={detail.context.date}
             initialStart={hms(ep.start)}
             initialEnd={hms(ep.end)}
             onCancel={() => onFormOpen(false)}

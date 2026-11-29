@@ -1,15 +1,9 @@
 /**
  * Экран 01 «Обзор смены» — `/shifts/:shiftId?source=…&tab=cycles|states|output&episode=N`.
- * Данные: `GET /shifts/{id}/analysis` (показатели, циклы, состояния, эпизоды, остановки — всё считает сервер).
- *
- * Правила экрана:
- * - неизвестное показывается «—», не 0: при неполных данных OEE, выполнение и структура потерь не выводятся;
- * - линия циклов рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL), «нет связи» — штриховка с подписью;
- * - идущая смена (эмулятор) опрашивается каждые 2 с, закрытая — загружается один раз;
- * - вкладка и выбранный эпизод хранятся в адресе, чтобы «назад» с экранов 03/04 возвращал то же состояние;
- * - янтарный участок ведёт на 04, строка остановки — на 03, «Что, если…» — на 11.
- *
- * Здесь только загрузка данных, состояние адреса и раскладка; панели и подписи — в `overview/`.
+ * Всё считает сервер (`GET /shifts/{id}/analysis`); неизвестное — «—», не 0.
+ * Идущую смену перечитываем по `telemetry.changed` из SSE, без потока — опрос раз в 2 с.
+ * Вкладка и эпизод хранятся в адресе, чтобы «назад» с экранов 03/04 возвращал то же состояние.
+ * Здесь загрузка и раскладка; панели и подписи — в `overview/`.
  */
 import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -25,12 +19,9 @@ import { OeeFormula } from './overview/OeeFormula'
 import { OverviewAside } from './overview/OverviewAside'
 import { OverviewKpis } from './overview/OverviewKpis'
 import { ShiftChartsPanel } from './overview/ShiftChartsPanel'
-import { episodeUrl, LIVE_POLL_MS, parseEpisode, parseTab, type Tab, withTab } from './overview/shiftView'
+import { AREA_CRUMB, episodeUrl, LIVE_POLL_MS, parseEpisode, parseTab, type Tab, withTab } from './overview/shiftView'
 import { StopsPanel } from './overview/StopsPanel'
 import { ShiftPicker } from './overview/ShiftPicker'
-
-// ячейки остановки раньше жили в этом модуле; реэкспорт сохраняет его прежний публичный набор
-export { AiCell, DecisionCell } from './overview/EventCells'
 
 /** Обзор одной смены: показатели OEE, графики, структура потерь и список остановок. */
 export function OverviewPage() {
@@ -57,12 +48,17 @@ export function OverviewPage() {
   // выбор янтарного участка открывает экран 04; источник передаём дальше, чтобы он не сменился молча
   const selectEpisode = (i: number) => navigate(episodeUrl(shiftId!, source, i))
 
-  if (error || !a) return <PageState crumbs={['Обзор']} error={error} />
+  if (error || !a)
+    return (
+      <Shell crumbs={[AREA_CRUMB]}>
+        <PageState error={error} />
+      </Shell>
+    )
 
   const mt = a.metrics
 
   return (
-    <Shell crumbs={['Пластмассы', `Смена ${a.context.shift}`]}>
+    <Shell crumbs={[AREA_CRUMB, `Смена ${a.context.shift}`]}>
       <div className="page-head">
         <div>
           {/* экран одной смены: в заголовке — смена и станок, «Обзор производства» — у сводки /overview */}
@@ -81,16 +77,16 @@ export function OverviewPage() {
         />
       </div>
 
-      <DataAlerts a={a} />
-      <OverviewKpis mt={mt} showFormula={showFormula} onToggleFormula={() => setShowFormula((v) => !v)} />
-      {showFormula && mt.complete && <OeeFormula mt={mt} />}
+      <DataAlerts analysis={a} />
+      <OverviewKpis metrics={mt} showFormula={showFormula} onToggleFormula={() => setShowFormula((v) => !v)} />
+      {showFormula && mt.complete && <OeeFormula metrics={mt} />}
 
       <section className="grid-2">
-        <ShiftChartsPanel a={a} tab={tab} onTab={setTab} episode={episode} onSelectEpisode={selectEpisode} />
-        <OverviewAside a={a} source={source} shiftId={shiftId} onSelectEpisode={selectEpisode} />
+        <ShiftChartsPanel analysis={a} tab={tab} onTab={setTab} episode={episode} onSelectEpisode={selectEpisode} />
+        <OverviewAside analysis={a} source={source} shiftId={shiftId} onSelectEpisode={selectEpisode} />
       </section>
 
-      <StopsPanel a={a} source={source} />
+      <StopsPanel analysis={a} source={source} />
     </Shell>
   )
 }

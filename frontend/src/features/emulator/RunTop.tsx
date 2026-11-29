@@ -9,46 +9,46 @@ import { isRunFinished } from './labels'
 
 /** Часы и управление прогоном воспроизведения смены. */
 export function RunTop({
-  r,
+  run,
   busy,
   err,
   onCmd,
   onRestart,
 }: {
-  r: RunInfo
+  run: RunInfo
   busy: boolean
   err: string | null
   onCmd: (action: string, speed?: number) => void
   onRestart: () => void
 }) {
-  const finished = isRunFinished(r.status)
+  const finished = isRunFinished(run.status)
   return (
     <section className="emu-top">
       <div className="clock">
         <span className="muted small">Время смены (виртуальное)</span>
-        <b>{timeSec(r.virtual_now)}</b>
-        <div className="progress" aria-label={`Прогресс ${pct(r.progress)}`}>
-          <span style={{ width: `${Math.min(100, r.progress * 100)}%` }} />
+        <b>{timeSec(run.virtual_now)}</b>
+        <div className="progress" aria-label={`Прогресс ${pct(run.progress)}`}>
+          <span style={{ width: `${Math.min(100, run.progress * 100)}%` }} />
         </div>
         <div className="progress-scale small muted">
-          <span>{time(r.virtual_start)}</span>
+          <span>{time(run.virtual_start)}</span>
           <span>
-            событий {int(r.events_delivered)} из {int(r.events_total)}
+            событий {int(run.events_delivered)} из {int(run.events_total)}
           </span>
-          <span>{time(r.virtual_end)}</span>
+          <span>{time(run.virtual_end)}</span>
         </div>
       </div>
       <div className="emu-controls">
-        {r.can_control && !finished && (
+        {run.can_control && !finished && (
           <>
             <div className="segmented" role="radiogroup" aria-label="Скорость">
-              {r.speeds.map((v) => (
+              {run.speeds.map((v) => (
                 <button
                   type="button"
                   key={v}
                   role="radio"
-                  aria-checked={r.speed === v}
-                  className={r.speed === v ? 'active' : ''}
+                  aria-checked={run.speed === v}
+                  className={run.speed === v ? 'active' : ''}
                   disabled={busy}
                   onClick={() => onCmd('speed', v)}
                 >
@@ -57,7 +57,7 @@ export function RunTop({
               ))}
             </div>
             <div className="actions">
-              {r.status === 'running' ? (
+              {run.status === 'running' ? (
                 <button type="button" className="btn btn-ghost" onClick={() => onCmd('pause')} disabled={busy}>
                   Пауза
                 </button>
@@ -72,14 +72,14 @@ export function RunTop({
             </div>
           </>
         )}
-        {r.can_control && finished && (
+        {run.can_control && finished && (
           <button type="button" className="btn btn-primary" onClick={onRestart} disabled={busy}>
             Новый прогон с теми же условиями
           </button>
         )}
-        {!r.can_control && <p className="muted small">Управляет прогоном только тот, кто его запустил.</p>}
+        {!run.can_control && <p className="muted small">Управляет прогоном только тот, кто его запустил.</p>}
         {err && <div className="alert alert-error">{err}</div>}
-        {r.error && <div className="alert alert-error">{r.error}</div>}
+        {run.error && <div className="alert alert-error">{run.error}</div>}
       </div>
     </section>
   )

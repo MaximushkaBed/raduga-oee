@@ -3,7 +3,7 @@
  * от исходных данных станка и сохраняется с именем автора.
  */
 import { useState, type FormEvent } from 'react'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import { buildNoteRequest } from './notes'
 
 /**
@@ -41,7 +41,7 @@ export function NoteForm({
       await api.post(orgUrl(org, '/notes'), buildNoteRequest(shiftId, day, start, end, comment))
       await onSaved()
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Не удалось сохранить наблюдение.')
+      setError(errorText(err, 'Не удалось сохранить наблюдение.'))
     } finally {
       setSaving(false)
     }

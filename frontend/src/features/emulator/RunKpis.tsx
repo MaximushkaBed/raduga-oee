@@ -12,23 +12,23 @@ import type { Analysis, RunInfo } from '../../shared/types'
 import { lastCycleHint, machineStateLabel } from './labels'
 
 /** Четыре плитки: состояние станка, выпуск, доступность/OEE, производительность/годные. */
-export function RunKpis({ r, a }: { r: RunInfo; a: Analysis }) {
+export function RunKpis({ run, analysis }: { run: RunInfo; analysis: Analysis }) {
   // live есть только у идущей смены: до её конца брак и OEE неизвестны, показываем A и P на сейчас
-  const lm = a.metrics.live
-  const mt = a.metrics
+  const lm = analysis.metrics.live
+  const mt = analysis.metrics
   return (
     <section className="kpis">
       <div className="kpi">
         <span className="kpi-label">Состояние станка</span>
         <b className={`kpi-value small-value ${lm?.current_state === 'STOP' ? 'text-stop' : ''}`}>
-          {machineStateLabel(lm, r.status)}
+          {machineStateLabel(lm, run.status)}
         </b>
         <span className="kpi-sub">{lm?.current_state_since ? `с ${timeSec(lm.current_state_since)}` : ' '}</span>
       </div>
       <div className="kpi">
         <span className="kpi-label">Произведено (по циклам)</span>
         <b className="kpi-value">{int(lm ? lm.produced_cycles : mt.produced)}</b>
-        <span className="kpi-sub">{lastCycleHint(r.last_cycle)}</span>
+        <span className="kpi-sub">{lastCycleHint(run.last_cycle)}</span>
       </div>
       <div className="kpi">
         <span className="kpi-label">{lm ? 'Доступность на сейчас' : 'OEE'}</span>

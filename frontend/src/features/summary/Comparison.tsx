@@ -3,7 +3,7 @@
  * Выбранная пара сохраняется в `?a=&b=`, чтобы «назад» со смены вернул сравнение.
  */
 import { useState } from 'react'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import type { Analysis } from '../../shared/types'
 import { canCompare, defaultComparePair, withComparePair } from './compare'
 import { CompareTable } from '../compare/CompareTable'
@@ -15,23 +15,23 @@ import type { Summary } from './types'
  * смена выбора сбрасывает его, чтобы таблица не подписывала старые данные новыми названиями.
  */
 export function Comparison({
-  o,
+  summary,
   org,
   source,
   search,
   setSearch,
   onOpen,
 }: {
-  o: Summary
+  summary: Summary
   org: string
   source: string
   search: URLSearchParams
   setSearch: (s: URLSearchParams, opts?: { replace?: boolean }) => void
   onOpen: (shiftId: string) => void
 }) {
-  const options = o.all_shifts
-  const [a, setA] = useState(() => defaultComparePair(o, search.get('a'), search.get('b'))[0])
-  const [b, setB] = useState(() => defaultComparePair(o, search.get('a'), search.get('b'))[1])
+  const options = summary.all_shifts
+  const [a, setA] = useState(() => defaultComparePair(summary, search.get('a'), search.get('b'))[0])
+  const [b, setB] = useState(() => defaultComparePair(summary, search.get('a'), search.get('b'))[1])
   const [result, setResult] = useState<[Analysis, Analysis] | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -47,7 +47,7 @@ export function Comparison({
       setResult([first, second])
       setSearch(withComparePair(search, a, b), { replace: true })
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Не удалось сравнить.')
+      setErr(errorText(e, 'Не удалось сравнить.'))
     } finally {
       setBusy(false)
     }

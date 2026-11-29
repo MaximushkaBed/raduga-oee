@@ -1,15 +1,8 @@
 /**
  * Экран 08 «Источник» — `/sources/:sourceSlug`: что загружено в источник и насколько данные полны.
- * Данные: `GET /sources/{source}` — состав принятых файлов, число строк и потеря связи, посчитанные
- * сервером в одном снимке и в пределах прав (docs/architecture/data-ingestion.md, «Карточка источника»);
- * по кнопке — `GET /sources/{source}/records` (исходные строки файла страницами).
- *
- * Правила (ТЗ экрана 08):
- * - файлы принятых пакетов сгруппированы по семи типам схемы (тип — по заголовку CSV, а не по имени);
- * - строки и их число видны только с правом `sources.raw.read`, смены и потеря связи — с `production.read`;
- *   сервер отдаёт `null` вместо недоступного, и экран так и подписывает, а не показывает ноль;
- * - неполная смена — предупреждение с длительностью и интервалами без связи, покрытием и ссылкой на смену;
- * - «Повторные записи: не обнаружены» — только когда сервер подтвердил ноль.
+ * Файлы сгруппированы по типам схемы (тип — по заголовку CSV, а не по имени). Строки видны только
+ * с `sources.raw.read`, смены и потеря связи — с `production.read`: вместо недоступного сервер отдаёт
+ * `null`, и экран так и подписывает, а не показывает ноль.
  */
 import { Link, useParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
@@ -31,24 +24,31 @@ import {
   type SourceDetail,
 } from './source/sourceFiles'
 
+/** Подпись под числом смен: без права на производственные данные — почему их не видно. */
+function shiftsSubText(prod: SourceDetail['production']): string {
+  if (!prod) return 'видны с правом на производственные данные'
+  const n = prod.signal_warnings.length
+  return n ? `${n} с потерей связи` : 'потери связи нет'
+}
+
 /** Предупреждение о потере связи в смене: интервалы, покрытие и область сводки ОТК — из ответа сервера. */
-function SignalWarningBox({ w, source }: { w: SignalWarning; source: string }) {
-  const scope = qualityScopeText(w.quality_scope)
-  const intervals = w.intervals
+function SignalWarningBox({ warning, source }: { warning: SignalWarning; source: string }) {
+  const scope = qualityScopeText(warning.quality_scope)
+  const intervals = warning.intervals
     .map((i) => range(i.start, i.end) + (i.open ? ' (связь ещё не восстановлена)' : ''))
     .join(', ')
   return (
     <div className="alert alert-warn">
       <b>
-        {w.machine} · {w.shift} · {minutes(w.no_signal_seconds)} без связи
+        {warning.machine} · {warning.shift} · {minutes(warning.no_signal_seconds)} без связи
       </b>
       <div className="small">
-        {w.intervals.length > 0 && `${date(w.intervals[0].start)}, ${intervals}`}
-        {w.coverage != null && ` · покрытие планового времени ${pct(w.coverage, 1)}`}
+        {warning.intervals.length > 0 && `${date(warning.intervals[0].start)}, ${intervals}`}
+        {warning.coverage != null && ` · покрытие планового времени ${pct(warning.coverage, 1)}`}
         {scope && ` · ${scope}`}
       </div>
-      <Link className="link" to={`/shifts/${w.shift_id}${qs({ source })}`}>
-        Открыть смену {w.shift}
+      <Link className="link" to={`/shifts/${warning.shift_id}${qs({ source })}`}>
+        Открыть смену {warning.shift}
       </Link>
     </div>
   )
@@ -69,7 +69,11 @@ export function SourceDetailPage() {
     card.data?.title ?? sourceSlug ?? '',
   ]
   if (card.error || !card.data)
-    return <PageState crumbs={crumbs} error={card.error} onRetry={() => void card.reload()} />
+    return (
+      <Shell crumbs={crumbs}>
+        <PageState error={card.error} onRetry={() => void card.reload()} />
+      </Shell>
+    )
 
   const src = card.data
   const groups = groupFiles(src.files)
@@ -96,18 +100,12 @@ export function SourceDetailPage() {
         {/* production.shift_count / machine_count — смены источника на станках с production.read */}
         <div className="kpi">
           <span className="kpi-label">Смены</span>
-          <b className="kpi-value">{prod ? int(prod.shift_count) : '—'}</b>
-          <span className="kpi-sub">
-            {!prod
-              ? 'видны с правом на производственные данные'
-              : prod.signal_warnings.length
-                ? `${prod.signal_warnings.length} с потерей связи`
-                : 'потери связи нет'}
-          </span>
+          <b className="kpi-value">{int(prod?.shift_count)}</b>
+          <span className="kpi-sub">{shiftsSubText(prod)}</span>
         </div>
         <div className="kpi">
           <span className="kpi-label">Станки</span>
-          <b className="kpi-value">{prod ? int(prod.machine_count) : '—'}</b>
+          <b className="kpi-value">{int(prod?.machine_count)}</b>
           <span className="kpi-sub"> </span>
         </div>
         {/* files — CSV принятых пакетов; тип по заголовку файла (schema_type) */}
@@ -124,7 +122,7 @@ export function SourceDetailPage() {
         <section className="panel">
           <h2>Неполные данные</h2>
           {prod.signal_warnings.map((w) => (
-            <SignalWarningBox key={w.shift_id} w={w} source={src.slug} />
+            <SignalWarningBox key={w.shift_id} warning={w} source={src.slug} />
           ))}
         </section>
       )}

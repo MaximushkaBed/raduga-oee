@@ -10,40 +10,48 @@ import { CyclesChart, shiftChartProps, StateBar, StateLegend } from '../charts'
 import { RunComparison } from './RunComparison'
 
 /** Графики смены, счётчики остановок и эпизодов, после завершения — сверка с исходной сменой. */
-export function RunShiftPanel({ r, a, shiftId }: { r: RunInfo; a: Analysis | null; shiftId: string | null }) {
+export function RunShiftPanel({
+  run,
+  analysis,
+  shiftId,
+}: {
+  run: RunInfo
+  analysis: Analysis | null
+  shiftId: string | null
+}) {
   return (
     <div className="panel">
       <div className="panel-head">
         <h2>Смена по мере поступления событий</h2>
         {shiftId && (
-          <Link className="link" to={`/shifts/${shiftId}${qs({ source: r.source.slug })}`}>
+          <Link className="link" to={`/shifts/${shiftId}${qs({ source: run.source.slug })}`}>
             Открыть обзор смены <IconArrow />
           </Link>
         )}
       </div>
-      {!a && <p className="muted">Ожидание первых событий…</p>}
-      {a && (
+      {!analysis && <p className="muted">Ожидание первых событий…</p>}
+      {analysis && (
         <>
-          <CyclesChart {...shiftChartProps(a)} />
+          <CyclesChart {...shiftChartProps(analysis)} />
           <div className="statebar-wrap">
-            <StateBar states={a.states} start={a.context.start} end={a.context.end} aligned />
+            <StateBar states={analysis.states} start={analysis.context.start} end={analysis.context.end} aligned />
             <StateLegend withUnknown={false} />
           </div>
           <div className="footnote">
-            Остановок закрыто: {a.events.length}
-            {a.events.length > 0 && (
+            Остановок закрыто: {analysis.events.length}
+            {analysis.events.length > 0 && (
               <>
                 {' · '}
-                <Link to={`/events${qs({ source: r.source.slug, shift: shiftId, status: 'all' })}`}>
+                <Link to={`/events${qs({ source: run.source.slug, shift: shiftId, status: 'all' })}`}>
                   разобрать в «Событиях»
                 </Link>
               </>
             )}
-            {' · '}эпизодов замедления: {a.episodes.length}
+            {' · '}эпизодов замедления: {analysis.episodes.length}
           </div>
         </>
       )}
-      {r.comparison && <RunComparison comparison={r.comparison} templateShift={r.template?.shift} />}
+      {run.comparison && <RunComparison comparison={run.comparison} templateShift={run.template?.shift} />}
     </div>
   )
 }

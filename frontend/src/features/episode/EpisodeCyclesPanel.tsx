@@ -13,7 +13,7 @@ import { useCycleWindow } from './useCycleWindow'
 
 /** График и таблица циклов; `showAll` хранит страница, чтобы листание эпизодов сворачивало таблицу. */
 export function EpisodeCyclesPanel({
-  d,
+  detail,
   org,
   shiftId,
   win,
@@ -22,7 +22,7 @@ export function EpisodeCyclesPanel({
   showAll,
   onToggleAll,
 }: {
-  d: EpisodeDetail
+  detail: EpisodeDetail
   org: string
   shiftId: string
   win: WindowKey
@@ -31,9 +31,9 @@ export function EpisodeCyclesPanel({
   showAll: boolean
   onToggleAll: () => void
 }) {
-  const ep = d.episode
-  const rows = visibleCycles(d.cycles, showAll)
-  const view = useCycleWindow(org, shiftId, d, win)
+  const ep = detail.episode
+  const rows = visibleCycles(detail.cycles, showAll)
+  const view = useCycleWindow(org, shiftId, detail, win)
   const shown = view.shown
   const bands = chartEpisodes(ep, view.episodes, shown)
   const others = bands.length - 1
@@ -61,7 +61,7 @@ export function EpisodeCyclesPanel({
           start={shown.start}
           end={shown.end}
           cycles={shown.cycles}
-          ideal={d.context.ideal_cycle_s}
+          ideal={detail.context.ideal_cycle_s}
           episodes={bands}
           selected={ep.index}
           onSelect={others > 0 ? (i) => i !== ep.index && onGo(i) : undefined}
@@ -72,13 +72,13 @@ export function EpisodeCyclesPanel({
         {view.loading
           ? 'Загружаем циклы окна…'
           : windowCaption(shown.key, others, shown.truncated, shown.cycles.length)}{' '}
-        {d.method}
+        {detail.method}
       </div>
 
       <div className="panel-head cycles-head">
         <h2>Циклы</h2>
         <span className="muted small">
-          Показаны {rows.length} из {int(d.cycles.length)} циклов эпизода
+          Показаны {rows.length} из {int(detail.cycles.length)} циклов эпизода
         </span>
       </div>
       <table className="table compact">
@@ -101,9 +101,9 @@ export function EpisodeCyclesPanel({
           ))}
         </tbody>
       </table>
-      {d.cycles.length > SHOWN && (
+      {detail.cycles.length > SHOWN && (
         <button type="button" className="link more" onClick={onToggleAll}>
-          {showAll ? 'Свернуть' : `Показать все ${d.cycles.length}`}
+          {showAll ? 'Свернуть' : `Показать все ${detail.cycles.length}`}
         </button>
       )}
       <div className="footnote">Время в таблице — завершение цикла (так его передаёт контроллер).</div>

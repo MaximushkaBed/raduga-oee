@@ -122,7 +122,7 @@ export function rejectRateHint(rate: number): string {
 }
 
 /** Подписи полей для ошибок проверки условий (сервер возвращает путь поля в спецификации). */
-export const FIELD_TITLES: Record<string, string> = {
+const FIELD_TITLES: Record<string, string> = {
   'effects.cycle_multiplier_end': 'Рост цикла',
   'effects.reject_rate': 'Доля брака',
   'baseline.target_good': 'Задание',

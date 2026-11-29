@@ -14,7 +14,8 @@ export interface SourceInfo {
     created_at: string
     committed_at: string | null
     files: string[]
-    new_records: number
+    /** `null` — в отчёте пакета нет числа (старый или незавершённый отчёт). */
+    new_records: number | null
   }[]
 }
 

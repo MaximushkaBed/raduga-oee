@@ -14,30 +14,32 @@ import { ProposalList } from './ProposalList'
  * формы нет; если и предложений нет, блок не показывается вовсе — пустой раздел ничего не сообщает.
  */
 export function ProposalsBlock({
-  e,
+  event,
   org,
   onChanged,
   onOpenRaw,
 }: {
-  e: EventDetail
+  event: EventDetail
   org: string
   onChanged: () => Promise<void>
   onOpenRaw: (recordId: string, schema: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [sent, setSent] = useState(false)
-  const canPropose = e.permissions.propose
-  if (!canPropose && e.proposals.length === 0) return null
+  const canPropose = event.permissions.propose
+  if (!canPropose && event.proposals.length === 0) return null
 
   return (
     <section className="proposals-block" aria-labelledby="proposals-title">
-      <h3 id="proposals-title">Предложения сотрудников{e.proposals.length > 0 && ` (${e.proposals.length})`}</h3>
+      <h3 id="proposals-title">
+        Предложения сотрудников{event.proposals.length > 0 && ` (${event.proposals.length})`}
+      </h3>
       <p className="muted small">Мнение сотрудников о причине. Окончательную причину сохраняет мастер.</p>
       <ProposalList
-        proposals={e.proposals}
-        evidence={e.evidence}
-        decision={e.decision}
-        canReadRaw={e.permissions.raw_read}
+        proposals={event.proposals}
+        evidence={event.evidence}
+        decision={event.decision}
+        canReadRaw={event.permissions.raw_read}
         onOpenRaw={onOpenRaw}
       />
       {sent && !open && (
@@ -49,8 +51,8 @@ export function ProposalsBlock({
         (open ? (
           <ProposalForm
             org={org}
-            eventId={e.id}
-            evidence={e.evidence}
+            eventId={event.id}
+            evidence={event.evidence}
             onSaved={onChanged}
             onDone={() => {
               setSent(true)

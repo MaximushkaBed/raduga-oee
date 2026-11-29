@@ -1,6 +1,6 @@
 /**
  * Живой экран воспроизведения исторической смены (`kind = 'replay'`): шапка, часы и управление,
- * показатели, графики по поступившим событиям и лента. Данные и опрос — в `RunPage`.
+ * показатели, графики по поступившим событиям и лента. Данные и живые обновления — в `RunPage`.
  */
 import { Link } from 'react-router-dom'
 import { Shell } from '../../app/Shell'
@@ -13,16 +13,16 @@ import { RunTop } from './RunTop'
 
 /** Экран прогона эмулятора ТПА. */
 export function ReplayRunView({
-  r,
-  a,
+  run,
+  analysis,
   shiftId,
   busy,
   err,
   onCmd,
   onRestart,
 }: {
-  r: RunInfo
-  a: Analysis | null
+  run: RunInfo
+  analysis: Analysis | null
   shiftId: string | null
   busy: boolean
   err: string | null
@@ -35,28 +35,28 @@ export function ReplayRunView({
         <Link key="s" to="/scenarios">
           Сценарии
         </Link>,
-        r.source.title,
+        run.source.title,
       ]}
     >
       <div className="page-head">
         <div>
-          <h1>Эмулятор {r.machine}</h1>
+          <h1>Эмулятор {run.machine}</h1>
           <div className="subtitle">
-            Воспроизведение смены {r.template?.shift} в источник «{r.source.title}» · запустил {r.owner}
+            Воспроизведение смены {run.template?.shift} в источник «{run.source.title}» · запустил {run.owner}
           </div>
         </div>
-        <span className={`pill run-status run-${r.status}`}>
-          <i /> {RUN_STATUS[r.status]}
+        <span className={`pill run-status run-${run.status}`}>
+          <i /> {RUN_STATUS[run.status]}
         </span>
       </div>
 
-      <RunTop r={r} busy={busy} err={err} onCmd={onCmd} onRestart={onRestart} />
+      <RunTop run={run} busy={busy} err={err} onCmd={onCmd} onRestart={onRestart} />
 
-      {a && <RunKpis r={r} a={a} />}
+      {analysis && <RunKpis run={run} analysis={analysis} />}
 
       <section className="grid-2">
-        <RunShiftPanel r={r} a={a} shiftId={shiftId} />
-        <RunFeed r={r} />
+        <RunShiftPanel run={run} analysis={analysis} shiftId={shiftId} />
+        <RunFeed run={run} />
       </section>
     </Shell>
   )

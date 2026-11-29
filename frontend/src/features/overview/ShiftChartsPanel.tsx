@@ -10,19 +10,19 @@ import { StatesTab } from './StatesTab'
 
 /** Вкладка хранится в адресе (`onTab`), янтарный участок на графике циклов ведёт на экран 04 (`onSelectEpisode`). */
 export function ShiftChartsPanel({
-  a,
+  analysis,
   tab,
   onTab,
   episode,
   onSelectEpisode,
 }: {
-  a: Analysis
+  analysis: Analysis
   tab: Tab
   onTab: (tab: Tab) => void
   episode: number | null
   onSelectEpisode: (i: number) => void
 }) {
-  const hasUnknown = a.states.some((s) => s.state === 'NO_SIGNAL')
+  const hasUnknown = analysis.states.some((s) => s.state === 'NO_SIGNAL')
   return (
     <div className="panel">
       <h2>Длительность цикла</h2>
@@ -42,26 +42,27 @@ export function ShiftChartsPanel({
       </div>
       {tab === 'cycles' && (
         <>
-          <CyclesChart {...shiftChartProps(a)} selected={episode} onSelect={onSelectEpisode} />
+          <CyclesChart {...shiftChartProps(analysis)} selected={episode} onSelect={onSelectEpisode} />
           <div className="muted small">
-            {a.episodes.length > 0
-              ? `${a.episodes.length} ${plural(a.episodes.length, 'участок', 'участка', 'участков')} замедления — выберите участок на графике`
+            {analysis.episodes.length > 0
+              ? `${analysis.episodes.length} ${plural(analysis.episodes.length, 'участок', 'участка', 'участков')} замедления — выберите участок на графике`
               : 'Замедлений не найдено'}
           </div>
         </>
       )}
-      {tab === 'states' && <StatesTab a={a} />}
+      {tab === 'states' && <StatesTab analysis={analysis} />}
       {tab === 'output' && (
         <>
-          <OutputChart a={a} />
+          <OutputChart analysis={analysis} />
           <div className="muted small">
             Линия — произведено по сигналам циклов, включая брак. Брак известен только из сводки качества за{' '}
-            {a.metrics.quality_scope === 'whole_shift' ? 'смену' : 'наблюдаемые циклы'} и по циклам не распределяется.
+            {analysis.metrics.quality_scope === 'whole_shift' ? 'смену' : 'наблюдаемые циклы'} и по циклам не
+            распределяется.
           </div>
         </>
       )}
       <div className="statebar-wrap">
-        <StateBar states={a.states} start={a.context.start} end={a.context.end} aligned />
+        <StateBar states={analysis.states} start={analysis.context.start} end={analysis.context.end} aligned />
         <StateLegend withUnknown={hasUnknown} />
       </div>
     </div>

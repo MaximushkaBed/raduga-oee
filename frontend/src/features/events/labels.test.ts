@@ -155,14 +155,19 @@ describe('assessmentHistoryStatus', () => {
     expect(assessmentHistoryStatus(a)).toBe('ошибка: model_timeout')
   })
 
-  it('с категорией — статус и категория', () => {
-    expect(assessmentHistoryStatus(makeAssessment())).toBe('proposed: Поломка')
+  it('с категорией — статус по-русски и категория', () => {
+    expect(assessmentHistoryStatus(makeAssessment())).toBe('предложение: Поломка')
   })
 
   it('без категории — только статус', () => {
     expect(assessmentHistoryStatus(makeAssessment({ status: 'insufficient_evidence', category_title: null }))).toBe(
-      'insufficient_evidence',
+      'недостаточно свидетельств',
     )
+  })
+
+  it('незнакомый статус — нейтральный текст, а не сырой код', () => {
+    const a = makeAssessment({ status: 'archived' as never, category_title: null })
+    expect(assessmentHistoryStatus(a)).toBe('Статус: неизвестен')
   })
 })
 

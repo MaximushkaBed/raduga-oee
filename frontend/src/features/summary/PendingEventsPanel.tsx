@@ -8,7 +8,7 @@ import type { Summary } from './types'
 /**
  * Очередь открывается сразу по всем доступным сменам дня (`filters` из сводки → `/events?date=`), чтобы
  * руководитель видел все неразобранные остановки дня, а не одной смены. Если сервер даты не прислал —
- * как раньше, первая смена с неразобранными остановками.
+ * первая смена с неразобранными остановками.
  */
 export function PendingEventsPanel({ pending, source }: { pending: Summary['pending_events']; source: string }) {
   return (

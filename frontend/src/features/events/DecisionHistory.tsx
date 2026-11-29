@@ -26,7 +26,8 @@ export function DecisionHistory({ decisions, assessments }: { decisions: Decisio
           <ol>
             {assessments.map((a) => (
               <li key={a.id} className="small">
-                {dateTime(a.created_at)} · {assessmentHistoryStatus(a)} · {a.served_model ?? a.model}
+                {dateTime(a.created_at)} · <span title={a.status}>{assessmentHistoryStatus(a)}</span> ·{' '}
+                {a.served_model ?? a.model}
               </li>
             ))}
           </ol>

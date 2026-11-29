@@ -1,7 +1,7 @@
 /**
  * Экран 06 «Симуляция N дней» — `/scenarios/runs/:id` для прогона по сценарию: виртуальные часы, прогноз
  * на следующую смену (или почему его ещё нет), условия сценария, проверка прогнозов, управление прогоном.
- * Прогон опрашивает `RunPage`; вид прогноза (`forecast-view`) перечитывается, только когда закрылась смена
+ * Прогон обновляет `RunPage`; вид прогноза (`forecast-view`) перечитывается, только когда закрылась смена
  * или сменился статус, — это проверяется на фейковых таймерах.
  */
 import { screen, waitFor } from '@testing-library/react'
@@ -310,7 +310,7 @@ describe('ScenarioRunView: управление прогоном', () => {
 })
 
 describe('ScenarioRunView: обновление вида прогноза', () => {
-  it('forecast-view перечитывается, когда закрылась смена, а не на каждом опросе прогона', async () => {
+  it('forecast-view перечитывается, когда закрылась смена, а не на каждом обновлении прогона', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let current = makeScenarioRun({}, { days_done: 13 })
     const { fetch } = renderView(() => reply(current))

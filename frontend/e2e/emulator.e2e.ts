@@ -2,11 +2,14 @@
  * Эмулятор ТПА (README, «Эмулятор ТПА»; приёмка S01; ADR-0009, ADR-0014).
  *
  * Прогон воспроизводит смену S01 в отдельный источник `replay-NNN`. Экран прогона не получает
- * данные «сам по себе»: он опрашивает `GET /runs/{id}`, пока прогон идёт (ADR-0014), поэтому
+ * данные «сам по себе»: пока прогон идёт, он перечитывает `GET /runs/{id}` по SSE или запасным опросом (ADR-0014), поэтому
  * тест проверяет и рост числа событий без перезагрузки, и сами повторные запросы. В конце итог
  * прогона сверяется с исходной сменой: OEE 76 %, 1 368 годных, 2 остановки.
  */
 import { expect, test, type Page } from './fixtures'
+
+/** Адрес чтения прогона: `GET /runs/{id}` без вложенных ресурсов. */
+const RUN_PATH = /\/runs\/[0-9a-f-]{36}$/
 
 /** Открывает «Сценарии», выбирает скорость и запускает эмулятор на шаблоне S01. */
 async function startReplay(page: Page, speed: string) {
@@ -20,7 +23,7 @@ async function startReplay(page: Page, speed: string) {
   await expect(page.getByRole('heading', { name: 'Эмулятор TPA-01' })).toBeVisible()
 }
 
-test('прогон S01 на ×5000: опрос обновляет экран, итог совпадает с исходной сменой (S01, ADR-0014)', async ({
+test('прогон S01 на ×5000: живые обновления меняют экран, итог совпадает с исходной сменой (S01, ADR-0014)', async ({
   page,
   loginAs,
 }) => {
@@ -28,12 +31,12 @@ test('прогон S01 на ×5000: опрос обновляет экран, и
   await loginAs('sergey')
   const polls: string[] = []
   page.on('request', (r) => {
-    if (/\/runs\/[0-9a-f-]{36}$/.test(new URL(r.url()).pathname)) polls.push(r.url())
+    if (RUN_PATH.test(new URL(r.url()).pathname)) polls.push(r.url())
   })
-  // ×5000 — восьмичасовая смена примерно за 6 с; опрос раз в 0,8 с успевает показать её ход
+  // ×5000 — восьмичасовая смена примерно за 6 с; обновления (запасной опрос — раз в 0,8 с) успевают показать её ход
   await startReplay(page, '×5000')
 
-  // число поступивших событий растёт без перезагрузки страницы — это работа опроса
+  // число поступивших событий растёт без перезагрузки страницы — это живые обновления
   const delivered = page.getByText(/событий [\d\s]+ из [\d\s]+/)
   const count = async () => Number((await delivered.innerText()).match(/событий ([\d\s]+) из/)![1].replace(/\s/g, ''))
   const first = await count()
@@ -54,10 +57,14 @@ test('прогон S01 на ×5000: опрос обновляет экран, и
   await expect(row('Годные, шт')).toHaveText(['Годные, шт', /^1\s368$/, /^1\s368$/])
   await expect(row('Остановок')).toHaveText(['Остановок', '2', '2'])
 
-  // после завершения опрос останавливается: новых запросов прогона нет
-  const after = polls.length
-  await page.waitForTimeout(2_000)
-  expect(polls.length).toBe(after)
+  // после завершения обновления останавливаются: за 2 с не приходит ни одного нового запроса прогона
+  const extra = await page
+    .waitForRequest((r) => RUN_PATH.test(new URL(r.url()).pathname), { timeout: 2_000 })
+    .then(
+      () => true,
+      () => false,
+    )
+  expect(extra).toBe(false)
 })
 
 // Команда владельца ждёт текущий шаг виртуальных часов и меняет скорость под блокировкой прогона.

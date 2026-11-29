@@ -1,18 +1,8 @@
 /**
- * Экран 05 «Новый сценарий» — `/scenarios/new[?draft=…]` или с предзаполнением `?machine=&name=&description=`
- * (переход с экрана 11).
- * Данные: `GET /machines/{id}/baseline` (норматив станка), `POST /scenario-drafts` + `POST …/generate`
- * (ИИ составляет условия по описанию), `PATCH /scenario-drafts/{id}` (правка), `POST …/publish`
- * и `POST /scenarios/{version}/runs` (запуск).
- *
- * Правила экрана:
- * - базовые параметры (цикл, гнёзда, задание) наследуются из действующего норматива станка, а не вводятся;
- * - ИИ только предлагает условия; если модель недоступна, условия задаются вручную и так и помечаются;
- * - запуск заблокирован, пока сервер не подтвердил условия (`validation.ok`);
- * - id черновика хранится в адресе, поэтому перезагрузка не теряет сформированный сценарий;
- * - станки в списке — те, где у пользователя есть `scenarios.create`; решение всё равно за сервером.
- *
- * Части экрана — в `scenario-new/`: форма параметров, редактор черновика, проверка и чистые правила.
+ * Экран 05 «Новый сценарий» — `/scenarios/new[?draft=…]`, с экрана 11 — с `?machine=&name=&description=`.
+ * Норматив (цикл, гнёзда, задание) наследуется от станка; ИИ только предлагает условия, без модели
+ * они задаются вручную. Запуск заблокирован, пока сервер не подтвердил условия (`validation.ok`);
+ * id черновика — в адресе, перезагрузка его не теряет. Части экрана — в `scenario-new/`.
  */
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -65,7 +55,7 @@ export function ScenarioNewPage() {
           {draftId && draft.error && <ErrorBox error={draft.error} />}
           {draft.data ? (
             <DraftEditor
-              d={draft.data}
+              draft={draft.data}
               org={org!}
               onChange={(d) => draft.setData(d)}
               onStarted={(r) => navigate(`/scenarios/runs/${r.id}`)}

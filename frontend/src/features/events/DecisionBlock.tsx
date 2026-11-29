@@ -23,7 +23,7 @@ import { useDecisionSave } from './useDecisionSave'
  * - `expected_version` и `Idempotency-Key` — см. `useDecisionSave`: при 409 предлагается «Обновить данные».
  */
 export function DecisionBlock({
-  e,
+  event,
   org,
   source,
   onSaved,
@@ -31,7 +31,7 @@ export function DecisionBlock({
   onNext,
   suggested,
 }: {
-  e: EventDetail
+  event: EventDetail
   org: string
   /** источник из адреса: «К обзору смены» не должен молча переключать его на первый */
   source: string
@@ -40,12 +40,12 @@ export function DecisionBlock({
   onNext: (id: string) => void
   suggested: string | null
 }) {
-  const current = e.decision
+  const current = event.decision
   const [editing, setEditing] = useState(!current)
   const [choice, setChoice] = useState<string | null>(current?.category ?? suggested)
   const [comment, setComment] = useState('')
   const [justSaved, setJustSaved] = useState(false)
-  const { saving, error, save } = useDecisionSave(org, e.id, e.version, onSaved)
+  const { saving, error, save } = useDecisionSave(org, event.id, event.version, onSaved)
 
   // предложение ИИ может прийти позже монтирования (анализ закончился) — тогда предвыбираем его
   useEffect(() => {
@@ -53,9 +53,9 @@ export function DecisionBlock({
   }, [suggested, current, choice])
 
   const differs = choiceDiffers(choice, current, suggested)
-  const nextPending = useMemo(() => nextPendingEvent(queue, e.id), [queue, e.id])
+  const nextPending = useMemo(() => nextPendingEvent(queue, event.id), [queue, event.id])
 
-  if (!e.permissions.decide) return <DecisionReadOnly current={current} />
+  if (!event.permissions.decide) return <DecisionReadOnly current={current} />
 
   function submit() {
     if (!choice) return
@@ -90,7 +90,7 @@ export function DecisionBlock({
             <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)}>
               Изменить решение
             </button>
-            <Link className="btn btn-ghost" to={`/shifts/${e.shift_id}${qs({ source })}`}>
+            <Link className="btn btn-ghost" to={`/shifts/${event.shift_id}${qs({ source })}`}>
               К обзору смены
             </Link>
           </div>
@@ -111,7 +111,7 @@ export function DecisionBlock({
           onCancel={() => setEditing(false)}
         />
       )}
-      <DecisionHistory decisions={e.decision_history} assessments={e.assessment_history} />
+      <DecisionHistory decisions={event.decision_history} assessments={event.assessment_history} />
     </div>
   )
 }

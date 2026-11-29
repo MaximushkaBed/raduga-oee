@@ -185,7 +185,7 @@ export function makeShiftSummary(overrides: Partial<ShiftSummary> = {}): ShiftSu
   }
 }
 
-/** Ответ `POST /scenario-comparisons` (форма — `backend/app/scenarios.py::comparison`). */
+/** Ответ `POST /scenario-comparisons` (форма — `backend/app/simulation/scenarios.py::comparison`). */
 export interface Comparison {
   shift: { id: string; external_id: string; machine: string; product: string; source: string; target_good: number }
   condition: { slow_cycle_s: number; target_cycle_s: number; ideal_cycle_s: number; episodes: number }

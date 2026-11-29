@@ -7,7 +7,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { renderApp } from '../test/render-app'
-import { errorReply, makeCaps, reply, type MockRoutes } from '../test/test-utils'
+import { errorReply, gated, makeCaps, reply, type MockRoutes } from '../test/test-utils'
 import {
   duplicatesText,
   groupFiles,
@@ -167,6 +167,16 @@ describe('SourceDetailPage', () => {
     expect(screen.getByText('видны с правом на производственные данные')).toBeInTheDocument()
     expect(screen.queryByText('Неполные данные')).toBeNull()
     expect(screen.queryByText(/Повторные записи/)).toBeNull()
+  })
+
+  it('каркас не пересоздаётся после загрузки: меню профиля, открытое во время загрузки, остаётся открытым', async () => {
+    const gate = gated(reply(makeCard()))
+    const { user } = render(makeCard(), { [`GET ${CARD}`]: gate.handler })
+    await user.click(await screen.findByRole('button', { name: /^Меню профиля/ }))
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    gate.release()
+    expect(await screen.findByRole('heading', { name: 'Учебный набор', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('menu')).toBeInTheDocument()
   })
 
   it('чужой или недоступный источник — общий текст 404; «Повторить» перечитывает', async () => {

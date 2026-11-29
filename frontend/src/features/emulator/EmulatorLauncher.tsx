@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSession } from '../../app/session'
-import { api, ApiError, orgUrl } from '../../shared/api'
+import { api, errorText, orgUrl } from '../../shared/api'
 import type { RunInfo, ShiftSummary } from '../../shared/types'
 import { DEFAULT_SPEED, DEFAULT_TEMPLATE, START_SPEEDS } from './constants'
 import { speedHint } from './labels'
@@ -32,7 +32,7 @@ export function EmulatorLauncher({ templates }: { templates: ShiftSummary[] | un
       const run = await api.post<RunInfo>(orgUrl(org!, '/runs'), { template_shift_id: chosen, speed })
       navigate(`/scenarios/runs/${run.id}`)
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Не удалось запустить эмулятор.')
+      setErr(errorText(e, 'Не удалось запустить эмулятор.'))
       setBusy(false)
     }
   }

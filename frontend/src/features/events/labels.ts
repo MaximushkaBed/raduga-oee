@@ -16,29 +16,34 @@ export const FILTERS = [
 /** Фильтр по умолчанию: мастер открывает очередь, чтобы разобрать непроверенное. */
 export const DEFAULT_FILTER = 'pending'
 
-/** Короткий статус анализа ИИ для строки очереди. */
-export function aiStatusShort(q: EventRow): string {
-  const s = q.assessment?.status
-  return s === 'running'
-    ? 'Анализ выполняется…'
-    : s === 'error'
-      ? 'Ошибка анализа'
-      : s === 'insufficient_evidence'
-        ? 'Недостаточно свидетельств'
-        : s === 'needs_clarification'
-          ? 'ИИ: нужно уточнить'
-          : 'Предложение ИИ'
+/** Короткие статусы анализа ИИ для строки очереди; остальное — готовое предложение. */
+const AI_STATUS_SHORT: Record<string, string> = {
+  running: 'Анализ выполняется…',
+  error: 'Ошибка анализа',
+  insufficient_evidence: 'Недостаточно свидетельств',
+  needs_clarification: 'ИИ: нужно уточнить',
 }
 
-/** Подпись статуса разбора остановки. */
+/** Короткий статус анализа ИИ для строки очереди. */
+export function aiStatusShort(q: EventRow): string {
+  return AI_STATUS_SHORT[q.assessment?.status ?? ''] ?? 'Предложение ИИ'
+}
+
+const REVIEW_TITLES: Record<string, string> = {
+  confirmed: 'Подтверждено',
+  needs_clarification: 'Нужно уточнить',
+  needs_review: 'Нужен пересмотр',
+}
+
+/** Подпись статуса разбора остановки; без решения — «На проверке». */
 export function reviewTitle(s: string): string {
-  return s === 'confirmed'
-    ? 'Подтверждено'
-    : s === 'needs_clarification'
-      ? 'Нужно уточнить'
-      : s === 'needs_review'
-        ? 'Нужен пересмотр'
-        : 'На проверке'
+  return REVIEW_TITLES[s] ?? 'На проверке'
+}
+
+const REVIEW_TONES: Record<string, 'ok' | 'warn'> = {
+  confirmed: 'ok',
+  needs_clarification: 'warn',
+  needs_review: 'warn',
 }
 
 /**
@@ -46,7 +51,7 @@ export function reviewTitle(s: string): string {
  * предупреждение, потому что событие вернулось в очередь и требует внимания мастера.
  */
 export function reviewTone(s: string): 'ok' | 'warn' | 'pending' {
-  return s === 'confirmed' ? 'ok' : s === 'needs_clarification' || s === 'needs_review' ? 'warn' : 'pending'
+  return REVIEW_TONES[s] ?? 'pending'
 }
 
 /**
@@ -54,21 +59,21 @@ export function reviewTone(s: string): 'ok' | 'warn' | 'pending' {
  * решение — за мастером. Пустая строка — ни того, ни другого нет.
  */
 export function queueCategorySuffix(q: EventRow): string {
-  return q.decision
-    ? ` · ${q.decision.category_title}`
-    : q.assessment?.category_title
-      ? ` · ${q.assessment.category_title}`
-      : ''
+  if (q.decision) return ` · ${q.decision.category_title}`
+  if (q.assessment?.category_title) return ` · ${q.assessment.category_title}`
+  return ''
 }
 
 /** Вторая строка элемента очереди: кто решил или на какой стадии анализ. */
 export function queueSubtitle(q: EventRow): string {
-  return q.decision ? `Решение мастера · ${q.decision.author}` : q.assessment ? aiStatusShort(q) : 'Анализ не выполнен'
+  if (q.decision) return `Решение мастера · ${q.decision.author}`
+  return q.assessment ? aiStatusShort(q) : 'Анализ не выполнен'
 }
 
 /** Кто автор свидетельства: станок, сотрудник (добавил наблюдение в системе) или журнал мастера. */
 export function evidenceAuthor(r: Evidence): string {
-  return r.kind === 'controller_message' ? 'Станок' : r.origin === 'user' ? (r.author ?? 'Сотрудник') : 'Мастер'
+  if (r.kind === 'controller_message') return 'Станок'
+  return r.origin === 'user' ? (r.author ?? 'Сотрудник') : 'Мастер'
 }
 
 /** Время свидетельства: момент сообщения станка или интервал записи мастера. */
@@ -78,18 +83,25 @@ export function evidenceWhen(r: Evidence): string {
 
 /** Заголовок готового анализа ИИ (кроме «выполняется» и «ошибка» — у них свой вид). */
 export function assessmentTitle(as: Assessment): string {
-  return as.status === 'insufficient_evidence'
-    ? 'Недостаточно свидетельств'
-    : as.status === 'needs_clarification'
-      ? `Нужно уточнить${as.category_title ? ` · вероятно ${as.category_title}` : ''}`
-      : `Предложение ИИ: ${as.category_title}`
+  if (as.status === 'insufficient_evidence') return 'Недостаточно свидетельств'
+  if (as.status === 'needs_clarification')
+    return `Нужно уточнить${as.category_title ? ` · вероятно ${as.category_title}` : ''}`
+  return `Предложение ИИ: ${as.category_title}`
 }
 
-/** Строка оценки ИИ в истории решений. */
+/** Статусы оценки ИИ в истории решений; код статуса остаётся в подсказке строки. */
+const HISTORY_STATUS: Record<string, string> = {
+  running: 'выполняется',
+  proposed: 'предложение',
+  needs_clarification: 'нужно уточнить',
+  insufficient_evidence: 'недостаточно свидетельств',
+}
+
+/** Строка оценки ИИ в истории решений; незнакомый статус — нейтральный текст, а не сырой код. */
 export function assessmentHistoryStatus(a: Assessment): string {
-  return a.status === 'error'
-    ? `ошибка: ${a.error?.code}`
-    : `${a.status}${a.category_title ? `: ${a.category_title}` : ''}`
+  if (a.status === 'error') return `ошибка: ${a.error?.code}`
+  const title = HISTORY_STATUS[a.status] ?? 'Статус: неизвестен'
+  return `${title}${a.category_title ? `: ${a.category_title}` : ''}`
 }
 
 /** Что модель получит на вход — подсказка до первого анализа. */

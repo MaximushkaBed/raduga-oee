@@ -2,7 +2,7 @@
  * Тонкий клиент API: формат запросов (cookie-сессия, JSON/FormData, заголовки) и разбор ошибок контракта.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { api, ApiError, orgUrl, qs } from './api'
+import { api, ApiError, errorText, orgUrl, qs } from './api'
 import { errorReply, mockFetch, reply } from '../test/test-utils'
 
 /** Ловит отклонение промиса и возвращает ошибку для подробных проверок. */
@@ -217,5 +217,25 @@ describe('qs', () => {
 
   it('сохраняет порядок и экранирует значения', () => {
     expect(qs({ source: 'a b', status: 'pending&x' })).toBe('?source=a+b&status=pending%26x')
+  })
+})
+
+describe('errorText', () => {
+  it('ApiError — текст сервера', () => {
+    expect(errorText(new ApiError(409, 'version_conflict', 'Прогон изменился.'), 'Запасной текст')).toBe(
+      'Прогон изменился.',
+    )
+  })
+
+  it('сетевая ошибка клиента — тоже ApiError с понятным текстом', () => {
+    expect(errorText(new ApiError(0, 'network', 'Нет связи с сервером.'), 'Запасной текст')).toBe(
+      'Нет связи с сервером.',
+    )
+  })
+
+  it('прочие исключения — запасной текст, а не их сообщение', () => {
+    expect(errorText(new TypeError('x is undefined'), 'Не удалось сохранить.')).toBe('Не удалось сохранить.')
+    expect(errorText('строка', 'Не удалось сохранить.')).toBe('Не удалось сохранить.')
+    expect(errorText(undefined, 'Не удалось сохранить.')).toBe('Не удалось сохранить.')
   })
 })

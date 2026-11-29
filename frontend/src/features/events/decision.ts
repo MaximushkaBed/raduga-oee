@@ -1,14 +1,10 @@
 /**
  * Правила решения мастера без JSX: тело `PUT /events/{id}/decision`, разбор ошибки сохранения,
- * предвыбор категории и «следующая на проверке».
- *
- * Версии и конкуренция — ADR-0006: решение сохраняется новой ревизией, `expected_version` —
- * оптимистичная блокировка (устаревшая версия → 409 `version_conflict`), повтор с тем же
- * `Idempotency-Key` не создаёт вторую ревизию. Ключ сервер связывает с содержимым: тот же ключ с другой
- * категорией, комментарием или версией — 409 `idempotency_conflict`, поэтому ключ живёт, только пока
- * содержимое решения не изменилось (`decisionSignature`).
+ * предвыбор категории и «следующая на проверке». Решение — новая ревизия (ADR-0006): устаревшая
+ * `expected_version` → 409 `version_conflict`; ключ идемпотентности живёт, пока не изменилось
+ * содержимое (`decisionSignature`), иначе 409 `idempotency_conflict`.
  */
-import { ApiError } from '../../shared/api'
+import { ApiError, errorText } from '../../shared/api'
 import type { Assessment, Decision, EventRow } from '../../shared/types'
 
 /** Тело запроса решения мастера. */
@@ -65,7 +61,7 @@ export function decisionFailure(err: unknown): DecisionFailure {
     }
   const conflict = err instanceof ApiError && err.status === 409
   return {
-    msg: err instanceof ApiError ? err.message : 'Не удалось сохранить решение.',
+    msg: errorText(err, 'Не удалось сохранить решение.'),
     conflict,
     resetKey: conflict,
   }

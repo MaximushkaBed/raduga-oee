@@ -7,7 +7,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useSession } from '../app/session'
-import { api, ApiError } from '../shared/api'
+import { api, errorText } from '../shared/api'
 import { dateTime } from '../shared/format'
 import { IconLogo } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
@@ -40,7 +40,7 @@ export function InvitePage() {
       await refresh()
       navigate('/', { replace: true })
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Не удалось принять приглашение.')
+      setError(errorText(e, 'Не удалось принять приглашение.'))
     } finally {
       setBusy(false)
     }
@@ -55,7 +55,7 @@ export function InvitePage() {
       await refresh()
       navigate('/', { replace: true })
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Не удалось создать учётную запись.')
+      setError(errorText(err, 'Не удалось создать учётную запись.'))
     } finally {
       setBusy(false)
     }

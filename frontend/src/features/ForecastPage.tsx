@@ -30,7 +30,12 @@ export function ForecastPage() {
       api.get<{ forecast: ForecastInfo; run: RunInfo; view: ForecastView }>(orgUrl(org!, `/forecasts/${forecastId}`)),
     [org, forecastId],
   )
-  if (error || !data) return <PageState crumbs={['Прогноз']} error={error} />
+  if (error || !data)
+    return (
+      <Shell crumbs={['Прогноз']}>
+        <PageState error={error} />
+      </Shell>
+    )
   const { forecast: f, run: r, view: v } = data
   // прогнозы бывают только у прогонов по сценарию, поэтому scenario здесь всегда есть
   const s = r.scenario!
@@ -52,7 +57,7 @@ export function ForecastPage() {
           </div>
         </div>
         <RunHead
-          r={r}
+          run={r}
           start={
             <Link className="link" to={`/scenarios/runs/${r.id}`}>
               <IconBack /> К симуляции
@@ -69,7 +74,7 @@ export function ForecastPage() {
         </div>
         <div className="kpi">
           <span className="kpi-label">Смена</span>
-          <b className="kpi-value mid">{date(f.target_start.slice(0, 10))}</b>
+          <b className="kpi-value mid">{date(f.target_start)}</b>
           <span className="kpi-sub">
             {f.target_shift}, задание {int(f.target_good)}
           </span>
@@ -103,7 +108,7 @@ export function ForecastPage() {
             <ForecastTable rows={v.forecasts} selected={f.id} />
           </section>
         </div>
-        <ForecastCheck f={f} r={r} v={v} />
+        <ForecastCheck forecast={f} run={r} view={v} />
       </section>
     </Shell>
   )
