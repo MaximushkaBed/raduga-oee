@@ -164,7 +164,7 @@ export function DraftEditor({
       </details>
 
       {dirty && <div className="muted small">Изменения не сохранены — сохранятся при запуске или проверке.</div>}
-      <DraftValidation validation={d.validation} />
+      <DraftValidation validation={d.validation} stale={dirty} />
       {error && <div className="alert alert-error">{error}</div>}
       <div className="actions">
         {dirty && (

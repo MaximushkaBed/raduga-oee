@@ -118,6 +118,10 @@
   background: #fbe9e7;
   color: #8f2f29;
 }
+/* условия изменены, проверка будет после сохранения: нейтрально, не «зелёная» и не «красная» */
+.validation.pending {
+  background: var(--warning-soft);
+}
 .validation ul {
   margin: 6px 0 0;
   padding-left: 20px;
