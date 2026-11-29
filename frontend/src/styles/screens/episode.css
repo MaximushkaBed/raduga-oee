@@ -149,3 +149,18 @@
     font-size: 30px;
   }
 }
+
+/* Окно графика: ±10 мин / ±30 мин / ±1 ч / вся смена — компактный сегментный переключатель. */
+.ep-window-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.segmented-sm button {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+/* пока грузится новое окно, прежний график остаётся, но приглушён */
+.chart-wrap.is-loading {
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}

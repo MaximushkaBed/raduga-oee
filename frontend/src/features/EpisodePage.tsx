@@ -7,7 +7,10 @@
  * - причина замедления не классифицируется автоматически: показываем сообщения станка и записи людей;
  * - норматив, изделие и гнёзда закрытой смены — контекст только для чтения;
  * - добавить наблюдение можно, только если сервер разрешил `notes_create` для этого станка;
- * - номер эпизода хранится в адресе, «К обзору смены» и «Все эпизоды» возвращают тот же источник.
+ * - номер эпизода хранится в адресе, «К обзору смены» и «Все эпизоды» возвращают тот же источник;
+ * - окно графика (`?win=30|60|shift`, по умолчанию ±10 мин) тоже в адресе и сохраняется при листании;
+ *   циклы шире окна карточки — из ленты `GET /shifts/{id}/cycles` страницами, соседние замедления —
+ *   `GET /shifts/{id}/episodes` (`episode/useCycleWindow.ts`).
  *
  * Части экрана — в `episode/`: шапка, сводка, циклы, записи и форма наблюдения, чистые правила.
  */
@@ -19,6 +22,7 @@ import { api, orgUrl, qs } from '../shared/api'
 import { IconBack } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
+import { parseWindow, windowParam, type WindowKey } from './episode/cycleWindow'
 import { EpisodeCyclesPanel } from './episode/EpisodeCyclesPanel'
 import { EpisodeHeader } from './episode/EpisodeHeader'
 import { EpisodeSide } from './episode/EpisodeSide'
@@ -33,6 +37,7 @@ export function EpisodePage() {
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const index = Number(search.get('episode') ?? '1')
+  const win = parseWindow(search.get('win'))
   const {
     data: d,
     error,
@@ -45,10 +50,12 @@ export function EpisodePage() {
   const [formOpen, setFormOpen] = useState(false)
 
   // replace: листание эпизодов — одна запись в истории, «назад» сразу ведёт к обзору
+  const to = (i: number, w: WindowKey) =>
+    navigate(`/shifts/${shiftId}/cycles${qs({ source, episode: String(i), win: windowParam(w) })}`, { replace: true })
   const go = (i: number) => {
     setShowAll(false)
     setFormOpen(false)
-    navigate(`/shifts/${shiftId}/cycles${qs({ source, episode: String(i) })}`, { replace: true })
+    to(i, win)
   }
   const overview = `/shifts/${shiftId}${qs({ source })}`
   const crumbs = [
@@ -80,7 +87,16 @@ export function EpisodePage() {
       <EpisodeStats ep={d.episode} />
 
       <section className="grid-2 ep-grid">
-        <EpisodeCyclesPanel d={d} showAll={showAll} onToggleAll={() => setShowAll((v) => !v)} />
+        <EpisodeCyclesPanel
+          d={d}
+          org={org!}
+          shiftId={shiftId!}
+          win={win}
+          onWindow={(w) => to(d.episode.index, w)}
+          onGo={go}
+          showAll={showAll}
+          onToggleAll={() => setShowAll((v) => !v)}
+        />
         <EpisodeSide
           d={d}
           org={org!}

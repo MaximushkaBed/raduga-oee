@@ -1,41 +1,84 @@
 /**
- * Панель циклов экрана 04: график длительности цикла в окне «эпизод ±10 минут» и таблица циклов
- * эпизода. Время в таблице — завершение цикла, как его передаёт контроллер.
+ * Панель циклов экрана 04: график длительности цикла в выбранном окне (эпизод ±10 мин по умолчанию,
+ * ±30 мин, ±1 ч или вся смена) и таблица циклов эпизода. Время в таблице — завершение цикла,
+ * как его передаёт контроллер. Соседние замедления на графике — полосы-кнопки, открывают свой эпизод.
  */
-import { range } from '../../shared/format'
+import { int, range } from '../../shared/format'
 import { CyclesChart } from '../charts'
+import { ErrorBox } from '../common'
+import { chartEpisodes, WINDOWS, windowCaption, type WindowKey } from './cycleWindow'
 import { hms, SHOWN, visibleCycles } from './notes'
 import type { EpisodeDetail } from './types'
+import { useCycleWindow } from './useCycleWindow'
 
 /** График и таблица циклов; `showAll` хранит страница, чтобы листание эпизодов сворачивало таблицу. */
 export function EpisodeCyclesPanel({
   d,
+  org,
+  shiftId,
+  win,
+  onWindow,
+  onGo,
   showAll,
   onToggleAll,
 }: {
   d: EpisodeDetail
+  org: string
+  shiftId: string
+  win: WindowKey
+  onWindow: (key: WindowKey) => void
+  onGo: (index: number) => void
   showAll: boolean
   onToggleAll: () => void
 }) {
   const ep = d.episode
   const rows = visibleCycles(d.cycles, showAll)
+  const view = useCycleWindow(org, shiftId, d, win)
+  const shown = view.shown
+  const bands = chartEpisodes(ep, view.episodes, shown)
+  const others = bands.length - 1
   return (
     <div className="panel">
-      <h2>Длительность цикла в интервале</h2>
-      <CyclesChart
-        start={d.window.start}
-        end={d.window.end}
-        cycles={d.window_cycles}
-        ideal={d.context.ideal_cycle_s}
-        episodes={[{ index: ep.index, start: ep.start, end: ep.end, avg_duration_s: ep.avg_duration_s }]}
-        label={`Циклы ${range(d.window.start, d.window.end)}`}
-      />
-      <div className="muted small">Показан эпизод и по 10 минут до и после него. {d.method}</div>
+      <div className="panel-head ep-window-head">
+        <h2>Длительность цикла в интервале</h2>
+        <div className="segmented segmented-sm" role="group" aria-label="Окно графика">
+          {WINDOWS.map((w) => (
+            <button
+              type="button"
+              key={w.key}
+              className={win === w.key ? 'active' : undefined}
+              aria-pressed={win === w.key}
+              onClick={() => win !== w.key && onWindow(w.key)}
+            >
+              {w.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {view.error && <ErrorBox error={view.error} onRetry={view.retry} />}
+      <div className={view.loading ? 'chart-wrap is-loading' : 'chart-wrap'} aria-busy={view.loading}>
+        <CyclesChart
+          start={shown.start}
+          end={shown.end}
+          cycles={shown.cycles}
+          ideal={d.context.ideal_cycle_s}
+          episodes={bands}
+          selected={ep.index}
+          onSelect={others > 0 ? (i) => i !== ep.index && onGo(i) : undefined}
+          label={`Циклы ${range(shown.start, shown.end)}`}
+        />
+      </div>
+      <div className="muted small">
+        {view.loading
+          ? 'Загружаем циклы окна…'
+          : windowCaption(shown.key, others, shown.truncated, shown.cycles.length)}{' '}
+        {d.method}
+      </div>
 
       <div className="panel-head cycles-head">
         <h2>Циклы</h2>
         <span className="muted small">
-          Показаны {rows.length} из {d.cycles.length} циклов
+          Показаны {rows.length} из {int(d.cycles.length)} циклов эпизода
         </span>
       </div>
       <table className="table compact">

@@ -150,7 +150,7 @@ describe('EpisodePage: сводка, график и таблица циклов
 
   it('таблица — первые 6 циклов: номер, завершение с секундами, длительность, выпуск', async () => {
     await openEpisode(episodeRoutes())
-    expect(screen.getByText('Показаны 6 из 60 циклов')).toBeInTheDocument()
+    expect(screen.getByText('Показаны 6 из 60 циклов эпизода')).toBeInTheDocument()
     expect(tableRows()).toEqual([
       ['88', '08:44:10', '40 с', '2 шт'],
       ['89', '08:44:50', '40 с', '2 шт'],
@@ -166,7 +166,7 @@ describe('EpisodePage: сводка, график и таблица циклов
     await openEpisode(episodeRoutes())
     await user.click(screen.getByRole('button', { name: 'Показать все 60' }))
     expect(tableRows()).toHaveLength(60)
-    expect(screen.getByText('Показаны 60 из 60 циклов')).toBeInTheDocument()
+    expect(screen.getByText('Показаны 60 из 60 циклов эпизода')).toBeInTheDocument()
     expect(tableRows().at(-1)?.[0]).toBe('147')
     await user.click(screen.getByRole('button', { name: 'Свернуть' }))
     expect(tableRows()).toHaveLength(6)
@@ -189,8 +189,91 @@ describe('EpisodePage: сводка, график и таблица циклов
   it('циклов не больше шести — кнопки раскрытия нет', async () => {
     const cycles = cycleRun(88, at('08:44:10'), 4, 40)
     await openEpisode(episodeRoutes(makeEpisodeDetail({ cycles })))
-    expect(screen.getByText('Показаны 4 из 4 циклов')).toBeInTheDocument()
+    expect(screen.getByText('Показаны 4 из 4 циклов эпизода')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Показать все/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('EpisodePage: окно графика', () => {
+  const CYCLES = `${ORG}/shifts/shift-s01/cycles`
+  const EPISODES = `${ORG}/shifts/shift-s01/episodes`
+  const neighbour = {
+    ...makeEpisodeDetail().episode,
+    index: 2,
+    start: at('09:40:00'),
+    end: at('09:50:00'),
+    avg_duration_s: 36,
+  }
+  const windowRoutes = (): MockRoutes => ({
+    ...episodeRoutes(),
+    [`GET ${CYCLES}`]: (req) =>
+      req.search.get('cursor')
+        ? reply({ data: cycleRun(300, at('09:40:30'), 2, 36), next_cursor: null })
+        : reply({ data: cycleRun(10, at('08:14:00'), 3, 30), next_cursor: 12 }),
+    [`GET ${EPISODES}`]: reply({ data: [makeEpisodeDetail().episode, neighbour], method: 'm' }),
+  })
+  const windowGroup = () => screen.getByRole('group', { name: 'Окно графика' })
+
+  it('±10 мин по умолчанию: циклы из карточки, ленту не читаем; соседей ищем в том же окне', async () => {
+    const { fetch } = await openEpisode(windowRoutes())
+    expect(within(windowGroup()).getByRole('button', { name: '±10 мин' })).toHaveAttribute('aria-pressed', 'true')
+    expect(fetch.callsTo('GET', CYCLES)).toHaveLength(0)
+    await waitFor(() => expect(fetch.callsTo('GET', EPISODES)).toHaveLength(1))
+    const q = fetch.callsTo('GET', EPISODES)[0].search
+    expect([q.get('start'), q.get('end')]).toEqual([at('08:33:30'), at('09:33:30')])
+  })
+
+  it('±30 мин: адрес ?win=30, лента по страницам с тем же окном и курсором, график шире', async () => {
+    const user = userEvent.setup()
+    const { fetch } = await openEpisode(windowRoutes())
+    await user.click(within(windowGroup()).getByRole('button', { name: '±30 мин' }))
+    expect(location()).toBe('/shifts/shift-s01/cycles?source=training-01&episode=1&win=30')
+    expect(await screen.findByRole('img', { name: 'Циклы 08:13–09:53, идеальный цикл 30 с' })).toBeInTheDocument()
+    const calls = fetch.callsTo('GET', CYCLES).map((c) => c.search)
+    expect(calls.map((q) => [q.get('limit'), q.get('cursor')])).toEqual([
+      ['500', null],
+      ['500', '12'],
+    ])
+    expect(calls[1].get('start')).toBe(calls[0].get('start'))
+    expect(calls[1].get('end')).toBe(calls[0].get('end'))
+  })
+
+  it('соседнее замедление в окне — полоса-кнопка открывает его эпизод с тем же окном', async () => {
+    const user = userEvent.setup()
+    await openEpisode(
+      {
+        ...windowRoutes(),
+        [`GET ${ORG}/shifts/shift-s01/episodes/2`]: reply(makeEpisodeDetail({ episode: neighbour, prev: 1, next: 3 })),
+      },
+      `${ROUTE}&win=30`,
+    )
+    expect(await screen.findByText(/Других замедлений в окне: 1/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Замедление 2: 09:40–09:50/ }))
+    expect(location()).toBe('/shifts/shift-s01/cycles?source=training-01&episode=2&win=30')
+    expect(await screen.findByText('2 из 4')).toBeInTheDocument()
+  })
+
+  it('список эпизодов недоступен — на графике только текущий эпизод, ошибки нет', async () => {
+    await openEpisode(
+      { ...windowRoutes(), [`GET ${EPISODES}`]: errorReply(403, 'forbidden', 'нет') },
+      `${ROUTE}&win=60`,
+    )
+    expect(await screen.findByText(/Показан эпизод и по часу до и после него/)).toBeInTheDocument()
+    expect(screen.queryByText(/Других замедлений/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('лента не загрузилась — ошибка с «Повторить», остальной экран работает', async () => {
+    const user = userEvent.setup()
+    const { fetch } = await openEpisode(
+      { ...windowRoutes(), [`GET ${CYCLES}`]: errorReply(500, 'internal', 'сбой') },
+      `${ROUTE}&win=shift`,
+    )
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('Загружаем циклы окна…')).toBeNull()
+    expect(cyclesTable()).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Повторить' }))
+    await waitFor(() => expect(fetch.callsTo('GET', CYCLES).length).toBeGreaterThanOrEqual(2))
   })
 })
 
