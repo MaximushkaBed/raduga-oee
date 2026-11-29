@@ -4,7 +4,9 @@
  *
  * Версии и конкуренция — ADR-0006: решение сохраняется новой ревизией, `expected_version` —
  * оптимистичная блокировка (устаревшая версия → 409 `version_conflict`), повтор с тем же
- * `Idempotency-Key` не создаёт вторую ревизию.
+ * `Idempotency-Key` не создаёт вторую ревизию. Ключ сервер связывает с содержимым: тот же ключ с другой
+ * категорией, комментарием или версией — 409 `idempotency_conflict`, поэтому ключ живёт, только пока
+ * содержимое решения не изменилось (`decisionSignature`).
  */
 import { ApiError } from '../../shared/api'
 import type { Assessment, Decision, EventRow } from '../../shared/types'
@@ -18,9 +20,17 @@ export interface DecisionRequest {
   expected_version: number
 }
 
-/** Собирает тело `PUT /events/{id}/decision`. */
+/**
+ * Собирает тело `PUT /events/{id}/decision`. Комментарий обрезается по краям так же, как на сервере:
+ * «Меняли форму » и «Меняли форму» — одно и то же решение и при повторе дают один ключ.
+ */
 export function buildDecisionRequest(category: string, comment: string, expectedVersion: number): DecisionRequest {
-  return { category, comment: comment || null, expected_version: expectedVersion }
+  return { category, comment: comment.trim() || null, expected_version: expectedVersion }
+}
+
+/** Отпечаток содержимого решения: при его смене повтор — уже другое намерение и нужен новый ключ. */
+export function decisionSignature(r: DecisionRequest): string {
+  return JSON.stringify([r.category, r.comment, r.expected_version])
 }
 
 /** Заголовки запроса решения: ключ идемпотентности одной попытки сохранения. */
@@ -28,19 +38,37 @@ export function decisionHeaders(idempotencyKey: string): Record<string, string> 
   return { 'Idempotency-Key': idempotencyKey }
 }
 
-/** Ошибка сохранения для показа; `conflict` — 409: событие изменилось, нужно «Обновить данные». */
+/**
+ * Ошибка сохранения для показа. `conflict` — событие изменилось (409 `version_conflict`), нужно
+ * «Обновить данные»; `resetKey` — прежний ключ больше не годится и следующая отправка берёт новый.
+ */
 export interface DecisionFailure {
   msg: string
   conflict: boolean
+  resetKey: boolean
 }
 
 /**
- * Разбирает ошибку сохранения. При 409 ключ идемпотентности нужно сбросить: после обновления данных
- * следующее сохранение — уже другое намерение; при сетевой ошибке ключ сохраняется для повтора.
+ * Разбирает ошибку сохранения:
+ * - 409 `idempotency_conflict` — с этим ключом сервер уже принял другое содержимое (например, мастер
+ *   сменил причину после обрыва связи и сервер успел принять первую отправку). Данные не устарели,
+ *   поэтому это не «конфликт версий»: берём новый ключ и просим обновить и проверить решение;
+ * - прочий 409 — событие изменилось, нужно «Обновить данные»; ключ сбрасывается;
+ * - сетевая ошибка и прочее — ключ сохраняется для повтора того же решения.
  */
 export function decisionFailure(err: unknown): DecisionFailure {
+  if (err instanceof ApiError && err.status === 409 && err.code === 'idempotency_conflict')
+    return {
+      msg: 'Первая отправка этого решения уже дошла до сервера с другим содержимым. Обновите данные и проверьте решение.',
+      conflict: true,
+      resetKey: true,
+    }
   const conflict = err instanceof ApiError && err.status === 409
-  return { msg: err instanceof ApiError ? err.message : 'Не удалось сохранить решение.', conflict }
+  return {
+    msg: err instanceof ApiError ? err.message : 'Не удалось сохранить решение.',
+    conflict,
+    resetKey: conflict,
+  }
 }
 
 /**

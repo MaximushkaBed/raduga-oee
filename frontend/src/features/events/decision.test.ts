@@ -10,6 +10,7 @@ import {
   choiceDiffers,
   decisionFailure,
   decisionHeaders,
+  decisionSignature,
   nextPendingEvent,
   suggestedCategory,
 } from './decision'
@@ -41,22 +42,36 @@ describe('decisionHeaders', () => {
 describe('decisionFailure', () => {
   it('409 — конфликт версий: мастеру нужно «Обновить данные»', () => {
     const f = decisionFailure(new ApiError(409, 'version_conflict', 'Событие изменилось.'))
-    expect(f).toEqual({ msg: 'Событие изменилось.', conflict: true })
+    expect(f).toEqual({ msg: 'Событие изменилось.', conflict: true, resetKey: true })
   })
 
   it('другие ошибки сервера — текст сервера, без конфликта', () => {
     expect(decisionFailure(new ApiError(403, 'forbidden', 'Нет права подтверждать.'))).toEqual({
       msg: 'Нет права подтверждать.',
       conflict: false,
+      resetKey: false,
     })
   })
 
   it('сетевая ошибка (status 0) — не конфликт: ключ сохраняется для повтора', () => {
-    expect(decisionFailure(new ApiError(0, 'network', 'Нет связи с сервером.')).conflict).toBe(false)
+    const f = decisionFailure(new ApiError(0, 'network', 'Нет связи с сервером.'))
+    expect(f.conflict).toBe(false)
+    expect(f.resetKey).toBe(false)
+  })
+
+  it('409 idempotency_conflict — свой понятный текст и новый ключ для следующей отправки', () => {
+    const f = decisionFailure(new ApiError(409, 'idempotency_conflict', 'С этим ключом уже принято другое решение.'))
+    expect(f.resetKey).toBe(true)
+    expect(f.conflict).toBe(true)
+    expect(f.msg).toMatch(/Первая отправка этого решения уже дошла до сервера/)
   })
 
   it('не ApiError — общий текст, а не «undefined» или текст исключения', () => {
-    expect(decisionFailure(new TypeError('boom'))).toEqual({ msg: 'Не удалось сохранить решение.', conflict: false })
+    expect(decisionFailure(new TypeError('boom'))).toEqual({
+      msg: 'Не удалось сохранить решение.',
+      conflict: false,
+      resetKey: false,
+    })
   })
 })
 
@@ -123,5 +138,20 @@ describe('nextPendingEvent', () => {
     expect(nextPendingEvent([a], 'X')).toBeUndefined()
     expect(nextPendingEvent([b], 'B')).toBeUndefined()
     expect(nextPendingEvent([], 'B')).toBeUndefined()
+  })
+})
+
+describe('decisionSignature и обрезка комментария', () => {
+  it('комментарий обрезается как на сервере: пробелы по краям не меняют решение', () => {
+    expect(buildDecisionRequest('failure', '  Течь  ', 1).comment).toBe('Течь')
+    expect(buildDecisionRequest('failure', '   ', 1).comment).toBeNull()
+  })
+
+  it('то же решение — тот же отпечаток; другая причина, комментарий или версия — другой', () => {
+    const base = decisionSignature(buildDecisionRequest('failure', 'Течь', 1))
+    expect(decisionSignature(buildDecisionRequest('failure', ' Течь ', 1))).toBe(base)
+    expect(decisionSignature(buildDecisionRequest('material', 'Течь', 1))).not.toBe(base)
+    expect(decisionSignature(buildDecisionRequest('failure', 'Другая', 1))).not.toBe(base)
+    expect(decisionSignature(buildDecisionRequest('failure', 'Течь', 2))).not.toBe(base)
   })
 })
