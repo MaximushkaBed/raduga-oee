@@ -163,7 +163,7 @@ def import_commit(
     Блокировку источника, перечитывание пакета и сверку с принятыми фактами делает
     ingestion.commit_import; права проверяются им под блокировкой — и для уже принятого пакета
     до выдачи сохранённого отчёта. replayed=True — этот вызов ничего не дописал. 409 — пакет
-    отклонён (ошибки, конфликт ключа с иным содержимым), 404 — пакета нет в организации.
+    отклонён (ошибки, конфликт ключа, устаревший предпросмотр), 404 — пакета нет в организации.
     """
     _require_import(ctx)
 
@@ -178,6 +178,14 @@ def import_commit(
         result = ingestion.commit_import(db, ctx.org, batch_id, authorize)
     except ingestion.BatchNotFound:
         raise errors.not_found("Пакет импорта не найден.") from None
+    except ingestion.ImportPreviewOutdated:
+        raise HTTPException(
+            409,
+            {
+                "code": "import_preview_outdated",
+                "message": "Предпросмотр устарел. Загрузите файлы заново и проверьте новый отчёт.",
+            },
+        ) from None
     except ingestion.ImportError_ as e:
         raise HTTPException(
             409,

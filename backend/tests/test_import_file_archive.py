@@ -94,7 +94,60 @@ def test_damaged_archive_cannot_be_committed(as_user, change):
         else:
             session.delete(file)
         session.commit()
+    set_historical_version(result["batch_id"], None)
     response = client.post(f"{IMPORTS}/{result['batch_id']}/commit")
     assert response.status_code == 409
+    assert response.json()["error"]["code"] == "import_rejected"
     with db.session_factory()() as session:
         assert session.get(ImportBatch, result["batch_id"]).status == "preview"
+
+
+def set_historical_version(batch_id, version):
+    with db.session_factory()() as session:
+        batch = session.get(ImportBatch, batch_id)
+        report = dict(batch.report)
+        if version is None:
+            report.pop("parser_version", None)
+        else:
+            report["parser_version"] = version
+        batch.report = report
+        session.commit()
+        return report
+
+
+@pytest.mark.parametrize("saved_version", [None, "previous-rules"])
+def test_commit_requires_preview_under_current_rules(as_user, saved_version):
+    """Старый предпросмотр остаётся доступным, повторная загрузка создаёт пригодный к принятию пакет."""
+    client = as_user("sergey")
+    files = [(p.name, p.read_bytes()) for p in sorted(FIXTURE.glob("*.csv"))]
+    original = preview(client, files)
+    old_report = set_historical_version(original["batch_id"], saved_version)
+
+    refused = client.post(f"{IMPORTS}/{original['batch_id']}/commit")
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "import_preview_outdated"
+    with db.session_factory()() as session:
+        batch = session.get(ImportBatch, original["batch_id"])
+        assert batch.status == "preview" and batch.committed_at is None
+        assert batch.report == old_report
+
+    fresh = preview(client, files)
+    assert fresh["batch_id"] != original["batch_id"]
+    accepted = client.post(f"{IMPORTS}/{fresh['batch_id']}/commit")
+    accepted.raise_for_status()
+    version = fresh["report"]["parser_version"]
+    assert isinstance(version, str) and version
+    assert accepted.json()["report"]["parser_version"] == version
+
+
+@pytest.mark.parametrize("saved_version", [None, "previous-rules"])
+def test_committed_batch_replays_historical_report(as_user, saved_version):
+    """Квитанция уже принятой поставки выдаётся в исходном виде, в том числе до введения версий."""
+    client = as_user("sergey")
+    package = preview(client, [("quality.csv", (FIXTURE / "quality.csv").read_bytes())])
+    url = f"{IMPORTS}/{package['batch_id']}/commit"
+    client.post(url).raise_for_status()
+    report = set_historical_version(package["batch_id"], saved_version)
+    replay = client.post(url)
+    replay.raise_for_status()
+    assert replay.json()["replayed"] and replay.json()["report"] == report

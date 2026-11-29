@@ -11,6 +11,9 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 
+# Меняем при несовместимом изменении правил разбора CSV или проверки пакета в ingestion.analyze.
+PARSER_VERSION = "csv-v1"
+
 # Точный заголовок каждого CSV: схема файла определяется по нему, а не по имени файла.
 SCHEMAS: dict[str, list[str]] = {
     "shifts": [
@@ -81,6 +84,7 @@ class Analysis:
     def report(self) -> dict:
         """Отчёт для экрана preview; commit разрешён только без ошибок и конфликтов."""
         return {
+            "parser_version": PARSER_VERSION,
             "files": self.files,
             "counts": {k: dict(v) for k, v in self.counts.items()},
             "errors": self.errors,
@@ -287,7 +291,9 @@ def machine_ids(files: list[tuple[str, bytes]]) -> set[str]:
         try:
             reader = csv.reader(io.StringIO(text, newline=""))
             header = [h.strip() for h in next(reader, [])]
-            if detect_schema(header) is None:
+            # Заголовки старого архива могут выйти из текущего набора SCHEMAS.
+            # Колонка станка остаётся основанием для проверки права при выдаче квитанции.
+            if header.count("machine_id") != 1:
                 continue
             column = header.index("machine_id")
             for values in reader:

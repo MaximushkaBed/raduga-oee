@@ -34,6 +34,7 @@ from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, Quality
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
 from app.db.session import begin_sqlite_write
 from app.db.types import utcnow
+from app.sources import parser
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
 
 # Без этих записей итоги новой смены посчитать нельзя: пакет с такой сменой не принимается.
@@ -52,6 +53,10 @@ class ImportError_(Exception):
 
     Подчёркивание в имени — чтобы не затенять встроенный ImportError.
     """
+
+
+class ImportPreviewOutdated(Exception):
+    """Правила проверки пакета изменились или неизвестны для прежнего предпросмотра."""
 
 
 class BatchNotFound(LookupError):
@@ -319,7 +324,7 @@ def commit_import(
        включая совпадающие, — до выдачи сохранённого результата (authorize бросает исключение при отказе);
     3. сверить SHA-256 сохранённых байтов каждого файла и контрольную сумму пакета;
     4. для принятого пакета вернуть сохранённый отчёт первого commit с replayed=True;
-    5. новый пакет — сверить ключи с принятыми фактами по текущему состоянию БД и вставить только новые
+    5. для нового пакета проверить версию правил предпросмотра, сверить ключи с БД и вставить только новые
        строки. Совпадающие факты дают «0 новых» в собственном отчёте пакета, тот же ключ с иным
        содержимым — ImportError_ с координатами conflict_existing_key, и ничего не записано.
 
@@ -339,6 +344,9 @@ def commit_import(
             # expire_on_commit=False (db.py) оставляет атрибуты пакета читаемыми.
             db.commit()
             return CommitResult(batch, report, replayed=True)
+        # Старой квитанции версия не нужна. Новый приём допускается только по правилам, которые видел мастер.
+        if (batch.report or {}).get("parser_version") != parser.PARSER_VERSION:
+            raise ImportPreviewOutdated
         an = analyze(db, org, source, files)
         report = an.report()
         if an.errors:

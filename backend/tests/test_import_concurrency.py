@@ -27,7 +27,7 @@ from app.db.models.accounts import Membership, Organization, RoleAssignment, Use
 from app.db.models.equipment import Area, Machine
 from app.db.models.shifts import Cycle, QualitySummary, Shift
 from app.db.models.sources import DataSource, ImportBatch, RawRecord
-from app.sources import ingestion
+from app.sources import ingestion, parser
 
 FIX = Path(__file__).resolve().parents[2] / "spec" / "data" / "participant"
 POSTGRES = os.environ["DATABASE_URL"].startswith("postgresql")
@@ -325,7 +325,7 @@ def test_stale_batch_in_identity_map_is_replayed(races):
     assert _facts(source_id)["cycles"] == 720
 
 
-def test_scope_covers_every_row_and_replays(races, as_user):
+def test_scope_covers_every_row_and_replays(races, as_user, monkeypatch):
     """Область импорта проверяется по станкам всех строк, включая совпадающие, и до выдачи повтора."""
     org_url = f"/api/v1/organizations/{races['slug']}"
     source_id, source_slug = _new_source(races["org_id"])
@@ -348,9 +348,13 @@ def test_scope_covers_every_row_and_replays(races, as_user):
     assert scope_errors == [{"filename": None, "row": None, "field": "machine_id", "code": "machine_outside_scope"}]
     assert scoped.post(f"{org_url}/imports/{mixed_id}/commit").status_code == 403
     assert _status(mixed_id) == "preview"
-    # Уже принятый пакет чужого станка: 403, а не сохранённый отчёт.
-    replay = scoped.post(f"{org_url}/imports/{accepted_id}/commit")
-    assert replay.status_code == 403 and "report" not in replay.json()
+    # При смене набора схем чужая историческая квитанция остаётся закрытой.
+    with monkeypatch.context() as newer_rules:
+        newer_rules.setattr(parser, "PARSER_VERSION", "future-rules")
+        newer_rules.setattr(parser, "SCHEMAS", {})
+        assert scoped.post(f"{org_url}/imports/{mixed_id}/commit").status_code == 403
+        replay = scoped.post(f"{org_url}/imports/{accepted_id}/commit")
+        assert replay.status_code == 403 and "report" not in replay.json()
 
     full = as_user(races["users"]["full"])
     committed = full.post(f"{org_url}/imports/{mixed_id}/commit")
