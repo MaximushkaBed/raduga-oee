@@ -23,7 +23,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -172,7 +171,7 @@ def resolve_account(db: Session, role: str) -> User:
     Не создаёт ни организацию, ни учётки: их заводит только seed-команда (app.demo.seed).
     """
     account = ROLE_SWITCH_ACCOUNTS[role]
-    org = db.scalar(select(Organization).where(Organization.slug == ROLE_SWITCH_ORG))
+    org = db.scalar(select(Organization).where(Organization.slug == ROLE_SWITCH_ORG).with_for_update(key_share=True))
     user = db.scalar(select(User).where(User.username == account.username))
     if org is None or user is None:
         raise RoleSwitchUnavailable(
@@ -181,9 +180,3 @@ def resolve_account(db: Session, role: str) -> User:
     check_isolated_org(db, org)
     enforce_fixed_access(db, org, user, account)
     return user
-
-
-def http_error(exc: RoleSwitchUnavailable) -> HTTPException:
-    """503 для неподготовленной пары, 409 для изменённой; текст без внутренних подробностей."""
-    status = 503 if exc.code == "demo_not_ready" else 409
-    return HTTPException(status, {"code": exc.code, "message": exc.message})

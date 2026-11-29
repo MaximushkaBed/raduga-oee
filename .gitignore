@@ -12,6 +12,7 @@ frontend/dist/
 
 .venv/
 .ruff_cache/
+.import_linter_cache/
 
 # портативный PostgreSQL локального стенда (frontend/scripts/stand.mjs): данные и пароль
 .local/

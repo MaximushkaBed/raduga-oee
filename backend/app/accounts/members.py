@@ -28,13 +28,13 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.accounts.auth import OrgContext, _token_hash, create_session, hash_password, permission_matrix, role_titles
+from app.accounts.auth import OrgContext, create_session, hash_password, permission_matrix, role_titles, token_digest
+from app.accounts.demo_accounts import is_role_switch_account
 from app.core.config import CONTRACTS_DIR
 from app.core.timezone import iso
 from app.db.models.accounts import AccessAudit, Invitation, Membership, Organization, RoleAssignment, User
 from app.db.models.equipment import Area, Machine
 from app.db.types import utcnow
-from app.demo.role_switch import is_role_switch_account
 
 INVITATION_DAYS = 7
 INVITATION_TOKEN_BYTES = 24
@@ -423,7 +423,7 @@ def create_invitation(db: Session, ctx: OrgContext, items: list[dict], label: st
     token = secrets.token_urlsafe(INVITATION_TOKEN_BYTES)
     inv = Invitation(
         organization_id=ctx.org.id,
-        token_hash=_token_hash(token),
+        token_hash=token_digest(token),
         label=(label or "").strip() or None,
         assignments=after,
         created_by=ctx.user.id,
@@ -442,7 +442,7 @@ def invitation_status(inv: Invitation) -> str:
         return "revoked"
     if inv.accepted_at:
         return "accepted"
-    if inv.expires_at < utcnow():
+    if inv.expires_at <= utcnow():
         return "expired"
     return "pending"
 
@@ -478,7 +478,11 @@ def list_invitations(db: Session, ctx: OrgContext) -> list[dict]:
 def revoke_invitation(db: Session, ctx: OrgContext, invitation_id: str) -> None:
     """Отзывает действующее приглашение. Требует org.members.invite; чужое — 404; уже закрытое — 409."""
     _require(ctx, "org.members.invite")
-    inv = db.get(Invitation, invitation_id)
+    inv = db.scalar(
+        select(Invitation)
+        .where(Invitation.id == invitation_id, Invitation.organization_id == ctx.org.id)
+        .with_for_update()
+    )
     if inv is None or inv.organization_id != ctx.org.id:
         raise _err(404, "not_found", "Приглашение не найдено.")
     if invitation_status(inv) != "pending":
@@ -488,9 +492,10 @@ def revoke_invitation(db: Session, ctx: OrgContext, invitation_id: str) -> None:
     db.commit()
 
 
-def _open_invitation(db: Session, token: str) -> Invitation:
+def _open_invitation(db: Session, token: str, *, for_update: bool = False) -> Invitation:
     """Действующее приглашение по токену; неизвестный токен — 404, закрытое — 410 с причиной в коде."""
-    inv = db.scalar(select(Invitation).where(Invitation.token_hash == _token_hash(token)))
+    query = select(Invitation).where(Invitation.token_hash == token_digest(token))
+    inv = db.scalar(query.with_for_update() if for_update else query)
     if inv is None:
         raise _err(404, "invitation_not_found", "Приглашение не найдено.")
     status = invitation_status(inv)
@@ -533,10 +538,13 @@ def _accept(db: Session, inv: Invitation, user: User) -> Membership:
     )
     if existing is not None:
         raise _err(409, "already_member", "Вы уже участник этой организации: роли меняет владелец или администратор.")
+    now = utcnow()
+    if inv.expires_at <= now:
+        raise _err(410, "invitation_expired", "Срок приглашения истёк.")
     claimed = db.execute(
         update(Invitation)
         .where(Invitation.id == inv.id, Invitation.accepted_at.is_(None), Invitation.revoked_at.is_(None))
-        .values(accepted_at=utcnow(), accepted_by=user.id)
+        .values(accepted_at=now, accepted_by=user.id)
     )
     if claimed.rowcount != 1:  # ссылку уже принял кто-то другой в ту же секунду
         db.rollback()
@@ -562,12 +570,12 @@ def _accept(db: Session, inv: Invitation, user: User) -> Membership:
 def accept_as_user(db: Session, token: str, user: User) -> Membership:
     """Принимает приглашение от имени вошедшего пользователя.
 
-    Учебная учётка без пароля (app/demo/role_switch.py) приглашения не принимает: её сессию получает
+    Учебная учётка без пароля (app/accounts/demo_accounts.py) приглашения не принимает: её сессию получает
     любой посетитель демо, и членство в другой организации открыло бы туда вход без пароля.
     """
     if is_role_switch_account(user):
         raise _err(403, "forbidden", "Учебная учётка не может вступать в другие организации.")
-    inv = _open_invitation(db, token)
+    inv = _open_invitation(db, token, for_update=True)
     ms = _accept(db, inv, user)
     db.commit()
     return ms
@@ -579,10 +587,10 @@ def accept_new_account(db: Session, token: str, username: str, display_name: str
     Возвращает (пользователь, токен сессии): после регистрации человек сразу входит. Учётная запись
     и членство создаются в одной транзакции — без принятого приглашения учётка не остаётся.
     """
-    inv = _open_invitation(db, token)
+    inv = _open_invitation(db, token, for_update=True)
     username = username.strip().lower()
     allowed_chars_only = username.replace("_", "").replace(".", "").replace("-", "").isalnum()
-    if not username or not allowed_chars_only or len(username) > MAX_USERNAME_LENGTH:
+    if not username.isascii() or not allowed_chars_only or len(username) > MAX_USERNAME_LENGTH:
         raise _err(422, "invalid_username", "Логин: латинские буквы, цифры, точка, дефис или подчёркивание.")
     if len(password) < MIN_PASSWORD_LENGTH:
         raise _err(422, "weak_password", "Пароль должен быть не короче 8 символов.")

@@ -15,12 +15,12 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.core.config import get_settings
 from app.core.errors import not_found
-from app.core.timezone import _local_date, iso
+from app.core.timezone import iso, local_date
 from app.db.models.shifts import Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.investigations.decision_queries import pending_count
-from app.investigations.events import _action_permissions, _without_datetimes, event_row
+from app.investigations.events import event_permissions, event_row
 from app.investigations.evidence import interval_evidence, interval_evidence_ids
 from app.shifts import metrics
 from app.shifts.intervals import cycle_window_error
@@ -44,7 +44,7 @@ def shift_summary(db: Session, shift: Shift, source: DataSource) -> dict:
         "source": source.slug,
         "start": iso(shift.start),
         "end": iso(shift.end),
-        "date": _local_date(shift.start),
+        "date": local_date(shift.start),
         "complete": calc["complete"],
         "open": calc["open"],
         "incomplete_reasons": calc["incomplete_reasons"],
@@ -95,9 +95,9 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
     calc = metrics.compute(inp)
     episodes = metrics.slowdown_episodes(inp)
     source = db.get(DataSource, shift.source_id)
-    events = [_without_datetimes(event_row(db, ev)) for ev in shift_events(db, shift)]
-    by_category = metrics.category_minutes(
-        [(row["duration_seconds"], row["decision"]["category"] if row["decision"] else None) for row in events]
+    events = [event_row(db, ev) for ev in shift_events(db, shift)]
+    by_category = metrics.downtime_by_category_seconds(
+        inp, {row["record_id"]: row["decision"]["category"] for row in events if row["decision"]}
     )
     return {
         "context": {
@@ -108,7 +108,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
             "shift": shift.external_id,
             "shift_id": shift.id,
             "product": shift.product,
-            "date": _local_date(shift.start),
+            "date": local_date(shift.start),
             "start": iso(shift.start),
             "end": iso(shift.end),
             "timezone": get_settings().display_tz,
@@ -134,7 +134,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
         ],
         "events": events,
         "downtime_by_category_seconds": by_category,
-        "permissions": _action_permissions(ctx, shift.machine.external_id),
+        "permissions": event_permissions(ctx, shift.machine.external_id),
     }
 
 
@@ -193,6 +193,7 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
     window_start = max(ep["start"] - EPISODE_WINDOW_PAD, shift.start)
     window_end = min(ep["end"] + EPISODE_WINDOW_PAD, inp.horizon)
     threshold_pct = int(metrics.SLOW_THRESHOLD * 100)
+    editor_id = ctx.user.id if ctx.can("notes.revise_own", machine_ext) else None
     return {
         "context": {
             "shift_id": shift.id,
@@ -201,7 +202,7 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
             "product": shift.product,
             "active_cavities": shift.active_cavities,
             "ideal_cycle_s": shift.ideal_cycle_s,
-            "date": _local_date(shift.start),
+            "date": local_date(shift.start),
             "source": source.slug,
             "source_title": source.title,
             "shift_start": iso(shift.start),
@@ -222,7 +223,7 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
             for c in inp.cycles
             if cycle_window_error(window_start, window_end, c.end, c.duration_s) is None
         ],
-        "evidence": interval_evidence(db, shift.id, ep["start"], ep["end"], ctx.user.id),
+        "evidence": interval_evidence(db, shift.id, ep["start"], ep["end"], editor_id),
         "permissions": {
             "notes_create": ctx.can("notes.create", machine_ext),
             "raw_read": ctx.can("sources.raw.read", machine_ext),

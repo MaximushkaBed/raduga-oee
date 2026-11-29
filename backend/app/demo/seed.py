@@ -9,7 +9,7 @@
 (specs/backend/modules/production.md). Повторный запуск ничего не дублирует.
 
 При DEMO_MODE=on та же команда дополнительно создаёт отдельную учебную организацию с парой
-безпарольных учёток «мастер / администратор» для POST /api/v1/demo/session (app/demo/role_switch.py);
+безпарольных учёток «мастер / администратор» для POST /api/v1/demo/session (app/accounts/demo_accounts.py);
 с --import-fixtures данные импортируются и туда. Без DEMO_MODE этих учёток нет.
 """
 
@@ -22,13 +22,13 @@ import sys
 
 from sqlalchemy import select
 
+from app.accounts import demo_accounts
 from app.accounts.auth import hash_password
 from app.core.config import CONTRACTS_DIR, PARTICIPANT_DIR
 from app.db.models.accounts import Membership, Organization, RoleAssignment, User
 from app.db.models.equipment import Area, Machine
 from app.db.models.sources import DataSource
 from app.db.session import session_factory
-from app.demo import role_switch
 from app.sources import ingestion
 
 FIXTURES = PARTICIPANT_DIR
@@ -111,37 +111,37 @@ def seed_role_switch() -> Organization:
     """Отдельная учебная организация и пара «мастер / администратор» без пароля для POST /demo/session.
 
     Только при DEMO_MODE=on (иначе RuntimeError): на обычном старте и без флага этих учёток нет.
-    Штатную raduga-demo и её учётки не трогает: у пары свои логины, своя организация (role_switch.ROLE_SWITCH_ORG)
+    Штатную raduga-demo и её учётки не трогает: у пары свои логины, своя организация (demo_accounts.ROLE_SWITCH_ORG)
     и хеш-маркер без пароля. Логин, уже занятый учёткой с паролем или участником другой организации,
     не перехватывается — команда останавливается. Повторный запуск возвращает назначения пары к эталону.
     """
-    if not role_switch.demo_mode_enabled():
+    if not demo_accounts.demo_mode_enabled():
         raise RuntimeError("DEMO_MODE выключен: учебные роли не создаются.")
     db = session_factory()()
     try:
         org = _get_or_create(
             db,
             Organization,
-            slug=role_switch.ROLE_SWITCH_ORG,
-            defaults={"id": role_switch.ROLE_SWITCH_ORG_ID, "title": role_switch.ROLE_SWITCH_ORG_TITLE},
+            slug=demo_accounts.ROLE_SWITCH_ORG,
+            defaults={"id": demo_accounts.ROLE_SWITCH_ORG_ID, "title": demo_accounts.ROLE_SWITCH_ORG_TITLE},
         )
-        role_switch.check_isolated_org(db, org)
+        demo_accounts.check_isolated_org(db, org)
         _ensure_org_catalog(db, org.slug, org.title, _demo_spec())
-        for account in role_switch.ROLE_SWITCH_ACCOUNTS.values():
+        for account in demo_accounts.ROLE_SWITCH_ACCOUNTS.values():
             user = db.scalar(select(User).where(User.username == account.username))
             if user is None:
                 user = User(
                     username=account.username,
                     display_name=account.display_name,
                     email=None,
-                    password_hash=role_switch.NO_PASSWORD_HASH,
+                    password_hash=demo_accounts.NO_PASSWORD_HASH,
                 )
                 db.add(user)
                 db.flush()
-            role_switch.enforce_fixed_access(db, org, user, account)
+            demo_accounts.enforce_fixed_access(db, org, user, account)
         db.commit()
         return org
-    except role_switch.RoleSwitchUnavailable as exc:
+    except demo_accounts.RoleSwitchUnavailable as exc:
         db.rollback()
         raise SystemExit(f"Учебные роли не созданы: {exc.message}") from None
     finally:
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.import_fixtures:
             for r in import_fixtures(org.slug):
                 print(f"Импорт {r['folder']}: новых записей {r['new_records']}")
-        if role_switch.demo_mode_enabled():
+        if demo_accounts.demo_mode_enabled():
             roles_org = seed_role_switch()
             print(f"DEMO_MODE=on: учебные роли без пароля в {roles_org.slug} (POST /api/v1/demo/session).")
             if args.import_fixtures:

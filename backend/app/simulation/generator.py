@@ -17,7 +17,12 @@ import random
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-GENERATOR_VERSION = "gen-v1"
+GENERATOR_VERSION = "gen-v2"
+LEGACY_VERSION = "gen-v1"
+# Полный план находится в памяти и у API, и у исполнителя. Это бюджет одного прогона стенда;
+# число гнёзд влияет на количество изделий за цикл, но не добавляет строк в план.
+MAX_RUN_CYCLES = 300_000
+MIN_CYCLE_SHARE = 0.95
 TZ = timezone(timedelta(hours=5))  # Asia/Almaty, UTC+05:00 без перехода на летнее время
 
 # Допущения синтетики (проектные, не нормы завода). Интервалы — в минутах от начала смены.
@@ -72,10 +77,21 @@ def _iso(dt: datetime) -> str:
     return dt.isoformat(timespec="milliseconds") if dt.microsecond else dt.isoformat(timespec="seconds")
 
 
+def check_cycle_budget(days: int, planned_seconds: int, ideal_cycle_s: float) -> None:
+    """Проверить верхнюю границу числа циклов до выделения памяти для событий."""
+    shortest = round(ideal_cycle_s * MIN_CYCLE_SHARE, 1)
+    if shortest <= 0:
+        raise ValueError("Норматив слишком мал для точности генератора 0,1 с.")
+    if days * planned_seconds > MAX_RUN_CYCLES * shortest:
+        raise ValueError(f"Расчётное число циклов превышает лимит {MAX_RUN_CYCLES} на прогон.")
+
+
 def _place(
-    rng: random.Random, busy: list[tuple[float, float]], length: float, lo: float, hi: float
+    rng: random.Random, busy: list[tuple[float, float]], length: float, lo: float, hi: float, version: str
 ) -> tuple[float, float] | None:
     """Случайно размещает интервал длины length (мин) в [lo, hi] с зазором до занятых; None — не нашлось места."""
+    if version != LEGACY_VERSION and length > hi - lo:
+        return None
     for _ in range(PLACE_ATTEMPTS):
         start = rng.uniform(lo, hi - length)
         end = start + length
@@ -84,14 +100,16 @@ def _place(
     return None
 
 
-def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str) -> dict[str, list[dict]]:
+def day_rows(
+    spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str, *, version: str = GENERATOR_VERSION
+) -> dict[str, list[dict]]:
     """Строки CSV одного дня сценария; один и тот же (seed, plan.index) всегда даёт одни и те же строки.
 
     Состав дня: смена, перерыв, 1–2 остановки (плюс задержка сырья), возможный пропуск связи — тогда
     сводка ОТК только по наблюдаемой части, — постепенный рост цикла к концу сценария и 0–2 эпизода
     замедления. Выпуск в сводке равен сумме циклов; брак — доля reject_rate с шумом.
     """
-    rng = random.Random(f"{seed}:{GENERATOR_VERSION}:{plan.index}")
+    rng = random.Random(f"{seed}:{version}:{plan.index}")
     sch, base, eff = spec["schedule"], spec["baseline"], spec["effects"]
     dur_min = sch["duration_minutes"]
     ideal, cavities = float(base["ideal_cycle_s"]), int(base["active_cavities"])
@@ -141,13 +159,15 @@ def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str
         causes.append("material_wait")
     for cause in causes:
         length = float(rng.randint(15, 40) if cause == "material_wait" else rng.randint(10, 30))
-        place = _place(rng, busy, length, EDGE_MARGIN_MINUTES, dur_min - EDGE_MARGIN_MINUTES)
+        place = _place(rng, busy, length, EDGE_MARGIN_MINUTES, dur_min - EDGE_MARGIN_MINUTES, version)
         if place:
             busy.append(place)
             intervals.append((*place, "STOP", cause))
     gap = eff["signal_gaps"] and rng.random() < SIGNAL_GAP_PROBABILITY
     if gap:
-        place = _place(rng, busy, float(rng.randint(20, 90)), EDGE_MARGIN_MINUTES, dur_min - EDGE_MARGIN_MINUTES)
+        place = _place(
+            rng, busy, float(rng.randint(20, 90)), EDGE_MARGIN_MINUTES, dur_min - EDGE_MARGIN_MINUTES, version
+        )
         if place:
             busy.append(place)
             intervals.append((*place, "NO_SIGNAL", None))
@@ -169,7 +189,7 @@ def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str
         for ep_from, ep_to, ep_factor in episodes:
             if ep_from <= n < ep_to:
                 factor *= ep_factor
-        return round(max(ideal * 0.95, ideal * factor), 1)
+        return round(max(ideal * MIN_CYCLE_SHARE, ideal * factor), 1)
 
     segments: list[tuple[float, float, str, str | None]] = []
     cursor_min = 0.0
@@ -210,11 +230,11 @@ def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str
             cycle_start = seg_start
             while True:
                 # Цикл, который не успевает закончиться до конца RUN, не записывается: незавершённый цикл
-                # не даёт изделий. Его случайная длительность уже взята из rng — так задан порядок gen-v1.
+                # не даёт изделий. Его случайная длительность уже взята из rng — это часть воспроизводимой последовательности.
                 duration_s = cycle_duration(cycle_no)
-                cycle_end = cycle_start + timedelta(seconds=duration_s)
-                if cycle_end > seg_end:
+                if duration_s > (seg_end - cycle_start).total_seconds():
                     break
+                cycle_end = cycle_start + timedelta(seconds=duration_s)
                 cycle_no += 1
                 produced += cavities
                 rows["cycles"].append(

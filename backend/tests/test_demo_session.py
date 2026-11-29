@@ -6,16 +6,16 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.accounts import demo_accounts
 from app.accounts.auth import COOKIE, hash_password, verify_password
 from app.db import session as dbmod
 from app.db.models.accounts import Membership, Organization, RoleAssignment, User
-from app.demo import role_switch
 from app.demo.seed import seed_role_switch
 
 PASSWORD = os.environ["DEMO_PASSWORD"]  # задаёт conftest
 
 URL = "/api/v1/demo/session"
-ROLES_ORG = f"/api/v1/organizations/{role_switch.ROLE_SWITCH_ORG}"
+ROLES_ORG = f"/api/v1/organizations/{demo_accounts.ROLE_SWITCH_ORG}"
 
 
 def _db():
@@ -52,8 +52,8 @@ def test_off_by_default_404_and_no_accounts(app_, monkeypatch):
             seed_role_switch()
     db = _db()
     try:
-        assert db.scalar(select(Organization).where(Organization.slug == role_switch.ROLE_SWITCH_ORG)) is None
-        for account in role_switch.ROLE_SWITCH_ACCOUNTS.values():
+        assert db.scalar(select(Organization).where(Organization.slug == demo_accounts.ROLE_SWITCH_ORG)) is None
+        for account in demo_accounts.ROLE_SWITCH_ACCOUNTS.values():
             assert _user(db, account.username) is None
     finally:
         db.close()
@@ -76,14 +76,14 @@ def test_seed_keeps_standard_demo_untouched(demo_on):
     try:
         sergey = _user(db, "sergey")
         assert verify_password(PASSWORD, sergey.password_hash)  # штатная учётка и её пароль на месте
-        org = db.scalar(select(Organization).where(Organization.slug == role_switch.ROLE_SWITCH_ORG))
+        org = db.scalar(select(Organization).where(Organization.slug == demo_accounts.ROLE_SWITCH_ORG))
         members = db.scalars(select(Membership).where(Membership.organization_id == org.id)).all()
         assert {db.get(User, m.user_id).username for m in members} == {"demo-master", "demo-admin"}
-        for account in role_switch.ROLE_SWITCH_ACCOUNTS.values():
+        for account in demo_accounts.ROLE_SWITCH_ACCOUNTS.values():
             user = _user(db, account.username)
             # пароля нет: вход через /auth/login невозможен ни с каким значением
-            assert user.password_hash == role_switch.NO_PASSWORD_HASH
-            for guess in (PASSWORD, "", role_switch.NO_PASSWORD_HASH, "no-password"):
+            assert user.password_hash == demo_accounts.NO_PASSWORD_HASH
+            for guess in (PASSWORD, "", demo_accounts.NO_PASSWORD_HASH, "no-password"):
                 assert not verify_password(guess, user.password_hash)
     finally:
         db.close()
@@ -120,13 +120,13 @@ def test_master_then_admin_real_rights(app_, demo_on, capsys):
     c = TestClient(app_)
     r = _switch(c, "master")
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "role": "master", "organization": role_switch.ROLE_SWITCH_ORG}
+    assert r.json() == {"ok": True, "role": "master", "organization": demo_accounts.ROLE_SWITCH_ORG}
     master_token = c.cookies.get(COOKIE)
     assert master_token and master_token not in r.text  # токен только в cookie
 
     me = c.get("/api/v1/me").json()
     assert me["user"]["username"] == "demo-master"
-    assert [o["slug"] for o in me["organizations"]] == [role_switch.ROLE_SWITCH_ORG]
+    assert [o["slug"] for o in me["organizations"]] == [demo_accounts.ROLE_SWITCH_ORG]
     assert [(a["role"], a["scope_type"], a["scope_ids"]) for a in me["organizations"][0]["assignments"]] == [
         ("master", "area", ["plastics"])
     ]
@@ -235,7 +235,7 @@ def test_fail_closed_on_foreign_membership(app_, demo_on):
 
 def test_fail_closed_when_org_has_owner(app_, demo_on):
     db = _db()
-    org = db.scalar(select(Organization).where(Organization.slug == role_switch.ROLE_SWITCH_ORG))
+    org = db.scalar(select(Organization).where(Organization.slug == demo_accounts.ROLE_SWITCH_ORG))
     intruder = User(username="roles-owner", display_name="Владелец", password_hash=hash_password(PASSWORD))
     db.add(intruder)
     db.flush()
@@ -267,9 +267,9 @@ def test_production_account_never_taken_over(app_, demo_on, monkeypatch):
     memberships_before = db.scalars(select(Membership.id).where(Membership.user_id == sergey.id)).all()
     db.close()
     monkeypatch.setitem(
-        role_switch.ROLE_SWITCH_ACCOUNTS,
+        demo_accounts.ROLE_SWITCH_ACCOUNTS,
         "master",
-        role_switch.FixedAccount("sergey", "Сергей Волков", "master", "area", ("plastics",)),
+        demo_accounts.FixedAccount("sergey", "Сергей Волков", "master", "area", ("plastics",)),
     )
     r = _switch(TestClient(app_), "master")
     assert r.status_code == 409 and COOKIE not in r.cookies
@@ -294,7 +294,7 @@ def test_turning_demo_mode_off_closes_route(app_, demo_on, monkeypatch):
 
 def test_seed_refuses_existing_org_with_reserved_slug(app_, demo_on, monkeypatch):
     """У организации без владельца тоже могут быть рабочие данные. Одного совпадения slug недостаточно."""
-    monkeypatch.setattr(role_switch, "ROLE_SWITCH_ORG", "existing-plant")
+    monkeypatch.setattr(demo_accounts, "ROLE_SWITCH_ORG", "existing-plant")
     with _db() as db:
         org = Organization(slug="existing-plant", title="Действующий завод")
         db.add(org)

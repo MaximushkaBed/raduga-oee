@@ -26,6 +26,12 @@ EVENT_FIELDS = {
     "http.request": {"method", "route", "status", "duration_ms"},
     "db.integrity_conflict": {"error_type"},
     "assessment.interrupted": {"count"},
+    # исполнители вне HTTP (ADR-0015): только служебные идентификаторы и счётчики, без данных смены
+    "worker.started": {"component", "owner"},
+    "worker.stopped": {"component", "owner"},
+    "assessment.attempt": {"assessment_id", "attempt", "outcome", "error_code"},
+    "simulation.tick_failed": {"run_id", "failures"},
+    "simulation.run_failed": {"run_id"},
 }
 
 MAX_STACK_FRAMES = 15  # хвост стека: место ошибки, без простыни из фреймворка

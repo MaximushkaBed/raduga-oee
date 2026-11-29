@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.errors import not_found
-from app.core.timezone import _local_date, iso
+from app.core.timezone import iso, local_date
 from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.shifts import Shift
 from app.db.models.simulation import SimulationRun
@@ -86,7 +86,7 @@ def forecast_view(db: Session, ctx: OrgContext, run: SimulationRun) -> dict:
             {
                 "shift": h["shift"],
                 "shift_id": h["shift_id"],
-                "date": _local_date(h["start"]),
+                "date": local_date(h["start"]),
                 "good": h["good"],
                 "complete": h["complete"],
                 "target_good": h["target_good"],

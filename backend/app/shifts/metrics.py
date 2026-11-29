@@ -83,10 +83,16 @@ class ShiftIn:
     cycles: list[CycleIn] = field(default_factory=list)
     as_of: datetime | None = None  # момент доступной истории для идущей смены (виртуальные часы эмулятора)
 
+    awaiting_shift_end: bool = False  # внешний поток ещё не подтвердил закрытие смены
+
     @property
     def is_open(self) -> bool:
         """Смена ещё идёт: есть незакрытое состояние или виртуальные часы не дошли до её конца."""
-        return any(st.end is None for st in self.states) or (self.as_of is not None and self.as_of < self.end)
+        return (
+            self.awaiting_shift_end
+            or any(st.end is None for st in self.states)
+            or (self.as_of is not None and self.as_of < self.end)
+        )
 
     @property
     def horizon(self) -> datetime:
@@ -170,6 +176,11 @@ def _ratio(num: float, den: float) -> float | None:
     return None if den == 0 else num / den
 
 
+def overall_equipment_effectiveness(good: float, seconds_per_unit: float, planned_seconds: float) -> float | None:
+    """Доля планового времени, за которую при идеальном темпе можно изготовить годные изделия."""
+    return _ratio(good * seconds_per_unit, planned_seconds)
+
+
 def compute(shift: ShiftIn) -> dict:
     """Итоги смены: секунды по состояниям, A/P/Q/OEE (доли 0..1), выполнение задания и потери в штуках.
 
@@ -181,7 +192,12 @@ def compute(shift: ShiftIn) -> dict:
     secs = state_seconds(shift)
     t_run, t_stop, t_unknown = secs["RUN"], secs["STOP"], secs["NO_SIGNAL"]
     per_unit = shift.ideal_cycle_s / shift.active_cavities  # идеальное время на одно изделие, с
-    coverage = _ratio(t_plan - t_unknown, t_plan)  # доля планового времени с известным состоянием
+    window = Interval(shift.start, shift.horizon)
+    elapsed = _union_seconds(_subtract(window, shift.breaks)) if window.end > window.start else 0.0
+    known = t_run + t_stop
+    unrecorded = max(0.0, round(elapsed - known - t_unknown, 6))
+    # Поле coverage относится к итоговой смене. В live знаменатель ограничен временем последнего факта.
+    coverage = None if shift.is_open else _ratio(known, t_plan)
 
     # Выпуск и брак берутся из сводки ОТК, а не суммируются по циклам (calculations_and_data.md);
     # расхождение с циклами — только диагностика.
@@ -194,7 +210,14 @@ def compute(shift: ShiftIn) -> dict:
     live = None
     if shift.is_open:
         reasons.append("shift_open")
-        live = _live(shift, secs, per_unit)
+        if shift.awaiting_shift_end and shift.horizon >= shift.end:
+            reasons.append("missing_shift_end")
+        live = _live(shift, secs, per_unit, elapsed, unrecorded)
+    elif abs(elapsed - t_plan) > 1e-6:
+        reasons.append("planned_time_mismatch")
+        coverage = None
+    if unrecorded > 0:
+        reasons.append("state_data_missing")
     if t_unknown > 0:
         reasons.append("no_signal")
     if summary is None:
@@ -218,7 +241,7 @@ def compute(shift: ShiftIn) -> dict:
         performance = _ratio(produced * per_unit, t_run) if t_run > 0 else None
         quality = _ratio(good, produced) if produced else None
         # Тождественно A × P × Q, но считается напрямую: определено и при t_run = 0 или produced = 0.
-        oee = _ratio(good * per_unit, t_plan)
+        oee = overall_equipment_effectiveness(good, per_unit, t_plan)
         if performance is not None and performance > 1:
             diagnostics.append("performance_above_100")
         if shift.target_good > 0:
@@ -247,6 +270,7 @@ def compute(shift: ShiftIn) -> dict:
         "run_seconds": t_run,
         "stop_seconds": t_stop,
         "no_signal_seconds": t_unknown,
+        "unrecorded_seconds": unrecorded,
         "break_seconds": secs["BREAK"],
         "coverage": coverage,
         "ideal_cycle_s": shift.ideal_cycle_s,
@@ -269,14 +293,12 @@ def compute(shift: ShiftIn) -> dict:
     }
 
 
-def _live(shift: ShiftIn, secs: dict[str, float], per_unit: float) -> dict:
+def _live(shift: ShiftIn, secs: dict[str, float], per_unit: float, elapsed: float, unrecorded: float) -> dict:
     """Показатели идущей смены на границе известного: только прошедшая часть, без будущего и без брака.
 
     Брака нет, потому что сводка ОТК приходит в конце смены; выпуск — по уже завершённым циклам.
     """
     horizon = shift.horizon
-    elapsed = _union_seconds(_subtract(Interval(shift.start, horizon), shift.breaks)) if horizon > shift.start else 0.0
-    known = secs["RUN"] + secs["STOP"] + secs["NO_SIGNAL"]
     produced = sum(c.produced for c in shift.cycles)
     current = next((st for st in shift.states if st.end is None), None)
     run_s = secs["RUN"]
@@ -284,7 +306,8 @@ def _live(shift: ShiftIn, secs: dict[str, float], per_unit: float) -> dict:
         "as_of": horizon,
         "planned_elapsed_seconds": elapsed,
         # Прошедшее плановое время, для которого ещё не пришло ни одной записи состояния.
-        "unrecorded_seconds": max(elapsed - known, 0.0),
+        "unrecorded_seconds": unrecorded,
+        "coverage": _ratio(secs["RUN"] + secs["STOP"], elapsed),
         "produced_cycles": produced,
         "availability": _ratio(run_s, elapsed),
         "performance": _ratio(produced * per_unit, run_s) if run_s > 0 else None,
@@ -350,14 +373,18 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
     return episodes
 
 
-def category_minutes(stop_events: list[tuple[float, str | None]]) -> dict:
-    """Распределение простоя по утверждённым причинам; без решения мастера — «pending» (на проверке).
+def downtime_by_category_seconds(shift: ShiftIn, categories: dict[str, str]) -> dict[str, float]:
+    """Распределяет плановые секунды STOP по решениям для исходных записей состояний.
 
-    Вход — пары (длительность остановки, с; категория или None). Несмотря на имя, значения на выходе —
-    тоже секунды; total — сумма длительностей всех переданных остановок.
+    Незакрытый STOP и закрытая остановка без решения остаются на проверке. Интервал разбора
+    может включать перерыв, но эти секунды исключаются из потерь так же, как при расчёте OEE.
     """
     out = {"failure": 0.0, "changeover": 0.0, "material_wait": 0.0, "other": 0.0, "pending": 0.0}
-    for seconds, category in stop_events:
-        out[category or "pending"] += seconds
+    window = Interval(shift.start, shift.horizon)
+    for state in shift.states:
+        if state.state == "STOP":
+            clipped = _clip(Interval(state.start, state.end or window.end), window)
+            if clipped:
+                out[categories.get(state.record_id, "pending")] += _union_seconds(_subtract(clipped, shift.breaks))
     out["total"] = sum(out.values())
     return out

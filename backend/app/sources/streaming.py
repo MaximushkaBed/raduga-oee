@@ -1,8 +1,9 @@
 """Единый приём потока событий от станка: события приходят по одному в порядке возникновения.
 
 Формат строк тот же, что в участнических CSV, и разбираются они той же функцией (parser.parse_row),
-плюс два потоковых типа:
+плюс три потоковых типа:
 - state_change — станок перешёл в состояние (record_id, start, state); предыдущее состояние закрывается этим моментом;
+- state_end — наблюдение закончилось без следующего перехода; до нового состояния останется пробел;
 - shift_end — смена закончилась (end); закрывается последнее открытое состояние.
 
 Онлайн конец состояния заранее неизвестен, поэтому состояние хранится открытым (end = NULL), а остановка
@@ -23,8 +24,16 @@ from sqlalchemy.orm import Session
 
 from app.db.models.accounts import Organization
 from app.db.models.equipment import Machine
-from app.db.models.investigations import MasterNote, StopEvent
-from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
+from app.db.models.investigations import MasterNote
+from app.db.models.shifts import (
+    ControllerMessage,
+    Cycle,
+    PlannedBreak,
+    QualitySummary,
+    Shift,
+    StateObservation,
+    StopEvent,
+)
 from app.db.models.sources import DataSource, RawRecord
 from app.db.types import utcnow
 from app.shifts.intervals import contains_instant
@@ -35,6 +44,7 @@ STREAM_TYPES = {
     "shift": "shifts",
     "planned_break": "planned_breaks",
     "state_change": "state_changes",
+    "state_end": "state_ends",
     "cycle": "cycles",
     "message": "messages",
     "note": "notes",
@@ -46,6 +56,7 @@ KEYS = {
     "shift": ("machine_id", "shift_id"),
     "planned_break": ("machine_id", "shift_id", "start"),
     "state_change": ("machine_id", "shift_id", "record_id"),
+    "state_end": ("machine_id", "shift_id", "record_id"),
     "cycle": ("machine_id", "shift_id", "cycle_no"),
     "message": ("machine_id", "shift_id", "record_id"),
     "note": ("machine_id", "shift_id", "record_id"),
@@ -67,42 +78,14 @@ class StreamError(Exception):
 
 def _parse(etype: str, row: dict[str, str], index: int) -> dict:
     """Типизирует строку события; для типов из CSV — теми же проверками, что и импорт файла."""
-    # Эти значения входят в ключ или в ограниченное поле ORM. Ошибка формы принадлежит событию в пачке.
-    for field in ("machine_id", "shift_id", "record_id", "product"):
-        value = row.get(field)
-        if value is None:
-            continue
-        if not value.strip():
-            raise StreamError(index, "required", field)
-        if len(value.strip()) > (128 if field == "product" else 64):
-            raise StreamError(index, "value_too_long", field)
     if any("\x00" in key or "\x00" in value for key, value in row.items()):
         raise StreamError(index, "nul_byte")
-    if etype in ("shift", "planned_break", "cycle", "message", "note", "quality"):
-        an = parser.Analysis()
-        parsed = parser.parse_row(STREAM_TYPES[etype], row, an, "stream", index)
-        if parsed is None:
-            e = an.errors[0]  # в потоке достаточно первой ошибки: событие всё равно отклоняется целиком
-            raise StreamError(index, e["code"], e["field"])
-        return parsed
-    # Потоковые типы (state_change, shift_end) в CSV не встречаются — разбираем их здесь.
-    out: dict = {}
-    try:
-        out["machine_id"] = row["machine_id"].strip()
-        out["shift_id"] = row["shift_id"].strip()
-        if etype == "state_change":
-            out["record_id"] = row["record_id"].strip()
-            out["state"] = row["state"].strip()
-            out["start"] = parser.parse_datetime(row["start"])
-            if out["state"] not in parser.STATES:
-                raise StreamError(index, "unknown_state", "state")
-        else:
-            out["end"] = parser.parse_datetime(row["end"])
-    except KeyError as k:
-        raise StreamError(index, "required", str(k).strip("'")) from None
-    except ValueError:
-        raise StreamError(index, "invalid_datetime") from None
-    return out
+    an = parser.Analysis()
+    parsed = parser.parse_row(STREAM_TYPES[etype], row, an, "stream", index)
+    if parsed is None:
+        error = an.errors[0]
+        raise StreamError(index, error["code"], error["field"])
+    return parsed
 
 
 def _stop_event(db: Session, org_id: str, source_id: str, st: StateObservation):
@@ -120,18 +103,37 @@ def _stop_event(db: Session, org_id: str, source_id: str, st: StateObservation):
         )
 
 
-def _close_open_state(db: Session, org_id: str, source_id: str, shift_id: str, at: datetime, index: int):
-    """Закрывает открытое состояние смены моментом at; время назад — ошибка state_out_of_order."""
-    open_state = db.scalar(
-        select(StateObservation).where(StateObservation.shift_id == shift_id, StateObservation.end.is_(None))
+def _close_open_state(
+    db: Session,
+    org_id: str,
+    source_id: str,
+    shift_id: str,
+    at: datetime,
+    index: int,
+    *,
+    field: str,
+    record_id: str | None = None,
+):
+    """Закрывает последнее наблюдение; после явного закрытия разрешает пробел до следующего."""
+    latest = db.scalar(
+        select(StateObservation)
+        .where(StateObservation.shift_id == shift_id)
+        .order_by(StateObservation.start.desc())
+        .limit(1)
     )
-    if open_state is None:
+    if record_id is not None and (latest is None or latest.record_id != record_id or latest.end is not None):
+        raise StreamError(index, "state_not_open", "record_id")
+    if latest is None:
         return
-    if at <= open_state.start:
-        raise StreamError(index, "state_out_of_order", "start")
-    open_state.end = at
+    if latest.end is not None:
+        if at < latest.end:
+            raise StreamError(index, "state_out_of_order", field)
+        return
+    if at <= latest.start:
+        raise StreamError(index, "state_out_of_order", field)
+    latest.end = at
     db.flush()
-    _stop_event(db, org_id, source_id, open_state)
+    _stop_event(db, org_id, source_id, latest)
 
 
 def ingest_events(
@@ -160,6 +162,8 @@ def ingest_events(
         if p["machine_id"] not in machines:
             raise StreamError(i, "unknown_machine", "machine_id")
         key = "|".join(row[f].strip() for f in KEYS[etype])
+        if len(key) > 256:
+            raise StreamError(i, "record_key_too_long")
         payload_hash = parser.sha256(parser.canonical_payload(row))
         prev = db.scalar(
             select(RawRecord).where(
@@ -175,13 +179,25 @@ def ingest_events(
             stats["duplicate"] += 1
             continue
 
-        shift = db.scalar(
-            select(Shift).where(
-                Shift.source_id == source.id,
-                Shift.machine_id == machines[p["machine_id"]].id,
-                Shift.external_id == p["shift_id"],
-            )
+        shift_query = select(Shift).where(
+            Shift.source_id == source.id,
+            Shift.machine_id == machines[p["machine_id"]].id,
+            Shift.external_id == p["shift_id"],
         )
+        # Архив различает исходные строки «01» и «1», а у станка это один номер цикла.
+        # Аналогично начало перерыва может быть записано с другим смещением UTC.
+        if etype in {"cycle", "planned_break"}:
+            same_fact = (
+                select(Cycle.id).where(Cycle.shift_id == Shift.id, Cycle.cycle_no == p["cycle_no"])
+                if etype == "cycle"
+                else select(PlannedBreak.id).where(PlannedBreak.shift_id == Shift.id, PlannedBreak.start == p["start"])
+            )
+            found = db.execute(shift_query.add_columns(same_fact.exists())).one_or_none()
+            if found and found[1]:
+                raise StreamError(i, "conflict_existing_key")
+            shift = found[0] if found else None
+        else:
+            shift = db.scalar(shift_query)
         if etype == "shift":
             # Смена уже есть в источнике, хотя её исходной записи нет: не перезаписываем молча.
             if shift is not None:
@@ -222,7 +238,7 @@ def ingest_events(
             )
             if closed:
                 raise StreamError(i, "shift_closed", "shift_id")
-            _close_open_state(db, org.id, source.id, shift.id, p["start"], i)
+            _close_open_state(db, org.id, source.id, shift.id, p["start"], i, field="start")
             db.add(
                 StateObservation(
                     shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=None, state=p["state"]
@@ -253,10 +269,19 @@ def ingest_events(
             )
         elif etype == "quality":
             db.add(QualitySummary(shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]))
-        elif etype == "shift_end":
+        elif etype in {"state_end", "shift_end"}:
             if not shift.start < p["end"] <= shift.end:
                 raise StreamError(i, "outside_shift_window", "end")
-            _close_open_state(db, org.id, source.id, shift.id, p["end"], i)
+            _close_open_state(
+                db,
+                org.id,
+                source.id,
+                shift.id,
+                p["end"],
+                i,
+                field="end",
+                record_id=p.get("record_id") if etype == "state_end" else None,
+            )
 
         # seq — сквозной порядок принятых событий источника; он же номер «строки» потока.
         seq += 1

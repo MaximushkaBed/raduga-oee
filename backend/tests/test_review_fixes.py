@@ -79,7 +79,7 @@ def test_empty_values_in_env_fall_back_to_defaults(monkeypatch):
     assert s.ai_effort == "low"
 
 
-def test_stale_running_assessment_is_interrupted_and_can_be_retried(as_user):
+def test_exhausted_assessment_is_interrupted_and_can_be_retried(as_user, assessment_worker):
     """Находка 3: анализ, потерянный при перезапуске, висел в running навсегда."""
     c = as_user("sergey")
     s01 = next(
@@ -87,6 +87,8 @@ def test_stale_running_assessment_is_interrupted_and_can_be_retried(as_user):
     )
     ev = c.get(f"{ORG}/events", params={"source": "training-01", "shift": s01["id"], "status": "all"}).json()["data"][0]
     s = dbmod.session_factory()()
+    from app.investigations.assessments import MAX_ATTEMPTS
+
     s.add(
         CauseAssessment(
             event_id=ev["id"],
@@ -95,13 +97,17 @@ def test_stale_running_assessment_is_interrupted_and_can_be_retried(as_user):
             model="x",
             prompt_version="v",
             input_hash="h",
+            input_snapshot={"stop": {}, "records": []},
+            attempts=MAX_ATTEMPTS,
+            lease_until=utcnow() - timedelta(minutes=1),
             created_at=utcnow() - timedelta(minutes=30),
         )
     )
     s.commit()
     s.close()
     r = c.post(f"{ORG}/events/{ev['id']}/assessments")
-    assert r.status_code == 202
+    assert r.status_code == 202 and r.json()["status"] == "running"
+    assert assessment_worker() == 1
     hist = c.get(f"{ORG}/events/{ev['id']}").json()["assessment_history"]
     assert any(h["error"] and h["error"]["code"] == "interrupted" for h in hist)
     assert hist[-1]["status"] != "running"  # новый анализ выполнен (в тестах модель отключена — честная ошибка)

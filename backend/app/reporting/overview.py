@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.core.timezone import _local_date, iso
+from app.core.timezone import iso, local_date
 from app.db.models.shifts import Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
@@ -40,7 +40,7 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
         )
         if shift.machine.external_id in allowed
     ]
-    dates = sorted({_local_date(shift.start) for shift in all_shifts})
+    dates = sorted({local_date(shift.start) for shift in all_shifts})
     if day is None:
         day = dates[-1] if dates else None
     elif day not in dates and dates:
@@ -48,7 +48,7 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
             404,
             {"code": "no_shifts_for_date", "message": "За эту дату нет доступных смен.", "details": {"dates": dates}},
         )
-    shifts = [shift for shift in all_shifts if _local_date(shift.start) == day]
+    shifts = [shift for shift in all_shifts if local_date(shift.start) == day]
 
     # Остановки и действующие решения всех смен дня — одним запросом, а не по запросу на смену.
     stops_by_shift: Counter[str] = Counter()
@@ -109,11 +109,17 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
             }
         )
     for r in incomplete:
-        if r["open"]:
+        if "missing_shift_end" in r["incomplete_reasons"]:
+            text = "Станок передал данные до конца плановой смены. Ожидается подтверждение её закрытия."
+        elif r["open"]:
             text = "Смена ещё идёт: итог появится после закрытия."
         elif r["no_signal_seconds"]:
             no_signal_min = round(r["no_signal_seconds"] / SECONDS_PER_MINUTE)
             text = f"Нет связи {no_signal_min} мин — итоговый OEE и выполнение задания неизвестны."
+        elif "state_data_missing" in r["incomplete_reasons"]:
+            text = "За часть планового времени отсутствуют записи состояния станка."
+        elif "planned_time_mismatch" in r["incomplete_reasons"]:
+            text = "Плановое время смены расходится с расписанием перерывов."
         else:
             text = "Сводка качества неполная — итоговые показатели неизвестны."
         attention.append(
@@ -156,7 +162,7 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
                 "shift_id": shift.id,
                 "shift": shift.external_id,
                 "machine": shift.machine.external_id,
-                "date": _local_date(shift.start),
+                "date": local_date(shift.start),
                 "product": shift.product,
             }
             for shift in all_shifts

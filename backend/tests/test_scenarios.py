@@ -1,5 +1,7 @@
 """Сценарии, генератор, прогноз и проверка (acceptance S02–S12, D12)."""
 
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -7,7 +9,9 @@ from threading import Barrier
 import pytest
 from sqlalchemy import select
 
+from app.core.config import CONTRACTS_DIR
 from app.db import session as dbmod
+from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.models.sources import RawRecord
 from app.llm.port import ModelError
@@ -105,7 +109,12 @@ def test_edit_during_generation_preserves_newer_revision(as_user, fake_model, pr
     draft = _draft(first, days=6)
     url = f"{ORG}/scenario-drafts/{draft['id']}"
 
+    pool = dbmod.engine().pool
+    connections_before_request = pool.checkedout()
+
     def reply(payload):
+        # Запрос к модели не должен удерживать соединение запроса FastAPI.
+        assert pool.checkedout() == connections_before_request
         assert payload["duration_days"] == 6
         _patch(second, draft, duration_days=12)
         if provider_fails:
@@ -376,3 +385,148 @@ def test_scenario_permissions(as_user):
     scen = next(x for x in runs if x["kind"] == "scenario")
     assert scen["can_control"] is False
     assert viewer.post(f"{ORG}/runs/{scen['id']}/commands", json={"action": "pause"}).status_code == 403
+
+
+@pytest.mark.parametrize("endpoint", ["", "/forecast-view"])
+def test_view_keeps_cutoff_if_worker_commits_while_api_reads(as_user, monkeypatch, endpoint):
+    from app.simulation import runs
+
+    c = as_user("sergey")
+    draft = _patch(c, _draft(c, days=5), baseline={"ideal_cycle_s": 180, "target_good": 100})
+    run = _publish_and_run(c, draft)
+    run_id = run["id"]
+    with dbmod.session_factory()() as db:
+        start = db.get(SimulationRun, run_id).virtual_start
+    _advance(run_id, start + timedelta(days=2, hours=8))
+    url = f"{ORG}/runs/{run_id}{endpoint}"
+    before = c.get(url).json()
+    original = runs.get_run
+
+    def read_then_advance(db, ctx, run_id):
+        snapshot = original(db, ctx, run_id)
+        _advance(run_id, start + timedelta(days=3, hours=8))
+        return snapshot
+
+    monkeypatch.setattr(runs, "get_run", read_then_advance)
+    assert c.get(url).json() == before
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"schedule": {"duration_minutes": "480"}},
+        {"schedule": {"break_minutes": 30.5}},
+        {"baseline": {"active_cavities": True}},
+        {"effects": {"cycle_multiplier_end": "1.2"}},
+    ],
+)
+def test_draft_keeps_invalid_json_types_and_blocks_publication(as_user, changes):
+    c = as_user("sergey")
+    draft = _patch(c, _draft(c), **changes)
+    assert draft["validation"]["errors"]
+    assert c.post(f"{ORG}/scenario-drafts/{draft['id']}/publish").status_code == 422
+
+
+def test_parallel_replay_creation_assigns_distinct_sources(as_user):
+    clients = [as_user("sergey"), as_user("sergey")]
+    shifts = clients[0].get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"]
+    tpl = next(s["id"] for s in shifts if s["external_id"] == "S01")
+    start = Barrier(2)
+
+    def create(c):
+        start.wait(timeout=10)
+        response = c.post(f"{ORG}/runs", json={"template_shift_id": tpl})
+        response.raise_for_status()
+        return response.json()["source"]["slug"]
+
+    with ThreadPoolExecutor(2) as workers:
+        assert len(set(workers.map(create, clients))) == 2
+
+
+def test_rebuilding_scenario_after_new_shift_preserves_product(as_user):
+    c = as_user("sergey")
+    created = _publish_and_run(c, _draft(c, days=2))
+    with dbmod.session_factory()() as db:
+        run = db.get(SimulationRun, created["id"])
+        first = db.scalar(select(Shift).where(Shift.source_id == run.source_id))
+        original = emulator.events_for(db, run)
+        imported = db.scalar(select(Shift).where(Shift.machine_id == first.machine_id, Shift.external_id == "S01"))
+        start = first.start + timedelta(days=365)
+        db.add(
+            Shift(
+                organization_id=run.organization_id,
+                source_id=imported.source_id,
+                machine_id=first.machine_id,
+                external_id="NEW-PRODUCT",
+                product="Другое изделие",
+                start=start,
+                end=start + timedelta(hours=8),
+                planned_seconds=28800,
+                ideal_cycle_s=30,
+                active_cavities=2,
+                target_good=1000,
+            )
+        )
+        db.flush()
+        emulator.forget_events(set())
+        assert emulator.events_for(db, run) == original
+
+
+@pytest.mark.parametrize(("cycle", "reason"), [(0.01, "точности"), (0.5, "лимит")])
+def test_scenario_blocks_unrepresentable_and_oversized_plans(as_user, cycle, reason):
+    c = as_user("sergey")
+    draft = _patch(c, _draft(c, days=10), baseline={"ideal_cycle_s": cycle})
+    assert any(reason in e["message"] for e in draft["validation"]["errors"])
+    assert c.post(f"{ORG}/scenario-drafts/{draft['id']}/publish").status_code == 422
+
+
+def test_old_scenario_version_checks_size_before_generating(as_user):
+    c = as_user("sergey")
+    draft = _draft(c, days=10)
+    version = c.post(f"{ORG}/scenario-drafts/{draft['id']}/publish").json()["version_id"]
+    with dbmod.session_factory()() as db:
+        old = db.get(ScenarioVersion, version)
+        old.spec = {**old.spec, "baseline": {**old.spec["baseline"], "ideal_cycle_s": 0.01}}
+        db.commit()
+    response = c.post(f"{ORG}/scenarios/{version}/runs", json={})
+    assert response.status_code == 422 and response.json()["error"]["code"] == "scenario_invalid"
+
+
+def test_old_run_reproduces_the_published_gen_v1_events():
+    # Контрольная сумма всех строк дня из версии 1 до изменения алгоритма размещения интервалов.
+    spec = json.loads((CONTRACTS_DIR / "scenario.example.json").read_text())
+    plan = generator.schedule(spec, "2026-11-01")[0]
+    rows = generator.day_rows(spec, 42, plan, "TPA-01", "Корпус", version=emulator.generator_version("replay-v1"))
+    digest = hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    assert digest == "dddf8d7ea30f57a8fdaf7194cf277f372674d7f8578423a28c3bbf286954de88"
+
+
+def test_draft_requires_current_machine_scope_and_write_grant(as_user, monkeypatch):
+    from app.accounts.auth import OrgContext
+
+    c = as_user("sergey")
+    draft = _draft(c)
+    url = f"{ORG}/scenario-drafts/{draft['id']}"
+    grants = {"scenarios.read"}
+    actual = OrgContext.can
+
+    def scoped(ctx, permission, machine_external_id=None):
+        if machine_external_id == draft["spec"]["machine_id"] and permission.startswith("scenarios."):
+            return permission in grants
+        return actual(ctx, permission, machine_external_id)
+
+    monkeypatch.setattr(OrgContext, "can", scoped)
+    changes = {"expected_revision": draft["revision"], "description": "Новое описание"}
+    assert c.get(url).status_code == 200
+    assert c.patch(url, json=changes).status_code == 403
+    assert c.post(url + "/publish").status_code == 403
+    grants.clear()
+    assert c.get(url).status_code == 404
+    assert c.patch(url, json=changes).status_code == 404
+
+
+def test_viewer_cannot_submit_scenario_comparison(as_user):
+    c = as_user("viewer")
+    shifts = c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"]
+    shift = next(s for s in shifts if s["external_id"] == "S01")
+    assert c.post(f"{ORG}/scenario-comparisons", json={"shift_id": shift["id"]}).status_code == 403

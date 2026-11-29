@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 
+from fastapi import Request
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -36,10 +37,13 @@ def session_factory() -> sessionmaker[Session]:
     return _SessionLocal
 
 
-def get_db() -> Iterator[Session]:
-    """Зависимость FastAPI: одна сессия на запрос, закрывается после ответа."""
+def get_db(request: Request) -> Iterator[Session]:
+    """Чтение видит один снимок БД на весь ответ, включая проверку прав и составные отчёты."""
     db = session_factory()()
     try:
+        if request.method in {"GET", "HEAD"}:
+            # Устанавливаем уровень до первого SELECT: фоновый тик может завершиться во время сборки отчёта.
+            db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         yield db
     finally:
         db.close()

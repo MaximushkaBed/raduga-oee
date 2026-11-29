@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,13 +14,13 @@ from app.accounts.auth import (
     COOKIE,
     OrgContext,
     create_session,
-    current_user,
     drop_session,
-    org_context,
     role_titles,
     set_session_cookie,
     verify_password,
 )
+from app.accounts.dependencies import access_management_context, current_user, org_context
+from app.accounts.schemas import AcceptIn, AcceptNewIn, AssignmentsIn, InvitationIn, LoginIn
 from app.core import timezone
 from app.core.config import API_PREFIX
 from app.db.models.accounts import Membership, Organization, User
@@ -56,13 +55,6 @@ SOURCE_KIND_OTHER = 9
 # =====================================================================================================
 # Вход и профиль
 # =====================================================================================================
-
-
-class LoginIn(BaseModel):
-    """Логин и пароль личной учётной записи."""
-
-    username: str
-    password: str
 
 
 @router.post("/auth/login")
@@ -134,43 +126,6 @@ def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(g
 # =====================================================================================================
 
 
-class AssignmentIn(BaseModel):
-    """Назначение роли: scope_type — organization / area / machine; scope_ids — slug участков или станки."""
-
-    role: str
-    scope_type: str
-    scope_ids: list[str] = []
-
-
-class AssignmentsIn(BaseModel):
-    """Полный новый набор назначений участника; expected_revision — версия, которую видел клиент."""
-
-    assignments: list[AssignmentIn]
-    expected_revision: int
-
-
-class InvitationIn(BaseModel):
-    """Приглашение с заранее заданными назначениями и необязательной подписью."""
-
-    assignments: list[AssignmentIn]
-    label: str | None = Field(default=None, max_length=128)
-
-
-class AcceptIn(BaseModel):
-    """Токен приглашения из ссылки."""
-
-    token: str
-
-
-class AcceptNewIn(BaseModel):
-    """Токен приглашения и данные новой личной учётной записи."""
-
-    token: str
-    username: str = Field(max_length=64)
-    display_name: str = Field(max_length=128)
-    password: str = Field(max_length=256)
-
-
 @router.get("/organizations/{org_slug}/members")
 def members_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Участники, их роли и области, справочник ролей. Право org.members.read."""
@@ -179,7 +134,10 @@ def members_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(g
 
 @router.put("/organizations/{org_slug}/members/{membership_id}/assignments")
 def members_assign(
-    membership_id: str, body: AssignmentsIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+    membership_id: str,
+    body: AssignmentsIn,
+    ctx: OrgContext = Depends(access_management_context),
+    db: Session = Depends(get_db),
 ):
     """Замена назначений участника. Базовые роли — org.roles.basic, привилегированные и владелец — только владелец."""
     members.set_assignments(db, ctx, membership_id, [a.model_dump() for a in body.assignments], body.expected_revision)
@@ -187,14 +145,18 @@ def members_assign(
 
 
 @router.post("/organizations/{org_slug}/members/{membership_id}/disable")
-def members_disable(membership_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def members_disable(
+    membership_id: str, ctx: OrgContext = Depends(access_management_context), db: Session = Depends(get_db)
+):
     """Блокировка участника (не себя и не последнего владельца). Право org.members.disable."""
     members.set_status(db, ctx, membership_id, "disabled")
     return members.list_members(db, ctx)
 
 
 @router.post("/organizations/{org_slug}/members/{membership_id}/enable")
-def members_enable(membership_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def members_enable(
+    membership_id: str, ctx: OrgContext = Depends(access_management_context), db: Session = Depends(get_db)
+):
     """Разблокировка участника. Право org.members.disable."""
     members.set_status(db, ctx, membership_id, "active")
     return members.list_members(db, ctx)
@@ -213,7 +175,9 @@ def invitations_list(ctx: OrgContext = Depends(org_context), db: Session = Depen
 
 
 @router.post("/organizations/{org_slug}/invitations", status_code=201)
-def invitations_create(body: InvitationIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def invitations_create(
+    body: InvitationIn, ctx: OrgContext = Depends(access_management_context), db: Session = Depends(get_db)
+):
     """Одноразовое приглашение на 7 дней; токен показывается один раз. Право org.members.invite."""
     inv, token = members.create_invitation(db, ctx, [a.model_dump() for a in body.assignments], body.label)
     # Почтового адаптера нет: ссылку честно отдаём для копирования, токен показывается один раз.
@@ -227,7 +191,9 @@ def invitations_create(body: InvitationIn, ctx: OrgContext = Depends(org_context
 
 
 @router.post("/organizations/{org_slug}/invitations/{invitation_id}/revoke")
-def invitations_revoke(invitation_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def invitations_revoke(
+    invitation_id: str, ctx: OrgContext = Depends(access_management_context), db: Session = Depends(get_db)
+):
     """Отзыв действующего приглашения. Право org.members.invite."""
     members.revoke_invitation(db, ctx, invitation_id)
     return {"ok": True}

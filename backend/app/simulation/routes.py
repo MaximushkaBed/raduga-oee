@@ -7,12 +7,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.accounts.auth import OrgContext, org_context, refresh_org_context
+from app.accounts.auth import OrgContext
+from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.models.simulation import SimulationRun
@@ -20,6 +20,7 @@ from app.db.session import get_db
 from app.shifts import queries as shift_queries
 from app.simulation import emulator, scenarios
 from app.simulation import runs as run_queries
+from app.simulation.schemas import CommandIn, ComparisonIn, DraftIn, DraftPatchIn, RunIn, ScenarioRunIn
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -27,20 +28,6 @@ router = APIRouter(prefix=API_PREFIX)
 # =====================================================================================================
 # Эмулятор ТПА и поток событий (ADR-0008, ADR-0009)
 # =====================================================================================================
-
-
-class RunIn(BaseModel):
-    """Запуск воспроизведения смены-шаблона; speed — множитель виртуальных часов (×1, ×60, ×600, ×5000)."""
-
-    template_shift_id: str
-    speed: float = 600
-
-
-class CommandIn(BaseModel):
-    """Команда прогону: pause, resume, speed (с новым speed), next_shift, finish."""
-
-    action: str
-    speed: float | None = None
 
 
 @router.post("/organizations/{org_slug}/runs", status_code=201)
@@ -94,43 +81,6 @@ def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_cont
 # =====================================================================================================
 # Сценарии и прогоны по сценарию (ADR-0010)
 # =====================================================================================================
-
-
-class DraftIn(BaseModel):
-    """Новый черновик сценария: станок, длительность (дни), пресет графика и описание словами."""
-
-    name: str = Field(max_length=120)
-    machine_id: str
-    duration_days: int = 21
-    schedule: str = "day"
-    description: str = Field(default="", max_length=2000)
-
-
-class DraftPatchIn(BaseModel):
-    """Частичное изменение черновика; schedule / baseline / effects сливаются с текущими значениями."""
-
-    expected_revision: int
-    name: str | None = Field(default=None, max_length=120)
-    duration_days: int | None = None
-    description: str | None = Field(default=None, max_length=2000)
-    schedule: dict | None = None
-    baseline: dict | None = None
-    effects: dict | None = None
-
-
-class ScenarioRunIn(BaseModel):
-    """Запуск прогона по версии сценария; seed не задан — случайный; start_date — ГГГГ-ММ-ДД."""
-
-    speed: float = 5000
-    seed: int | None = None
-    start_date: str | None = None
-
-
-class ComparisonIn(BaseModel):
-    """Расчёт «без замедлений»: смена и целевой цикл (секунды; не задан — идеальный)."""
-
-    shift_id: str
-    target_cycle_s: float | None = None
 
 
 @router.get("/organizations/{org_slug}/machines/{machine_id}/baseline")
@@ -209,8 +159,7 @@ def scenario_run(
 
 @router.post("/organizations/{org_slug}/scenario-comparisons")
 def scenario_comparison(body: ComparisonIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Расчёт «Что, если убрать замедления?» для полной смены. Права production.read и scenarios.read."""
+    """Расчёт «Что, если убрать замедления?» для полной смены. Права production.read и scenarios.create."""
     shift = shift_queries.get_shift(db, ctx, body.shift_id)
-    if not ctx.can("scenarios.read", shift.machine.external_id):
-        raise forbidden("Нет доступа к сценариям.")
-    return scenarios.comparison(db, ctx, shift, body.target_cycle_s)
+    ctx.require("scenarios.create", shift.machine.external_id)
+    return scenarios.comparison(db, shift, body.target_cycle_s)

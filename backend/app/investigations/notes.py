@@ -10,12 +10,13 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.core.errors import _version_conflict, not_found
+from app.core.errors import not_found, version_conflict
+from app.db.base import new_id
 from app.db.models.investigations import MasterNote
 from app.db.models.shifts import Shift
 from app.shifts.intervals import interval_window_error
@@ -50,24 +51,16 @@ def _note_text(comment: str) -> str:
 def create_note(db: Session, ctx: OrgContext, shift: Shift, start: datetime, end: datetime, comment: str) -> dict:
     """Добавляет наблюдение мастера к смене (версия 1) и возвращает его note_id, record_id и revision.
 
-    Требует notes.create на станок (иначе 403). record_id вида «<смена>-U<n>» отличает записи
-    пользователей от импортированных. Исходные записи не меняются; наблюдение, пересекающее
+    Требует notes.create на станок. Идентификатор наблюдения выделяется независимо от длины
+    кода смены и одновременной работы других авторов. Исходные записи не меняются; наблюдение, пересекающее
     остановку, становится её свидетельством и может вернуть событие на пересмотр.
     """
     ctx.require("notes.create", shift.machine.external_id)
     _note_bounds(shift, start, end)
     text = _note_text(comment)
-    used = (
-        db.scalar(
-            select(func.count(func.distinct(MasterNote.record_id))).where(
-                MasterNote.shift_id == shift.id, MasterNote.origin == "user"
-            )
-        )
-        or 0
-    )
     note = MasterNote(
         shift_id=shift.id,
-        record_id=f"{shift.external_id}-U{used + 1}",
+        record_id=f"U-{new_id()}",
         revision=1,
         start=start,
         end=end,
@@ -93,7 +86,7 @@ def revise_note(
 
     Правила: заметка не видна (чужая организация, вне области evidence.read) — 404; заметка чужая или
     импортированная — 403; нет notes.revise_own — 403; expected_revision не равен последней версии —
-    409 version_conflict. start / end не заданы — берутся из исходной версии.
+    409 version_conflict. start / end не заданы — берутся из действующей версии.
     """
     note = db.get(MasterNote, note_id)
     shift = db.get(Shift, note.shift_id) if note else None
@@ -103,18 +96,19 @@ def revise_note(
         raise HTTPException(403, {"code": "forbidden", "message": "Изменить можно только свою заметку."})
     ctx.require("notes.revise_own", shift.machine.external_id)
     latest = db.scalar(
-        select(func.max(MasterNote.revision)).where(
-            MasterNote.shift_id == shift.id, MasterNote.record_id == note.record_id
-        )
+        select(MasterNote)
+        .where(MasterNote.shift_id == shift.id, MasterNote.record_id == note.record_id)
+        .order_by(MasterNote.revision.desc())
+        .limit(1)
     )
-    if expected_revision != latest:
-        raise _version_conflict("Заметка изменилась. Обновите данные.", {"current_revision": latest})
-    start, end = start or note.start, end or note.end
+    if expected_revision != latest.revision:
+        raise version_conflict("Заметка изменилась. Обновите данные.", {"current_revision": latest.revision})
+    start, end = start or latest.start, end or latest.end
     _note_bounds(shift, start, end)
     new = MasterNote(
         shift_id=shift.id,
         record_id=note.record_id,
-        revision=latest + 1,
+        revision=latest.revision + 1,
         start=start,
         end=end,
         comment=_note_text(comment),
@@ -127,5 +121,5 @@ def revise_note(
     except IntegrityError:
         # уникальность (смена, record_id, revision) поймала параллельную правку той же заметки
         db.rollback()
-        raise _version_conflict("Заметка изменилась. Обновите данные.") from None
+        raise version_conflict("Заметка изменилась. Обновите данные.") from None
     return {"note_id": new.id, "record_id": new.record_id, "revision": new.revision}

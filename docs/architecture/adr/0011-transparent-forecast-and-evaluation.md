@@ -43,4 +43,7 @@
 
 ## Где в коде
 
-`backend/app/forecasts/forecasting.py` (`predict`, `issue_next`, `evaluate_due`, `factors`), `backend/app/simulation/scenarios.py` (`comparison`), `backend/app/investigations/ и backend/app/shifts/` (`forecast_view`), тесты `backend/tests/test_scenarios.py`.
+- `forecasts/baseline.py` рассчитывает прогноз по истории завершённых смен, плану и временной отсечке. Для оси тренда используется хронологический порядок. Произвольные обозначения смен допустимы.
+- `forecasts/forecasting.py` загружает историю и сохраняет прогноз и проверку в транзакции вызывающего. Симулятор передаёт окно и задание из расписания версии сценария.
+- `forecasts/queries.py` собирает представление для экрана. Расчёт «без замедлений» выполняет `shifts/comparison.py`.
+- Приёмочные проверки находятся в `backend/tests/test_scenarios.py` и `backend/tests/test_forecasting.py`.

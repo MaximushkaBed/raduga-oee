@@ -1,5 +1,7 @@
 """Экран 04: эпизод замедления (D09, A03), наблюдения мастера и их версии (A10, R13)."""
 
+from datetime import datetime, timedelta
+
 import pytest
 
 ORG = "/api/v1/organizations/raduga-demo"
@@ -73,15 +75,23 @@ def test_observation_and_own_revision(as_user):
     )
 
     # своя — только новой версией с проверкой версии
+    narrower_start = (datetime.fromisoformat(ep["start"]) + timedelta(seconds=1)).isoformat()
     v2 = op.post(
         f"{ORG}/notes/{note['note_id']}/revisions",
-        json={"comment": "Перегрев формы, цикл тянули вручную", "expected_revision": 1},
+        json={"comment": "Перегрев формы, цикл тянули вручную", "start": narrower_start, "expected_revision": 1},
     )
     assert v2.status_code == 201 and v2.json()["revision"] == 2
     stale = op.post(f"{ORG}/notes/{note['note_id']}/revisions", json={"comment": "ещё", "expected_revision": 1})
     assert stale.status_code == 409
     ev = op.get(f"{ORG}/shifts/{sid}/episodes/2").json()["evidence"]
     assert len(ev) == 1 and ev[0]["revision"] == 2 and ev[0]["text"].startswith("Перегрев")
+    # Ссылка на первую запись стабильна. Правка текста с актуальной версией сохраняет уточнённый интервал.
+    revised = op.post(
+        f"{ORG}/notes/{note['note_id']}/revisions", json={"comment": "Замена датчика", "expected_revision": 2}
+    )
+    assert revised.status_code == 201 and revised.json()["revision"] == 3
+    [current] = op.get(f"{ORG}/shifts/{sid}/episodes/2").json()["evidence"]
+    assert (current["start"], current["end"]) == (narrower_start, ep["end"])
 
 
 def test_note_rules_and_permissions(as_user):
@@ -139,7 +149,7 @@ def test_note_rules_and_permissions(as_user):
     )
 
 
-def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake_model):
+def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake_model, assessment_worker):
     fake_model(
         lambda payload: {
             "status": "proposed",
@@ -156,7 +166,8 @@ def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake
         for e in c.get(f"{ORG}/events", params={"source": "training-01", "shift": sid, "status": "all"}).json()["data"]
         if e["record_id"] == "S01-D2"
     )
-    c.post(f"{ORG}/events/{d2['id']}/assessments")
+    assert c.post(f"{ORG}/events/{d2['id']}/assessments").status_code == 202
+    assert assessment_worker() == 1  # оценка выполнена исполнителем до новой заметки
     version = c.get(f"{ORG}/events/{d2['id']}").json()["version"]
     assert (
         c.put(

@@ -23,7 +23,7 @@ def not_found(what: str = "Объект не найден.") -> HTTPException:
     return HTTPException(404, {"code": "not_found", "message": what})
 
 
-def _version_conflict(message: str, details: dict | None = None) -> HTTPException:
+def version_conflict(message: str, details: dict | None = None) -> HTTPException:
     """409 version_conflict: запись изменилась после того, как клиент её прочитал."""
     body = {"code": "version_conflict", "message": message}
     if details is not None:

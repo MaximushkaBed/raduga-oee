@@ -28,16 +28,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import lru_cache
 
-from fastapi import Depends, HTTPException, Request, Response
-from sqlalchemy import delete, select
+from fastapi import HTTPException, Response
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.core.config import CONTRACTS_DIR, get_settings
-from app.db.models.accounts import AuthSession, Membership, Organization, User
-from app.db.models.equipment import Area, Machine
-from app.db.session import get_db
+from app.db.models.accounts import AuthSession, Organization, User
 from app.db.types import utcnow
-from app.demo.role_switch import is_role_switch_account, session_access_matches
 
 COOKIE = "raduga_session"
 # Число итераций PBKDF2: замедляет перебор украденных хешей; хранится в самом хеше, поэтому
@@ -76,15 +73,16 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, stored: str) -> bool:
     """Проверка пароля по сохранённому хешу; повреждённая запись даёт False, а не исключение."""
     try:
-        _, rounds, salt, digest = stored.split("$")
-    except ValueError:
+        scheme, rounds, salt, digest = stored.split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds)).hex()
+        return hmac.compare_digest(candidate, digest)
+    except (ValueError, OverflowError, TypeError):
         return False
-    candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds)).hex()
-    # сравнение за постоянное время: по задержке ответа нельзя подобрать хеш
-    return hmac.compare_digest(candidate, digest)
 
 
-def _token_hash(token: str) -> str:
+def token_digest(token: str) -> str:
     """SHA-256 токена: утечка таблицы сессий или приглашений не даёт рабочих токенов."""
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -106,11 +104,11 @@ def create_session(db: Session, user: User, *, replace_token: str | None = None)
     """Создаёт сессию на SESSION_DAYS дней и возвращает токен для cookie (в БД сохраняется только хеш)."""
     if replace_token:
         # При смене роли прежняя сессия закрывается в той же транзакции, что и выдача новой.
-        db.execute(delete(AuthSession).where(AuthSession.token_hash == _token_hash(replace_token)))
+        db.execute(delete(AuthSession).where(AuthSession.token_hash == token_digest(replace_token)))
     token = secrets.token_urlsafe(SESSION_TOKEN_BYTES)
     db.add(
         AuthSession(
-            token_hash=_token_hash(token),
+            token_hash=token_digest(token),
             user_id=user.id,
             expires_at=utcnow() + timedelta(days=get_settings().session_days),
         )
@@ -123,29 +121,10 @@ def drop_session(db: Session, token: str | None) -> None:
     """Удаляет сессию по токену из cookie; отсутствующий или неизвестный токен — не ошибка."""
     if not token:
         return
-    session = db.get(AuthSession, _token_hash(token))
+    session = db.get(AuthSession, token_digest(token))
     if session:
         db.delete(session)
         db.commit()
-
-
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    """Зависимость FastAPI: пользователь по cookie сессии.
-
-    401 unauthenticated — нет cookie или учётка отключена; 401 session_expired — сессия неизвестна или истекла.
-    """
-    token = request.cookies.get(COOKIE)
-    if not token:
-        raise HTTPException(401, {"code": "unauthenticated", "message": "Войдите в систему."})
-    session = db.get(AuthSession, _token_hash(token))
-    if session is None or session.expires_at < utcnow():
-        raise HTTPException(401, {"code": "session_expired", "message": "Сессия истекла. Войдите снова."})
-    user = db.get(User, session.user_id)
-    if user is None or not user.is_active:
-        raise HTTPException(401, {"code": "unauthenticated", "message": "Учётная запись недоступна."})
-    if is_role_switch_account(user) and not session_access_matches(db, user):
-        raise HTTPException(401, {"code": "session_expired", "message": "Учебная сессия недоступна."})
-    return user
 
 
 @dataclass
@@ -208,32 +187,3 @@ class OrgContext:
         """403 forbidden, если разрешения нет. Вызывается, когда объект уже виден пользователю."""
         if not self.can(permission, machine_external_id):
             raise HTTPException(403, {"code": "forbidden", "message": "Недостаточно прав для этого действия."})
-
-
-def org_context(org_slug: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> OrgContext:
-    """Зависимость FastAPI: OrgContext для организации из пути запроса.
-
-    Нет организации или нет активного членства в ней — одинаковый 404, чтобы не раскрывать её существование.
-    """
-    org = db.scalar(select(Organization).where(Organization.slug == org_slug))
-    membership = None
-    if org is not None:
-        membership = db.scalar(
-            select(Membership).where(
-                Membership.user_id == user.id, Membership.organization_id == org.id, Membership.status == "active"
-            )
-        )
-    if org is None or membership is None:
-        raise HTTPException(404, {"code": "not_found", "message": "Организация не найдена."})
-    areas = {a.id: a.slug for a in db.scalars(select(Area).where(Area.organization_id == org.id))}
-    machine_area = {
-        mc.external_id: areas[mc.area_id] for mc in db.scalars(select(Machine).where(Machine.organization_id == org.id))
-    }
-    grants = [Grant(a.role, a.scope_type, list(a.scope_ids or [])) for a in membership.assignments]
-    return OrgContext(user=user, org=org, grants=grants, machine_area=machine_area)
-
-
-def refresh_org_context(request: Request, db: Session, org_slug: str) -> OrgContext:
-    """После ожидания блокировки заново проверяет cookie, членство и область прав по текущим записям БД."""
-    db.expire_all()
-    return org_context(org_slug, current_user(request, db), db)

@@ -6,8 +6,9 @@ import pytest
 from sqlalchemy import func, select
 
 from app.db import session as dbmod
+from app.db.models.accounts import Organization
 from app.db.models.simulation import SimulationRun
-from app.db.models.sources import RawRecord
+from app.db.models.sources import DataSource, RawRecord
 from app.simulation import emulator
 
 ORG = "/api/v1/organizations/raduga-demo"
@@ -160,3 +161,63 @@ def test_stream_endpoint_rejects_conflicting_event(as_user):
     bad = c.post(url, json={"events": [{"type": "shift", "row": {**row, "target_good": "1"}}]})
     assert bad.status_code == 422 and bad.json()["error"]["details"]["code"] == "conflict_existing_key"
     assert c.post(f"{ORG}/streams/training-01/events", json={"events": []}).status_code == 409
+
+
+def test_pause_arriving_on_final_tick_preserves_completed(as_user):
+    c = as_user("sergey")
+    run_id = _start(c)["id"]
+    with dbmod.session_factory()() as db:
+        run = db.get(SimulationRun, run_id)
+        emulator.advance(db, run, run.virtual_end - timedelta(seconds=1))
+        run.last_wall -= timedelta(seconds=5)
+        db.commit()
+
+    result = c.post(f"{ORG}/runs/{run_id}/commands", json={"action": "pause"}).json()
+    assert result["finished_at"] and result["status"] == "completed"
+    assert result["events_delivered"] == result["events_total"]
+
+
+def test_replay_preserves_gaps_and_raw_identifiers(as_user):
+    c = as_user("sergey")
+    with dbmod.session_factory()() as db:
+        org = db.scalar(select(Organization).where(Organization.slug == "raduga-demo"))
+        db.add(DataSource(organization_id=org.id, slug="gaps-test", kind="import", title="Пробелы ленты"))
+        db.commit()
+    files = {
+        "shifts.csv": (
+            "machine_id,shift_id,product,start,end,planned_seconds,ideal_cycle_s,active_cavities,target_good\n"
+            " TPA-01 , G ,Деталь,2020-11-11T08:00:00+05:00,2020-11-11T09:00:00+05:00,3600,30,2,10\n"
+        ),
+        "cycles.csv": "machine_id,shift_id,cycle_no,end,duration_s,produced\n TPA-01 , G ,1,2020-11-11T08:40:00+05:00,30,2\n",
+        "quality.csv": "machine_id,shift_id,scope,produced,rejected\n TPA-01 , G ,whole_shift,2,0\n",
+        "states.csv": (
+            "machine_id,shift_id,record_id,start,end,state\n"
+            " TPA-01 , G ,D1,2020-11-11T08:00:00+05:00,2020-11-11T08:10:00+05:00,STOP\n"
+            " TPA-01 , G ,R1,2020-11-11T08:20:00+05:00,2020-11-11T08:55:00+05:00,RUN\n"
+        ),
+    }
+    batch = c.post(
+        f"{ORG}/imports/preview",
+        data={"source": "gaps-test"},
+        files=[("files", (name, contents.encode(), "text/csv")) for name, contents in files.items()],
+    ).json()
+    assert batch["report"]["can_commit"], batch["report"]
+    c.post(f"{ORG}/imports/{batch['batch_id']}/commit").raise_for_status()
+    template = c.get(f"{ORG}/shifts", params={"source": "gaps-test"}).json()["data"][0]
+    response = c.post(f"{ORG}/runs", json={"template_shift_id": template["id"]})
+    response.raise_for_status()
+    run = response.json()
+    _advance_to(run["id"])
+    result = c.get(f"{ORG}/runs/{run['id']}").json()
+    assert result["comparison"]["identical"]
+    actual = c.get(f"{ORG}/shifts/{result['replay_shift_id']}/analysis").json()
+    assert actual["metrics"]["run_seconds"] == 2100
+    assert actual["metrics"]["stop_seconds"] == 600
+    assert "state_data_missing" in actual["metrics"]["incomplete_reasons"]
+
+
+def test_replay_requires_csv_template(as_user):
+    c = as_user("sergey")
+    run = _start(c)
+    response = c.post(f"{ORG}/runs", json={"template_shift_id": run["replay_shift_id"]})
+    assert response.status_code == 422 and response.json()["error"]["code"] == "template_without_source_rows"

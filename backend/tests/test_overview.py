@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy import event, select
 
 from app.db import session as dbmod
-from app.db.models.investigations import MasterDecision, StopEvent
+from app.db.models.investigations import MasterDecision
+from app.db.models.shifts import StopEvent
 from app.investigations.decision_queries import latest_decisions, needs_review
 from app.investigations.evidence import evidence_hash
 

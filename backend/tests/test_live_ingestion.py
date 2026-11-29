@@ -180,3 +180,74 @@ def test_note_and_planned_break_intervals_are_atomic(as_user):
         response = client.post(STREAM, json={"events": records})
         response.raise_for_status()
         assert response.json() == expected
+
+
+def test_stream_uses_typed_cycle_and_break_keys(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    cycle = event(shift, "cycle", cycle_no="01", end="2026-11-10T08:03:00+05:00", duration_s=24, produced=4)
+    pause = event(shift, "planned_break", start="2026-11-10T08:04:00+05:00", end="2026-11-10T08:05:00+05:00")
+    original = [start(shift), cycle, pause]
+    for expected in ({"accepted": 3, "duplicate": 0}, {"accepted": 0, "duplicate": 3}):
+        receipt = client.post(STREAM, json={"events": original})
+        assert receipt.json() == expected
+    for record, changes in ((cycle, {"cycle_no": 1}), (pause, {"start": "2026-11-10T03:04:00Z"})):
+        alias = {"type": record["type"], "row": {**record["row"], **changes}}
+        rejected = client.post(STREAM, json={"events": [alias]})
+        assert rejected.status_code == 422
+        assert rejected.json()["error"]["details"]["code"] == "conflict_existing_key"
+
+
+def test_explicit_state_end_preserves_gap(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    stop = event(shift, "state_change", record_id="s1", start="2026-11-10T08:00:00+05:00", state="STOP")
+    finish = event(shift, "state_end", record_id="s1", end="2026-11-10T08:10:00+05:00")
+    wrong = event(shift, "state_end", record_id="s2", end=finish["row"]["end"])
+    result = client.post(STREAM, json={"events": [start(shift), stop, wrong]})
+    assert result.status_code == 422 and result.json()["error"]["details"]["code"] == "state_not_open"
+    result = client.post(STREAM, json={"events": [start(shift), stop, finish, finish]})
+    assert result.json() == {"accepted": 3, "duplicate": 1}
+    late = event(shift, "state_change", record_id="s2", start="2026-11-10T08:09:00+05:00", state="RUN")
+    rejected = client.post(STREAM, json={"events": [late]})
+    assert rejected.status_code == 422 and rejected.json()["error"]["details"]["code"] == "state_out_of_order"
+    late["row"]["start"] = "2026-11-10T08:15:00+05:00"
+    assert client.post(STREAM, json={"events": [late]}).json() == {"accepted": 1, "duplicate": 0}
+
+
+def test_raw_lookup_applies_machine_scope_and_normalized_ids_before_limit(as_user, monkeypatch):
+    from app.sources import routes
+
+    master, operator = as_user("sergey"), as_user("dmitry")
+    shift, record = uuid4().hex, uuid4().hex
+    events = []
+    for machine in ("TPA-02", "\tTPA-01\u00a0"):
+        header = start(shift)
+        msg = event(shift, "message", record_id=f" {record} ", time="2026-11-10T08:06:00+05:00", message="Сигнал")
+        for item in (header, msg):
+            item["row"]["shift_id"] = f" {shift} "
+            item["row"]["machine_id"] = machine
+        events.extend([header, msg])
+    assert master.post(STREAM, json={"events": events}).json()["accepted"] == 4
+    monkeypatch.setattr(routes, "RAW_RECORDS_LIMIT", 1)
+    response = operator.get(
+        f"{ORG}/sources/stream-01/records", params={"schema": "messages", "shift": shift, "record_id": record}
+    )
+    response.raise_for_status()
+    assert [item["payload"] for item in response.json()["data"]] == [events[-1]["row"]]
+
+
+def test_unrepresentable_norm_is_rejected_before_writing_shift(as_user):
+    client = as_user("sergey")
+    for ideal, cavities in ((1e308, 1), (5e-324, 2), (1e-310, 1)):
+        shift = uuid4().hex
+        header = start(shift)
+        header["row"].update(ideal_cycle_s=ideal, active_cavities=cavities)
+        rejected = client.post(STREAM, json={"events": [header]})
+        assert rejected.status_code == 422
+        assert rejected.json()["error"]["details"] == {
+            "event": 0,
+            "field": "ideal_cycle_s",
+            "code": "unrepresentable_rate",
+        }
+        assert client.post(STREAM, json={"events": [start(shift)]}).json()["accepted"] == 1

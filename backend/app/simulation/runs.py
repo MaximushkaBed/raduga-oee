@@ -20,13 +20,14 @@ from app.db.models.sources import DataSource, RawRecord
 from app.shifts import metrics
 from app.shifts.queries import shift_events, shift_input
 from app.simulation import generator
-from app.simulation.emulator import SPEEDS
+from app.simulation.emulator import SPEEDS, generator_version
 
 # Подписи типов строк в ленте событий прогона.
 FEED_TITLES = {
     "shifts": "Смена открыта, задание получено",
     "planned_breaks": "График перерыва",
     "state_changes": "Состояние станка",
+    "state_ends": "Наблюдение состояния завершено",
     "messages": "Сообщение станка",
     "notes": "Запись мастера",
     "quality": "Сводка ОТК за смену",
@@ -209,7 +210,7 @@ def _scenario_info(db: Session, run: SimulationRun) -> dict:
         "effects_origin": ver.effects_origin,
         "seed": run.seed,
         "start_date": run.start_date,
-        "generator_version": generator.GENERATOR_VERSION,
+        "generator_version": generator_version(run.engine_version),
         "days_total": len(plans),
         "days_done": done,
         "day_now": min(done + 1, len(plans)),

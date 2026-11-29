@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from app.accounts.auth import COOKIE
 from app.db import session as database
 from app.db.models.accounts import Membership, RoleAssignment, User
-from app.db.models.investigations import StopEvent
+from app.db.models.shifts import StopEvent
 
 
 @pytest.fixture
@@ -121,3 +121,73 @@ def test_revoked_access_while_replay_waits_for_event(app_, decision_url, change,
         if change == "role":
             with engine.begin() as conn:
                 conn.execute(assignment.update().where(assignment.c.id == grant_id).values(role="master"))
+
+
+def test_decision_assessment_reference_and_legacy_replay(decision_url, fake_model, assessment_worker, as_user):
+    """Другая вкладка запускает новый анализ. Мастер подтверждает именно прежнюю оценку либо решает вручную."""
+    client, event_url, version = decision_url
+    url = f"{event_url}/decision"
+    fake_model(
+        lambda p: {
+            "status": "proposed",
+            "category": "other",
+            "explanation": "Проверено",
+            "evidence_ids": [p["records"][0]["record_id"]],
+            "conflict": False,
+        }
+    )
+
+    def assess(c, event):
+        response = c.post(f"{event}/assessments")
+        response.raise_for_status()
+        return response.json()["assessment_id"]
+
+    first = assess(client, event_url)
+    assert assessment_worker() == 1
+    second = assess(client, event_url)
+    body = {"category": "other", "expected_version": version}
+    # Потенциальные ссылки из другой организации, другой остановки либо ещё не готовые
+    # выглядят для клиента одинаково и не меняют ни историю, ни счётчик версий.
+    other_client = as_user("sergey")
+    foreign_path = "/api/v1/organizations/raduga-demo/events"
+    other = other_client.get(foreign_path, params={"source": "training-01"}).json()["data"][0]
+    foreign = assess(other_client, f"{foreign_path}/{other['id']}")
+    unknown = "missing-id"
+    for reference in (unknown, second, foreign):
+        refused = client.put(url, json=body | {"based_on_assessment_id": reference})
+        assert refused.status_code == 422
+        assert refused.json()["error"]["code"] == "invalid_assessment"
+    assert assessment_worker() == 2
+    foreign_done = client.put(url, json=body | {"based_on_assessment_id": foreign})
+    assert foreign_done.status_code == 422
+    assert client.get(event_url).json()["version"] == version
+
+    chosen = body | {"based_on_assessment_id": first}
+    key = {"Idempotency-Key": "choose-old-assessment"}
+    accepted = client.put(url, json=chosen, headers=key)
+    accepted.raise_for_status()
+    assert accepted.json()["decision"]["based_on_assessment_id"] == first
+    for reference in (None, second):
+        conflict = client.put(url, json=chosen | {"based_on_assessment_id": reference}, headers=key)
+        assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "idempotency_conflict"
+    assert client.put(url, json=chosen, headers=key).json()["replayed"]
+
+    manual = client.put(url, json=body | {"based_on_assessment_id": None, "expected_version": version + 1})
+    manual.raise_for_status()
+    assert manual.json()["decision"]["based_on_assessment_id"] is None
+
+    old_key = {"Idempotency-Key": "legacy-reference"}
+    old_body = body | {"expected_version": version + 2}
+    legacy = client.put(url, json=old_body, headers=old_key)
+    legacy.raise_for_status()
+    assert legacy.json()["decision"]["based_on_assessment_id"] == second
+    third = assess(client, event_url)
+    # Старый запрос без поля тоже повторяется, даже если к этому времени запущен новый анализ.
+    replay = client.put(url, json=old_body, headers=old_key)
+    replay.raise_for_status()
+    assert replay.json()["replayed"] and replay.json()["decision"]["based_on_assessment_id"] == second
+
+    fake_model({"invalid": "output"})
+    assert assessment_worker() == 1
+    failed = client.put(url, json=body | {"expected_version": version + 3, "based_on_assessment_id": third})
+    assert failed.status_code == 422 and failed.json()["error"]["code"] == "invalid_assessment"

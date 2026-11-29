@@ -1,4 +1,4 @@
-"""Остановки, свидетельства мастера, оценки причин и версии решений."""
+"""Свидетельства мастера, оценки причин остановок и версии решений."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,7 +25,6 @@ from app.db.types import UTCDateTime, utcnow
 
 if TYPE_CHECKING:
     from app.db.models.accounts import User
-    from app.db.models.shifts import Shift
 
 
 class MasterNote(Base):
@@ -50,44 +50,15 @@ class MasterNote(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
-class StopEvent(Base):
-    """Остановка для разбора: закрытый интервал STOP; создаётся, только когда конец STOP известен."""
-
-    __tablename__ = "stop_events"
-    __table_args__ = (
-        UniqueConstraint("shift_id", "state_record_id"),
-        ForeignKeyConstraint(
-            ["organization_id", "source_id", "shift_id"],
-            ["shifts.organization_id", "shifts.source_id", "shifts.id"],
-            name="fk_stop_events_shifts_scope",
-        ),
-        # Остановка выводится из наблюдения STOP той же смены. Проверка отложена до COMMIT:
-        # импорт одной пачки вправе вставить остановку раньше наблюдения в той же транзакции.
-        ForeignKeyConstraint(
-            ["shift_id", "state_record_id"],
-            ["state_observations.shift_id", "state_observations.record_id"],
-            name="fk_stop_events_state_record",
-            deferrable=True,
-            initially="DEFERRED",
-        ),
-        CheckConstraint('"end" > start', name="ck_stop_events_window"),
-    )
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
-    source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
-    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
-    state_record_id: Mapped[str] = mapped_column(String(64))  # record_id исходного состояния STOP
-    start: Mapped[datetime] = mapped_column(UTCDateTime)
-    end: Mapped[datetime] = mapped_column(UTCDateTime)
-    # foreign_keys: к shifts ведут простой FK и fk_stop_events_shifts_scope; соединяем по простому shift_id
-    shift: Mapped[Shift] = relationship(lazy="joined", foreign_keys=[shift_id])
-
-
 class CauseAssessment(Base):
     """Оценка причины остановки моделью: каждая попытка — отдельная запись, прежние не переписываются.
 
     Хранит вывод модели и его происхождение (провайдер, модель, версия промпта, хеш входа, переданные записи),
     чтобы было видно, на чём основана подсказка и устарела ли она.
+
+    Запись в статусе running одновременно служит заданием очереди исполнителя (ADR-0015): attempts,
+    lease_token и lease_until описывают аренду попытки. Отдельной таблицы заданий нет — у оценки
+    один владелец и один результат.
     """
 
     __tablename__ = "cause_assessments"
@@ -95,6 +66,21 @@ class CauseAssessment(Base):
         Index("ix_cause_assessments_event_created", "event_id", "created_at"),
         # цель ссылки решения мастера: оценка должна относиться к той же остановке
         UniqueConstraint("event_id", "id", name="uq_cause_assessments_event_id_id"),
+        # не больше одного идущего анализа на остановку при любом числе процессов API;
+        # тот же частичный индекс служит выборкой очереди исполнителя
+        Index(
+            "uq_cause_assessments_one_running",
+            "event_id",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
+        ),
+        CheckConstraint("attempts >= 0", name="ck_cause_assessments_attempts"),
+        CheckConstraint("status <> 'running' OR input_snapshot IS NOT NULL", name="ck_cause_assessments_input"),
+        # у арендованной попытки всегда есть срок; без владельца срок означает выдержку перед повтором
+        CheckConstraint(
+            "lease_token IS NULL OR lease_until IS NOT NULL",
+            name="ck_cause_assessments_lease",
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("stop_events.id"))
@@ -109,6 +95,9 @@ class CauseAssessment(Base):
     model: Mapped[str] = mapped_column(String(64))  # запрошенная модель
     served_model: Mapped[str | None] = mapped_column(String(64))  # фактически ответившая (с учётом резерва)
     prompt_version: Mapped[str] = mapped_column(String(32))
+    input_snapshot: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True)
+    )  # вход каждой попытки; NULL у оценок до очереди
     input_hash: Mapped[str] = mapped_column(String(64))  # хеш отправленного входа: иной у текущего — оценка устарела
     input_record_ids: Mapped[list] = mapped_column(JSON, default=list)  # какие записи ушли модели
     raw_output: Mapped[str | None] = mapped_column(Text)  # сырой ответ модели — для разбора ошибок
@@ -118,6 +107,10 @@ class CauseAssessment(Base):
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Очередь исполнителя: сколько попыток выдано, кто держит текущую и до какого момента.
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    lease_token: Mapped[str | None] = mapped_column(String(36))  # владелец попытки; поздний ответ сверяется с ним
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime)  # до этого момента задание не выдаётся
 
 
 class MasterDecision(Base):
@@ -147,7 +140,7 @@ class MasterDecision(Base):
     revision: Mapped[int] = mapped_column(Integer)
     category: Mapped[str] = mapped_column(String(32))
     comment: Mapped[str | None] = mapped_column(Text)
-    # оценка ИИ, которую мастер видел при решении: видно, где человек не согласился с моделью
+    # Оценка, указанная клиентом или выбранная сервером для прежнего формата команды.
     based_on_assessment_id: Mapped[str | None] = mapped_column(ForeignKey("cause_assessments.id"))
     evidence_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # свидетельства на момент решения
     author_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))

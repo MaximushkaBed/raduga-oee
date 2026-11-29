@@ -23,6 +23,6 @@ def iso(dt: datetime | None) -> str | None:
     return dt.astimezone(_tz()).isoformat() if dt else None
 
 
-def _local_date(dt: datetime) -> str:
+def local_date(dt: datetime) -> str:
     """Календарная дата момента в поясе отображения (ГГГГ-ММ-ДД): смена 08:00 местного — это местный день."""
     return dt.astimezone(_tz()).date().isoformat()
