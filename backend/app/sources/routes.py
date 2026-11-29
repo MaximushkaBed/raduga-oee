@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -72,6 +73,9 @@ def _payload_identifier(field: str):
 def raw_records(
     source: str,
     schema: str,
+    limit: Annotated[int, Query(ge=1, le=RAW_RECORDS_LIMIT)] = RAW_RECORDS_LIMIT,
+    cursor: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    batch_id: str | None = None,
     record_key: str | None = None,
     record_id: str | None = None,
     shift: str | None = None,
@@ -91,8 +95,20 @@ def raw_records(
         query = query.where(_payload_identifier("shift_id") == shift.strip())
     if record_id:
         query = query.where(_payload_identifier("record_id") == record_id.strip())
+    if batch_id is not None:
+        query = query.where(RawRecord.batch_id == batch_id)
+    if cursor is not None:
+        # Номера строк в разных CSV повторяются. Курсор обозначает последнюю видимую строку
+        # в порядке (номер, id). После отзыва прав эта граница тоже становится недоступна.
+        anchor = db.execute(
+            query.with_only_columns(RawRecord.row_number, RawRecord.id).where(RawRecord.id == cursor)
+        ).one_or_none()
+        if anchor is None:
+            raise errors.not_found("Исходная запись не найдена.")
+        query = query.where(tuple_(RawRecord.row_number, RawRecord.id) > (anchor.row_number, anchor.id))
+    records = db.scalars(query.order_by(RawRecord.row_number, RawRecord.id).limit(limit + 1)).all()
     rows = []
-    for rec in db.scalars(query.order_by(RawRecord.row_number, RawRecord.id).limit(RAW_RECORDS_LIMIT)):
+    for rec in records[:limit]:
         rows.append(
             {
                 "schema": rec.schema,
@@ -104,9 +120,9 @@ def raw_records(
             }
         )
     # Конкретная запись вне области неотличима от несуществующей — тот же 404.
-    if (record_id or record_key) and not rows:
+    if cursor is None and (record_id or record_key) and not rows:
         raise errors.not_found("Исходная запись не найдена.")
-    return {"data": rows}
+    return {"data": rows, "next_cursor": records[limit - 1].id if len(records) > limit else None}
 
 
 def _source_not_import() -> HTTPException:

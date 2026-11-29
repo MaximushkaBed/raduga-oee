@@ -215,9 +215,7 @@ def test_explicit_state_end_preserves_gap(as_user):
     assert client.post(STREAM, json={"events": [late]}).json() == {"accepted": 1, "duplicate": 0}
 
 
-def test_raw_lookup_applies_machine_scope_and_normalized_ids_before_limit(as_user, monkeypatch):
-    from app.sources import routes
-
+def test_raw_lookup_applies_machine_scope_and_normalized_ids_before_limit(as_user):
     master, operator = as_user("sergey"), as_user("dmitry")
     shift, record = uuid4().hex, uuid4().hex
     events = []
@@ -229,9 +227,9 @@ def test_raw_lookup_applies_machine_scope_and_normalized_ids_before_limit(as_use
             item["row"]["machine_id"] = machine
         events.extend([header, msg])
     assert master.post(STREAM, json={"events": events}).json()["accepted"] == 4
-    monkeypatch.setattr(routes, "RAW_RECORDS_LIMIT", 1)
     response = operator.get(
-        f"{ORG}/sources/stream-01/records", params={"schema": "messages", "shift": shift, "record_id": record}
+        f"{ORG}/sources/stream-01/records",
+        params={"schema": "messages", "shift": shift, "record_id": record, "limit": 1},
     )
     response.raise_for_status()
     assert [item["payload"] for item in response.json()["data"]] == [events[-1]["row"]]

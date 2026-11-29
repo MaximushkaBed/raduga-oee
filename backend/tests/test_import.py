@@ -318,3 +318,24 @@ def test_whole_shift_without_cycles_keeps_a_known_zero(as_user):
     metrics = client.get(f"{org_url}/shifts/{shift_id}/analysis").json()["metrics"]
     assert metrics["complete"] and metrics["good"] == metrics["oee"] == metrics["run_seconds"] == 0
     assert metrics["performance"] is None and metrics["quality"] is None
+
+
+def test_source_record_pages_preserve_file_order_and_scope(as_user):
+    """Строка с тем же номером из второго CSV остаётся доступной на следующей странице."""
+    url = "/api/v1/organizations/raduga-demo/sources/training-01/records"
+    master = as_user("sergey")
+    params = {"schema": "messages"}
+    expected = master.get(url, params=params).json()["data"]
+    assert len(expected) == 20 and expected[0]["row"] == expected[1]["row"]
+    page = master.get(url, params={**params, "limit": 1}).json()
+    assert page["data"] == expected[:1]
+    tail = master.get(url, params={**params, "cursor": page["next_cursor"], "limit": 19}).json()
+    assert tail == {"data": expected[1:], "next_cursor": None}
+
+    batch = expected[0]["batch_id"]
+    in_batch = master.get(url, params={**params, "batch_id": batch}).json()["data"]
+    assert in_batch == [item for item in expected if item["batch_id"] == batch]
+    foreign = master.get(url, params={**params, "shift": "S02", "limit": 1}).json()["next_cursor"]
+    operator = as_user("dmitry")
+    assert foreign and operator.get(url, params={**params, "cursor": foreign}).status_code == 404
+    assert master.get(url, params={**params, "limit": 5001}).status_code == 422
