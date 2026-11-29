@@ -18,9 +18,10 @@ emulator.py), не вызывает модель напрямую (ai.generate_s
 from __future__ import annotations
 
 import json
+import math
 import random
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -37,7 +38,7 @@ from app.db.types import utcnow
 from app.llm.port import ModelError
 from app.shifts.comparison import ComparisonUnavailable, without_slowdowns
 from app.shifts.queries import shift_input
-from app.simulation import ai, emulator
+from app.simulation import ai, emulator, generator
 
 DEFAULT_EFFECTS = {"cycle_multiplier_end": 1.0, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": False}
 SCHEDULE_PRESETS = {
@@ -114,7 +115,7 @@ def machine_baseline(db: Session, ctx: OrgContext, machine_ext: str) -> dict:
 # =====================================================================================================
 
 
-def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
+def validate(db: Session, ctx: OrgContext, spec: dict, *, for_publication: bool = True) -> dict:
     """Проверяет условия сценария целиком и возвращает {"ok", "errors", "warnings"}.
 
     Не бросает исключений: ошибки собираются списком с указанием поля, чтобы черновик сохранился и
@@ -150,14 +151,19 @@ def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
 
     schedule = spec["schedule"] if isinstance(spec["schedule"], dict) else {}
     try:
-        if schedule.get("shifts_per_day") != 1:
+        if type(schedule.get("shifts_per_day")) is not int or schedule["shifts_per_day"] != 1:
             err("schedule.shifts_per_day", "Поддерживается одна смена в день.")
-        hh, mm = map(int, str(schedule["start_local"]).split(":"))
+        start_local = schedule["start_local"]
+        if not isinstance(start_local, str) or len(start_local) != 5 or start_local[2] != ":":
+            raise ValueError
+        hh, mm = map(int, start_local.split(":"))
         if not (0 <= hh < 24 and 0 <= mm < 60):
             raise ValueError
-        duration_min = int(schedule["duration_minutes"])
-        break_offset_min = int(schedule["break_offset_minutes"])
-        break_min = int(schedule["break_minutes"])
+        duration_min = schedule["duration_minutes"]
+        break_offset_min = schedule["break_offset_minutes"]
+        break_min = schedule["break_minutes"]
+        if any(type(value) is not int for value in (duration_min, break_offset_min, break_min)):
+            raise ValueError
         if not (60 <= duration_min <= MINUTES_PER_DAY):
             err("schedule.duration_minutes", "Длительность смены: от 60 до 1440 минут.")
         if hh * 60 + mm + duration_min > MINUTES_PER_DAY:
@@ -172,31 +178,49 @@ def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
 
     base = spec["baseline"] if isinstance(spec["baseline"], dict) else {}
     try:
-        ideal_cycle_s = float(base["ideal_cycle_s"])
-        cavities = int(base["active_cavities"])
-        target_good = int(base["target_good"])
+        ideal_cycle_s = base["ideal_cycle_s"]
+        cavities = base["active_cavities"]
+        target_good = base["target_good"]
+        if (
+            type(ideal_cycle_s) not in (int, float)
+            or not math.isfinite(ideal_cycle_s)
+            or type(cavities) is not int
+            or type(target_good) is not int
+        ):
+            raise ValueError
         if ideal_cycle_s <= 0:
             err("baseline.ideal_cycle_s", "Идеальный цикл должен быть больше нуля.")
-        if cavities < 1:
-            err("baseline.active_cavities", "Хотя бы одно гнездо.")
-        if target_good < 0:
-            err("baseline.target_good", "Задание не может быть отрицательным.")
+        if not (1 <= cavities <= 2**31 - 1):
+            err("baseline.active_cavities", "Число гнёзд вне диапазона производственного факта.")
+        if not (0 <= target_good <= 2**31 - 1):
+            err("baseline.target_good", "Задание вне диапазона производственного факта.")
         if ideal_cycle_s > 0 and cavities >= 1 and duration_min:
             # теоретический максимум, шт = плановое время смены, с / идеальное время на штуку, с
             planned_s = (duration_min - break_min) * SECONDS_PER_MINUTE
-            capacity = int(planned_s / (ideal_cycle_s / cavities))
-            if target_good > capacity:
-                err(
-                    "baseline.target_good",
-                    f"Задание {target_good} шт больше теоретического максимума смены {capacity} шт.",
-                )
-    except (KeyError, ValueError, TypeError):
+            try:
+                generator.check_cycle_budget(days, planned_s, ideal_cycle_s)
+            except ValueError as exc:
+                err("baseline.ideal_cycle_s", str(exc))
+            else:
+                # Незавершённый цикл не даёт изделий ни в одном гнезде.
+                capacity = int(planned_s / ideal_cycle_s) * cavities
+                if target_good > capacity:
+                    err(
+                        "baseline.target_good",
+                        f"Задание {target_good} шт больше теоретического максимума смены {capacity} шт.",
+                    )
+                shortest = round(ideal_cycle_s * generator.MIN_CYCLE_SHARE, 1)
+                if int(planned_s / shortest) * cavities >= 2**31:
+                    err("baseline.active_cavities", "Выпуск смены может превысить диапазон счётчика продукции.")
+    except (KeyError, ValueError, TypeError, OverflowError, ZeroDivisionError):
         err("baseline", "Норматив задан неверно.")
 
     effects = spec["effects"] if isinstance(spec["effects"], dict) else {}
     try:
-        cycle_multiplier_end = float(effects["cycle_multiplier_end"])
-        reject_rate = float(effects["reject_rate"])
+        cycle_multiplier_end = effects["cycle_multiplier_end"]
+        reject_rate = effects["reject_rate"]
+        if any(type(value) not in (int, float) for value in (cycle_multiplier_end, reject_rate)):
+            raise ValueError
         if not (1 <= cycle_multiplier_end <= 4):
             err("effects.cycle_multiplier_end", "Рост цикла к концу сценария: от ×1 до ×4.")
         if not (0 <= reject_rate <= 1):
@@ -217,7 +241,7 @@ def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
     # станок вне области чтения описывается так же, как несуществующий (ADR-0007)
     if machine is None or not ctx.can("scenarios.read", machine_ext):
         err("machine_id", "Станок не найден.")
-    elif not ctx.can("scenarios.create", machine_ext):
+    elif for_publication and not ctx.can("scenarios.create", machine_ext):
         err("machine_id", "Нет права создавать сценарии для этого станка.")
     else:
         machine_norm = machine_baseline(db, ctx, machine_ext)
@@ -248,8 +272,10 @@ def get_draft(db: Session, ctx: OrgContext, draft_id: str, *, for_update: bool =
     if for_update:
         query = query.with_for_update().execution_options(populate_existing=True)
     draft = db.scalar(query)
-    if draft is None:
+    if draft is None or not ctx.can("scenarios.read", draft.spec["machine_id"]):
         raise _err(404, "not_found", "Черновик не найден.")
+    if for_update:
+        ctx.require("scenarios.create", draft.spec["machine_id"])
     return draft
 
 
@@ -430,9 +456,16 @@ def start_run(
         raise _err(404, "not_found", "Сценарий не найден.")
     if not ctx.can("runs.control_own", ver.spec["machine_id"]):
         raise _err(403, "forbidden", "Нет права запускать прогоны для этого станка.")
+    # Ранее опубликованная версия могла пройти прежние, более мягкие проверки.
+    validation = validate(db, ctx, ver.spec, for_publication=False)
+    if not validation["ok"]:
+        raise _err(422, "scenario_invalid", "Условия версии не поддерживаются.", {"errors": validation["errors"]})
     try:
         start = date.fromisoformat(start_date or DEFAULT_START_DATE).isoformat()
-    except ValueError:
+        plans = generator.schedule(ver.spec, start)
+        # Перевод первой даты в UTC и конец последней смены должны помещаться в datetime.
+        plans[0].start.astimezone(UTC)
+    except (ValueError, OverflowError):
         raise _err(422, "invalid_date", "Дата начала: ГГГГ-ММ-ДД.") from None
     seed = seed if seed is not None else random.SystemRandom().randint(1, MAX_RANDOM_SEED)
     return emulator.create_scenario_run(db, ctx.org, ver, speed, seed, start, ctx.user.id)

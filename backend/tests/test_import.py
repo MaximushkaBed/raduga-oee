@@ -274,11 +274,11 @@ def test_csv_cannot_mix_with_live_events(as_user):
 
 
 def test_whole_shift_without_cycles_keeps_a_known_zero(as_user):
-    client = as_user("sergey")
-    org_url = "/api/v1/organizations/raduga-demo"
+    client = as_user("bob")
+    org_url = "/api/v1/organizations/org-b"
     shift = "ZERO-D13"
     with dbmod.session_factory()() as session:
-        org = session.scalar(select(Organization).where(Organization.slug == "raduga-demo"))
+        org = session.scalar(select(Organization).where(Organization.slug == "org-b"))
         session.add(
             DataSource(organization_id=org.id, slug="zero-output-test", kind="import", title="Смена без выпуска")
         )

@@ -43,7 +43,7 @@ class ScenarioRunIn(BaseModel):
     """Запуск прогона по версии сценария; seed не задан — случайный; start_date — ГГГГ-ММ-ДД."""
 
     speed: float = 5000
-    seed: int | None = None
+    seed: int | None = Field(default=None, ge=-(2**31), lt=2**31)
     start_date: str | None = None
 
 

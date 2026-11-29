@@ -37,7 +37,8 @@ from app.forecasts import forecasting
 from app.forecasts.baseline import ShiftPlan
 from app.sources import parser, streaming
 
-ENGINE_VERSION = "replay-v1"
+ENGINE_VERSION = "replay-v2"
+LEGACY_ENGINE_VERSION = "replay-v1"
 SPEEDS = (1, 60, 600, 5000)  # допустимые ускорения виртуального времени относительно реального
 MAX_WALL_STEP = 1.0  # после простоя исполнителя часы не прыгают больше чем на секунду реального времени
 # Сколько команда пользователя ждёт идущий шаг часов, прежде чем ответить 409 (значение SET LOCAL lock_timeout).
@@ -49,6 +50,7 @@ _ORDER = {
     "shift": 0,
     "planned_break": 1,
     "shift_end": 2,
+    "state_end": 2,
     "state_change": 3,
     "cycle": 4,
     "message": 5,
@@ -66,28 +68,37 @@ class TimedEvent:
     row: dict
 
 
-def publish_rows(by_schema: dict[str, list[dict]]) -> list[TimedEvent]:
+def publish_rows(by_schema: dict[str, list[dict]], *, engine_version: str = ENGINE_VERSION) -> list[TimedEvent]:
     """Модель публикации одной смены: когда система узнаёт о каждой строке CSV.
 
     На входе — строки смены по схемам (как в участнических CSV), на выходе — события,
     упорядоченные по available_at, затем по типу (_ORDER) и номеру цикла.
     """
     srow = by_schema["shifts"][0]
-    start, end = parser.parse_datetime(srow["start"]), parser.parse_datetime(srow["end"])
+    start, end = parser.parse_datetime(srow["start"].strip()), parser.parse_datetime(srow["end"].strip())
     out = [TimedEvent(start, "shift", srow)]
     out += [TimedEvent(start, "planned_break", r) for r in by_schema.get("planned_breaks", [])]
-    for r in by_schema.get("states", []):
-        # Поле end не публикуется: конец состояния станет известен только со следующим переходом.
+    states = sorted(by_schema.get("states", []), key=lambda r: parser.parse_datetime(r["start"].strip()))
+    for index, r in enumerate(states):
+        # В начале наблюдения известен только переход; конец публикуется в свой момент.
         out.append(
             TimedEvent(
-                parser.parse_datetime(r["start"]),
+                parser.parse_datetime(r["start"].strip()),
                 "state_change",
                 {k: r[k] for k in ("machine_id", "shift_id", "record_id", "start", "state")},
             )
         )
-    out += [TimedEvent(parser.parse_datetime(r["end"]), "cycle", r) for r in by_schema.get("cycles", [])]
-    out += [TimedEvent(parser.parse_datetime(r["time"]), "message", r) for r in by_schema.get("messages", [])]
-    out += [TimedEvent(parser.parse_datetime(r["end"]), "note", r) for r in by_schema.get("notes", [])]
+        # Если наблюдения не соприкасаются, прошлое состояние нельзя продлевать через пробел.
+        # Его фактический конец публикуется в свой момент, без предположений о состоянии дальше.
+        observed_end = parser.parse_datetime(r["end"].strip())
+        next_start = parser.parse_datetime(states[index + 1]["start"].strip()) if index + 1 < len(states) else end
+        if engine_version != LEGACY_ENGINE_VERSION and observed_end < next_start:
+            out.append(
+                TimedEvent(observed_end, "state_end", {k: r[k] for k in ("machine_id", "shift_id", "record_id", "end")})
+            )
+    out += [TimedEvent(parser.parse_datetime(r["end"].strip()), "cycle", r) for r in by_schema.get("cycles", [])]
+    out += [TimedEvent(parser.parse_datetime(r["time"].strip()), "message", r) for r in by_schema.get("messages", [])]
+    out += [TimedEvent(parser.parse_datetime(r["end"].strip()), "note", r) for r in by_schema.get("notes", [])]
     out += [TimedEvent(end, "quality", r) for r in by_schema.get("quality", [])]
     out.append(
         TimedEvent(
@@ -98,33 +109,64 @@ def publish_rows(by_schema: dict[str, list[dict]]) -> list[TimedEvent]:
     return out
 
 
-def template_events(db: Session, shift: Shift) -> list[TimedEvent]:
+def template_events(db: Session, shift: Shift, *, engine_version: str = ENGINE_VERSION) -> list[TimedEvent]:
     """Строит поток событий из исходных строк CSV смены-шаблона (RawRecord), без изменения значений."""
-    raws = db.scalars(select(RawRecord).where(RawRecord.source_id == shift.source_id)).all()
-    mine = [
-        r
-        for r in raws
-        if r.payload.get("shift_id") == shift.external_id and r.payload.get("machine_id") == shift.machine.external_id
-    ]
+    # Только CSV хранит замкнутые интервалы шаблона. В потоке исходные строки — переходы,
+    # передача их в publish_rows потеряла бы состояния и дала ложную сверку результатов.
+    query = select(RawRecord).where(RawRecord.source_id == shift.source_id)
+    legacy = engine_version == LEGACY_ENGINE_VERSION
+    if not legacy:
+        query = query.where(RawRecord.batch_id.is_not(None))
     by_schema: dict[str, list[dict]] = {}
-    for r in mine:
-        by_schema.setdefault(r.schema, []).append(dict(r.payload))
+    for raw in db.scalars(query):
+        shift_id = raw.payload.get("shift_id", "")
+        machine_id = raw.payload.get("machine_id", "")
+        if not legacy:
+            shift_id, machine_id = shift_id.strip(), machine_id.strip()
+        if (shift_id, machine_id) == (shift.external_id, shift.machine.external_id):
+            by_schema.setdefault(raw.schema, []).append(dict(raw.payload))
     if not by_schema.get("shifts"):
         raise HTTPException(
             422,
             {
                 "code": "template_without_source_rows",
-                "message": "У смены-шаблона нет исходных строк для воспроизведения.",
+                "message": "Для воспроизведения нужна смена с исходными строками CSV.",
             },
         )
-    return publish_rows(by_schema)
+    return publish_rows(by_schema, engine_version=engine_version)
 
 
-def scenario_product(db: Session, org_id: str, machine_ext: str) -> str:
-    """Изделие для синтетических смен — как в последней смене станка; без истории — «Изделие»."""
-    mc = db.scalar(select(Machine).where(Machine.organization_id == org_id, Machine.external_id == machine_ext))
-    sh = db.scalar(select(Shift).where(Shift.machine_id == mc.id).order_by(Shift.start.desc()).limit(1)) if mc else None
-    return sh.product if sh else "Изделие"
+def scenario_product(db: Session, run: SimulationRun, machine_ext: str) -> str:
+    """Восстановить изделие из принятых смен этой версии; при первом запуске взять из импорта."""
+    saved = db.scalar(
+        select(Shift.product)
+        .join(SimulationRun, SimulationRun.source_id == Shift.source_id)
+        .where(SimulationRun.scenario_version_id == run.scenario_version_id)
+        .order_by((Shift.source_id == run.source_id).desc(), SimulationRun.created_at, Shift.start, Shift.id)
+        .limit(1)
+    )
+    if saved is not None:
+        return saved
+    product = db.scalar(
+        select(Shift.product)
+        .join(Machine, Machine.id == Shift.machine_id)
+        .join(DataSource, DataSource.id == Shift.source_id)
+        .where(
+            Machine.organization_id == run.organization_id,
+            Machine.external_id == machine_ext,
+            DataSource.kind == "import",
+        )
+        .order_by(Shift.start.desc(), Shift.id)
+        .limit(1)
+    )
+    return product or "Изделие"
+
+
+def generator_version(engine_version: str) -> str:
+    """Сохранённая версия движка задаёт и последовательность случайных событий после рестарта."""
+    from app.simulation import generator
+
+    return generator.LEGACY_VERSION if engine_version == LEGACY_ENGINE_VERSION else generator.GENERATOR_VERSION
 
 
 def scenario_events(db: Session, run: SimulationRun) -> list[TimedEvent]:
@@ -133,10 +175,16 @@ def scenario_events(db: Session, run: SimulationRun) -> list[TimedEvent]:
 
     version = db.get(ScenarioVersion, run.scenario_version_id)
     spec = version.spec
-    product = scenario_product(db, run.organization_id, spec["machine_id"])
+    schedule = spec["schedule"]
+    planned_seconds = (schedule["duration_minutes"] - schedule["break_minutes"]) * 60
+    generator.check_cycle_budget(spec["duration_days"], planned_seconds, spec["baseline"]["ideal_cycle_s"])
+    product = scenario_product(db, run, spec["machine_id"])
     out: list[TimedEvent] = []
     for plan in generator.schedule(spec, run.start_date):
-        out += publish_rows(generator.day_rows(spec, run.seed, plan, spec["machine_id"], product))
+        rows = generator.day_rows(
+            spec, run.seed, plan, spec["machine_id"], product, version=generator_version(run.engine_version)
+        )
+        out += publish_rows(rows, engine_version=run.engine_version)
     return out
 
 
@@ -171,7 +219,7 @@ def events_for(db: Session, run: SimulationRun) -> list[TimedEvent]:
         events = (
             scenario_events(db, run)
             if run.kind == "scenario"
-            else template_events(db, db.get(Shift, run.template_shift_id))
+            else template_events(db, db.get(Shift, run.template_shift_id), engine_version=run.engine_version)
         )
         _remember_events(db, run.id, events)
     return events
@@ -192,6 +240,8 @@ def _check_speed(speed: float | None) -> None:
 
 def _next_run_no(db: Session, org_id: str) -> int:
     """Порядковый номер нового прогона в организации — для slug и названия его источника."""
+    # Нумерация общая для сценариев и воспроизведений одной организации.
+    db.execute(select(Organization.id).where(Organization.id == org_id).with_for_update(key_share=True))
     count = db.scalar(select(func.count()).select_from(SimulationRun).where(SimulationRun.organization_id == org_id))
     return (count or 0) + 1
 
@@ -239,10 +289,11 @@ def create_scenario_run(
     """Запускает прогон опубликованной версии сценария с заданным seed в новом источнике."""
     _check_speed(speed)
     run_no = _next_run_no(db, org.id)
+    suffix = f" · прогон {run_no}"
     src = DataSource(
         organization_id=org.id,
         slug=f"sim-{run_no:03d}",
-        title=f"{version.spec['name']} · прогон {run_no}",
+        title=version.spec["name"][: 128 - len(suffix)] + suffix,
         kind="simulation",
     )
     db.add(src)
@@ -318,13 +369,14 @@ def advance(db: Session, run: SimulationRun, target: datetime) -> int:
         # видя только то, что уже принято к этой отсечке (ADR-0011). Прогнозу передаются явные
         # отсечка и план следующей смены; о сценарии и генераторе он не знает.
         chunk_start = 0
+        closing_at = None
         for i, e in enumerate(batch):
+            if e.type == "shift_end":
+                closing_at = e.available_at
             # Резать можно только после последнего события данного момента, иначе сводка ОТК,
             # опубликованная в тот же момент, что и shift_end, не попала бы в закрытую смену.
             last_at_time = i + 1 == len(batch) or batch[i + 1].available_at > e.available_at
-            if last_at_time and any(
-                x.type == "shift_end" and x.available_at == e.available_at for x in batch[chunk_start : i + 1]
-            ):
+            if last_at_time and closing_at == e.available_at:
                 _ingest(db, run, batch[chunk_start : i + 1])
                 run.virtual_now = max(run.virtual_now, e.available_at)  # часы на момент закрытия смены, не дальше
                 forecasting.on_shift_closed(
@@ -336,6 +388,7 @@ def advance(db: Session, run: SimulationRun, target: datetime) -> int:
                     next_plan=next_shift_plan(db, run, e.available_at),
                 )
                 chunk_start = i + 1
+                closing_at = None
         _ingest(db, run, batch[chunk_start:])
     else:
         _ingest(db, run, batch)
@@ -410,6 +463,10 @@ def command(db: Session, run: SimulationRun, action: str, speed: float | None = 
         raise HTTPException(409, {"code": "run_finished", "message": "Прогон уже завершён. Запустите новый."})
     if action in ("pause", "speed", "finish", "next_shift"):
         tick(db, run)  # зафиксировать согласованную границу перед изменением
+        if run.status in ("completed", "failed"):
+            # Последний шаг мог завершить прогон прямо во время команды.
+            db.commit()
+            return run
     if action == "pause":
         run.status = "paused"
     elif action == "resume":

@@ -159,8 +159,7 @@ def scenario_run(
 
 @router.post("/organizations/{org_slug}/scenario-comparisons")
 def scenario_comparison(body: ComparisonIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Расчёт «Что, если убрать замедления?» для полной смены. Права production.read и scenarios.read."""
+    """Расчёт «Что, если убрать замедления?» для полной смены. Права production.read и scenarios.create."""
     shift = shift_queries.get_shift(db, ctx, body.shift_id)
-    if not ctx.can("scenarios.read", shift.machine.external_id):
-        raise forbidden("Нет доступа к сценариям.")
+    ctx.require("scenarios.create", shift.machine.external_id)
     return scenarios.comparison(db, shift, body.target_cycle_s)
