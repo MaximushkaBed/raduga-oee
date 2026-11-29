@@ -33,7 +33,7 @@ from app.db.models.investigations import MasterNote, StopEvent
 from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
 from app.db.types import utcnow
-from app.shifts.intervals import cycle_window_error
+from app.shifts.intervals import contains_instant, cycle_window_error
 from app.sources import parser
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
 
@@ -186,6 +186,9 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
             p = r.parsed
             if p["start"] < shift_fields["start"] or p["end"] > shift_fields["end"]:
                 add_error(an, r.filename, r.row_number, "start", "outside_shift_window")
+        for msg in groups.get("messages", []):
+            if not contains_instant(shift_fields["start"], shift_fields["end"], msg.parsed["time"]):
+                add_error(an, msg.filename, msg.row_number, "time", "outside_shift_window")
         quality = groups.get("quality", [])
         cycles = groups.get("cycles", [])
         for cycle in cycles:

@@ -113,3 +113,40 @@ def test_cycle_must_fit_its_shift_before_commit(as_user):
     accepted = client.post(STREAM, json={"events": [start(shift), first, last]})
     accepted.raise_for_status()
     assert accepted.json() == {"accepted": 3, "duplicate": 0}
+
+
+def test_message_uses_machine_time_in_half_open_shift(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    opening = event(shift, "message", record_id="open", time="2026-11-10T03:00:00Z", message="Начало")
+    # Обе границы смены заданы в +05:00, отправитель передаёт время станка в UTC.
+    for outside, code in [
+        ("2026-11-10T02:59:59.999999Z", "outside_shift_window"),
+        ("2026-11-10T11:00:00Z", "outside_shift_window"),
+        ("0001-01-01T00:00:00+05:00", "invalid_datetime"),
+    ]:
+        invalid = event(shift, "message", record_id="outside", time=outside, message="Чужая смена")
+        response = client.post(STREAM, json={"events": [start(shift), opening, invalid]})
+        assert response.status_code == 422
+        assert response.json()["error"]["details"] == {"event": 2, "code": code, "field": "time"}
+
+    finish = event(shift, "shift_end", end="2026-11-10T16:00:00+05:00")
+    stop = event(shift, "state_change", record_id=shift, start=opening["row"]["time"], state="STOP")
+    restart_at = "2026-11-10T10:59:59.999999Z"
+    restart = event(shift, "state_change", record_id="run", start=restart_at, state="RUN")
+    accepted = client.post(STREAM, json={"events": [start(shift), stop, opening, restart, finish]})
+    accepted.raise_for_status()
+    assert accepted.json() == {"accepted": 5, "duplicate": 0}
+    late = event(shift, "message", record_id="last", time=restart_at, message="Конец")
+    for expected in ({"accepted": 1, "duplicate": 0}, {"accepted": 0, "duplicate": 1}):
+        response = client.post(STREAM, json={"events": [late]})
+        response.raise_for_status()
+        assert response.json() == expected
+
+    # Сигнал ровно при запуске станка принят в эту смену и исключён из свидетельств закончившейся остановки.
+    queue = client.get(f"{ORG}/events", params={"source": "stream-01"})
+    queue.raise_for_status()
+    stop_id = next(item["id"] for item in queue.json()["data"] if item["record_id"] == shift)
+    card = client.get(f"{ORG}/events/{stop_id}")
+    card.raise_for_status()
+    assert [record["record_id"] for record in card.json()["evidence"]] == ["open"]

@@ -9,10 +9,10 @@ import json
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 
 # Меняем при несовместимом изменении правил разбора CSV или проверки пакета в ingestion.analyze.
-PARSER_VERSION = "csv-v2"
+PARSER_VERSION = "csv-v3"
 
 # Точный заголовок каждого CSV: схема файла определяется по нему, а не по имени файла.
 SCHEMAS: dict[str, list[str]] = {
@@ -114,11 +114,15 @@ def canonical_payload(payload: dict) -> str:
 
 
 def parse_datetime(value: str) -> datetime:
-    """ISO 8601 строго со смещением: время без пояса дало бы тихий сдвиг на 5 часов (ADR-0002)."""
+    """Переводит ISO 8601 с явным смещением в UTC. Исходная запись времени остаётся в payload."""
     dt = datetime.fromisoformat(value)
     if dt.tzinfo is None:
         raise ValueError("timezone offset required")
-    return dt
+    try:
+        return dt.astimezone(UTC)
+    except OverflowError:
+        # У крайней даты со смещением UTC может оказаться за пределами диапазона datetime.
+        raise ValueError("datetime outside UTC range") from None
 
 
 def add_error(an: Analysis, filename: str, row: int | None, fieldname: str | None, code: str):

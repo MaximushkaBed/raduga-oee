@@ -1,6 +1,11 @@
-"""Границы производственного цикла для приёма данных и расчёта эпизодов смены."""
+"""Временные границы сообщений, циклов и эпизодов производственной смены."""
 
 from datetime import UTC, datetime, timedelta
+
+
+def contains_instant(start: datetime, end: datetime, instant: datetime) -> bool:
+    """Момент на стыке двух смежных интервалов принадлежит интервалу, который открывается."""
+    return start.astimezone(UTC) <= instant.astimezone(UTC) < end.astimezone(UTC)
 
 
 def cycle_window_error(start: datetime, end: datetime, cycle_end: datetime, duration_s: float) -> str | None:

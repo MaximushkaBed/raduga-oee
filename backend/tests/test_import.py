@@ -139,14 +139,20 @@ def test_http_preview_parses_csv_outside_the_event_loop(as_user, monkeypatch):
     assert observed == ["worker"]
 
 
-def test_cycle_outside_shift_identifies_csv_row(as_user):
-    """Конец цикла в смене, но одна микросекунда его работы относится к предыдущей смене."""
+def _s01_as_new_shift(shift_id, filename, old, new):
+    """Пакет S01 под новым номером смены с одной правкой в первой строке данных файла filename."""
     files = []
     for path in sorted((FIX / "basic" / "S01").glob("*.csv")):
-        data = path.read_bytes().replace(b"S01", b"WINDOW-CSV")
-        if path.name == "cycles.csv":
-            data = data.replace(b"08:00:30+05:00,30,2", b"08:00:30+05:00,30.000001,2", 1)
+        data = path.read_bytes().replace(b"S01", shift_id.encode())
+        if path.name == filename:
+            data = data.replace(old.encode(), new.encode(), 1)
         files.append(("files", (path.name, data, "text/csv")))
+    return files
+
+
+def test_cycle_outside_shift_identifies_csv_row(as_user):
+    """Конец цикла в смене, но одна микросекунда его работы относится к предыдущей смене."""
+    files = _s01_as_new_shift("WINDOW-CSV", "cycles.csv", "08:00:30+05:00,30,2", "08:00:30+05:00,30.000001,2")
     client = as_user("sergey")
     url = "/api/v1/organizations/raduga-demo/imports"
     response = client.post(f"{url}/preview", data={"source": "training-01"}, files=files)
@@ -155,5 +161,35 @@ def test_cycle_outside_shift_identifies_csv_row(as_user):
     assert not batch["report"]["can_commit"]
     assert batch["report"]["errors"] == [
         {"filename": "cycles.csv", "row": 2, "field": "duration_s", "code": "outside_shift_window"}
+    ]
+    assert client.post(f"{url}/{batch['batch_id']}/commit").status_code == 409
+
+
+# Смена S01: 08:00–16:00 +05:00, то есть 03:00–11:00 UTC. Окно полуоткрытое: start <= time < end.
+@pytest.mark.parametrize(
+    ("time", "inside"),
+    [
+        ("2026-11-01T08:00:00+05:00", True),
+        ("2026-11-01T03:00:00+00:00", True),
+        ("2026-11-01T02:59:59+00:00", False),
+        ("2026-11-01T16:00:00+05:00", False),
+        ("2026-11-01T11:00:00+00:00", False),
+    ],
+)
+def test_controller_message_must_fall_into_new_shift_window(as_user, time, inside):
+    """Время сообщения сравнивается с окном смены как момент, а не как запись с тем же смещением."""
+    files = _s01_as_new_shift("WINDOW-MSG", "messages.csv", "2026-11-01T09:40:07+05:00", time)
+    client = as_user("sergey")
+    url = "/api/v1/organizations/raduga-demo/imports"
+    response = client.post(f"{url}/preview", data={"source": "training-01"}, files=files)
+    response.raise_for_status()
+    batch = response.json()
+    if inside:
+        # Допустимую границу не фиксируем: БД общая на весь прогон тестов.
+        assert batch["report"]["can_commit"] and batch["report"]["errors"] == []
+        return
+    assert not batch["report"]["can_commit"]
+    assert batch["report"]["errors"] == [
+        {"filename": "messages.csv", "row": 2, "field": "time", "code": "outside_shift_window"}
     ]
     assert client.post(f"{url}/{batch['batch_id']}/commit").status_code == 409
