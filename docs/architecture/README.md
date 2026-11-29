@@ -82,9 +82,41 @@ flowchart TB
 
 ## 5. Уровень 3 — компоненты backend
 
-[![Связи компонентов backend от HTTP-маршрутов до расчёта OEE и таблиц БД](diagrams/backend-components.png)](diagrams/backend-components.png)
+```mermaid
+flowchart TB
+    api["api/router.py + */routes.py<br/>маршруты, схемы запросов,<br/>коды ошибок"]
+    auth["auth.py<br/>сессии, роли, области,<br/>OrgContext.can()"]
+    members["members.py<br/>участники, приглашения,<br/>аудит"]
+    services["shifts и investigations<br/>прикладной слой: анализ смены,<br/>события, свидетельства, решения"]
+    scenarios["scenarios.py<br/>черновики, проверка условий,<br/>версии, расчёт «без замедлений»"]
+    ingestion["ingestion.py<br/>CSV: preview → проверка → commit"]
+    streaming["streaming.py<br/>поток событий станка"]
+    emulator["emulator.py<br/>виртуальные часы,<br/>модель публикации"]
+    generator["generator.py<br/>синтетические дни по seed"]
+    forecasting["forecasting.py<br/>прогноз и проверка"]
+    metrics["metrics.py<br/>чистые расчёты: A/P/Q/OEE,<br/>потери, эпизоды замедления"]
+    ai["ai.py<br/>промпт, вызов модели,<br/>проверка ответа"]
+    models["db/models/ + migrations/<br/>28 таблиц"]
 
-[Исходник схемы в Mermaid](diagrams/backend-components.mmd)
+    api --> auth
+    api --> members
+    api --> services
+    api --> scenarios
+    api --> ingestion
+    api --> streaming
+    api --> emulator
+    services --> metrics
+    services --> ai
+    scenarios --> ai
+    scenarios --> emulator
+    emulator --> streaming
+    emulator --> generator
+    emulator --> forecasting
+    forecasting --> metrics
+    ingestion --> models
+    streaming --> models
+    services --> models
+```
 
 | Модуль | Ответственность | Чего не делает |
 |---|---|---|
