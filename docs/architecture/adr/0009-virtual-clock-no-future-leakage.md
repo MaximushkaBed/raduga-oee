@@ -44,4 +44,4 @@
 
 ## Где в коде
 
-`backend/app/emulator.py` (`advance`, `tick`, `command`, `Engine`), `backend/app/models.py` (`SimulationRun`), `backend/app/main.py` (запуск движка), тесты `backend/tests/test_emulator.py`, `test_scenarios.py`.
+`backend/app/simulation/emulator.py` (`advance`, `tick`, `command`, `Engine`), `backend/app/db/models/` (`SimulationRun`), `backend/app/main.py` (запуск движка), тесты `backend/tests/test_emulator.py`, `test_scenarios.py`.

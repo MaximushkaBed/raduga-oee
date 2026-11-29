@@ -1,9 +1,9 @@
 """Сборка приложения FastAPI: маршруты, единый формат ошибок, жизненный цикл и раздача собранного SPA.
 
 При старте анализы ИИ, оборванные прошлым процессом, помечаются прерванными, и запускается фоновый
-движок эмулятора (выключается REPLAY_ENGINE=off), см. docs/architecture/adr/0009-virtual-clock-no-future-leakage.md.
-Frontend отдаётся тем же сервером: docs/architecture/adr/0012-spa-served-by-api-with-svg-charts.md.
-Бизнес-логики здесь нет: маршруты — в api.py, расчёты — в services.py и metrics.py.
+движок эмулятора (выключается REPLAY_ENGINE=off), см. specs/backend/modules/experiments.md.
+Frontend отдаётся тем же сервером: README.md.
+HTTP-маршруты собирает app.api.router, а расчёты производственных показателей выполняет app.shifts.metrics.
 """
 
 from __future__ import annotations
@@ -18,25 +18,31 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .api import router
-from .config import get_settings
-from .db import session_factory
-from .emulator import engine
+from app.api.router import router
+from app.core.config import get_settings
+from app.db.session import session_factory
+from app.simulation.emulator import engine
 
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+from .observability import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging, log_event
+
+APP_VERSION = "0.2.0"
+
+# релиз сборки задаёт окружение (тег образа, коммит); без него — версия приложения
+configure_logging(service="raduga-oee-backend", release=os.environ.get("RELEASE") or APP_VERSION)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Старт: пометить оборванные анализы ИИ и запустить движок; остановка: остановить движок."""
-    from .services import interrupt_stale_assessments
+    from app.investigations.assessments import interrupt_stale_assessments
 
     db = session_factory()()
     try:
         n = interrupt_stale_assessments(db, older_than=None)  # фоновые анализы прошлого процесса не продолжатся
         if n:
-            logging.getLogger("raduga").warning("помечено прерванными анализов ИИ: %d", n)
+            log_event(logging.getLogger("raduga"), logging.WARNING, "assessment.interrupted", count=n)
     finally:
         db.close()
     if os.environ.get("REPLAY_ENGINE", "on") != "off":
@@ -46,37 +52,60 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Радуга OEE", version="0.2.0", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan
+    title="Радуга OEE", version=APP_VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan
 )
 app.include_router(router)
+# внутри ServerErrorMiddleware, снаружи обработчиков ошибок: видит итоговый статус каждого ответа
+app.add_middleware(RequestLoggingMiddleware)
 
 
-def _error(status: int, code: str, message: str, details=None):
-    """Единый формат ошибки API: {"error": {code, message, details}, "request_id"}."""
+def _error(request: Request, status: int, code: str, message: str, details=None):
+    """Единый формат ошибки API: {"error": {code, message, details}, "request_id"}.
+
+    request_id — тот же, что в заголовке X-Request-ID и в событии http.request: по нему поддержка
+    находит запись в логах.
+    """
+    request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
     return JSONResponse(
         status_code=status,
-        content={"error": {"code": code, "message": message, "details": details or {}}, "request_id": uuid.uuid4().hex},
+        content={"error": {"code": code, "message": message, "details": details or {}}, "request_id": request_id},
+        headers={REQUEST_ID_HEADER: request_id},
     )
 
 
-@app.exception_handler(HTTPException)
-async def http_error(_: Request, exc: HTTPException):
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
     """HTTPException из кода — в единый формат; detail-словарь несёт code и текст для пользователя."""
     d = exc.detail if isinstance(exc.detail, dict) else {"code": "error", "message": str(exc.detail)}
-    return _error(exc.status_code, d.get("code", "error"), d.get("message", ""), d.get("details"))
+    response = _error(request, exc.status_code, d.get("code", "error"), d.get("message", ""), d.get("details"))
+    if exc.headers:
+        response.headers.update(exc.headers)
+    return response
 
 
 @app.exception_handler(IntegrityError)
-async def integrity_error(_: Request, exc: IntegrityError):
-    # гонка двух одновременных записей упирается в уникальное ограничение БД: это конфликт, а не сбой сервера
-    logging.getLogger("raduga").info("integrity conflict: %s", exc.orig)
-    return _error(409, "conflict", "Запись уже изменена другим запросом. Обновите данные и повторите.")
+async def integrity_error(request: Request, exc: IntegrityError):
+    # гонка двух одновременных записей упирается в уникальное ограничение БД: это конфликт, а не сбой сервера.
+    # Текст exc.orig не пишем: в нём SQL и значения строки.
+    log_event(logging.getLogger("raduga"), logging.INFO, "db.integrity_conflict", error_type=type(exc.orig).__name__)
+    return _error(request, 409, "conflict", "Запись уже изменена другим запросом. Обновите данные и повторите.")
+
+
+@app.exception_handler(Exception)
+async def server_error(request: Request, _: Exception):
+    """Необработанное исключение — 500 в едином формате, без текста ошибки.
+
+    Starlette вызывает этот обработчик из ServerErrorMiddleware и затем пробрасывает исключение
+    серверу; тип и стек уже записаны событием http.request.
+    """
+    return _error(request, 500, "internal_error", "Внутренняя ошибка сервера. Сообщите request_id поддержке.")
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_error(_: Request, exc: RequestValidationError):
+async def validation_error(request: Request, exc: RequestValidationError):
     """Ошибка валидации запроса: только пути полей, без присланных значений."""
     return _error(
+        request,
         422,
         "validation_error",
         "Некорректный запрос.",

@@ -5,9 +5,11 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app import ai, emulator, generator
-from app import db as dbmod
-from app import models as m
+from app.db import session as dbmod
+from app.db.models.simulation import ScenarioVersion, SimulationRun
+from app.db.models.sources import RawRecord
+from app.investigations import ai
+from app.simulation import emulator, generator
 
 ORG = "/api/v1/organizations/raduga-demo"
 
@@ -37,7 +39,7 @@ def _publish_and_run(c, d, seed=42, speed=5000):
 
 def _advance(run_id, target=None, step=None):
     s = dbmod.session_factory()()
-    run = s.get(m.SimulationRun, run_id)
+    run = s.get(SimulationRun, run_id)
     target = target or run.virtual_end
     if step:
         t = run.virtual_now
@@ -118,7 +120,7 @@ def test_new_version_keeps_old_one(as_user):
     v2 = c.post(f"{ORG}/scenario-drafts/{d['id']}/publish").json()
     assert (v1["version"], v2["version"]) == (1, 2)
     s = dbmod.session_factory()()
-    assert s.get(m.ScenarioVersion, v1["version_id"]).spec["effects"]["reject_rate"] == 0.05
+    assert s.get(ScenarioVersion, v1["version_id"]).spec["effects"]["reject_rate"] == 0.05
     s.close()
 
 
@@ -136,12 +138,12 @@ def test_same_seed_same_result_at_any_speed(as_user):
     s = dbmod.session_factory()()
     res = []
     for rid in (a["id"], b_["id"]):
-        run = s.get(m.SimulationRun, rid)
+        run = s.get(SimulationRun, rid)
         assert run.status == "completed"
         res.append(
             sorted(
                 (r.schema, r.record_key, r.payload_hash)
-                for r in s.scalars(select(m.RawRecord).where(m.RawRecord.source_id == run.source_id))
+                for r in s.scalars(select(RawRecord).where(RawRecord.source_id == run.source_id))
             )
         )
     s.close()
@@ -242,7 +244,7 @@ def test_no_future_through_any_view(as_user):
     c = as_user("sergey")
     run = _publish_and_run(c, _draft(c, days=3), seed=5)
     s = dbmod.session_factory()()
-    r = s.get(m.SimulationRun, run["id"])
+    r = s.get(SimulationRun, run["id"])
     mid = r.virtual_start + timedelta(days=1, hours=3)  # D02 11:00
     s.close()
     _advance(run["id"], mid)

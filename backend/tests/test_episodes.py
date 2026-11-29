@@ -97,6 +97,7 @@ def test_note_rules_and_permissions(as_user):
         },
     )
     assert bad.status_code == 422
+    assert bad.json()["error"]["details"]["field"] == "start"
     empty = c.post(
         f"{ORG}/notes",
         json={
@@ -139,7 +140,7 @@ def test_note_rules_and_permissions(as_user):
 
 
 def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user):
-    from app import ai
+    from app.investigations import ai
 
     class Fixed:
         provider, model = "test", "fixture"

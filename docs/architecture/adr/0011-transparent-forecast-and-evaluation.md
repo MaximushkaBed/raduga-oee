@@ -43,4 +43,4 @@
 
 ## Где в коде
 
-`backend/app/forecasting.py` (`predict`, `issue_next`, `evaluate_due`, `factors`), `backend/app/scenarios.py` (`comparison`), `backend/app/services.py` (`forecast_view`), тесты `backend/tests/test_scenarios.py`.
+`backend/app/forecasts/forecasting.py` (`predict`, `issue_next`, `evaluate_due`, `factors`), `backend/app/simulation/scenarios.py` (`comparison`), `backend/app/investigations/ и backend/app/shifts/` (`forecast_view`), тесты `backend/tests/test_scenarios.py`.

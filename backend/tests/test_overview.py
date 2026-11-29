@@ -1,6 +1,14 @@
 """Экран 16: сводка руководителя по станкам за день."""
 
+from contextlib import contextmanager
+
 import pytest
+from sqlalchemy import event, select
+
+from app.db import session as dbmod
+from app.db.models.investigations import MasterDecision, StopEvent
+from app.investigations.decision_queries import latest_decisions, needs_review
+from app.investigations.evidence import evidence_hash
 
 ORG = "/api/v1/organizations/raduga-demo"
 
@@ -97,3 +105,68 @@ def test_scope_and_roles(as_user):
     assert {s["machine"] for s in o["all_shifts"]} == {"TPA-01"}  # чужие станки не видны даже в списке для сравнения
     assert o["totals"]["downtime_machine_seconds"] == 3000
     assert _ov(as_user("alexey")).status_code == 403
+
+
+@contextmanager
+def _sql_log():
+    """Все SQL-инструкции, ушедшие в БД за время блока (SQLAlchemy events на движке приложения)."""
+    statements: list[str] = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lower())
+
+    engine = dbmod.engine()
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+
+def _stops_via_queue(c, shift_id):
+    params = {"source": "training-01", "shift": shift_id, "status": "all"}
+    return c.get(f"{ORG}/events", params=params).json()["total"]
+
+
+def test_overview_reads_decisions_of_the_day_in_one_select(as_user):
+    c = as_user("anna")
+    with _sql_log() as statements:
+        r = _ov(c, "2026-11-01")
+    assert r.status_code == 200
+    decisions_sql = [s for s in statements if "master_decisions" in s]
+    stops_sql = [s for s in statements if "stop_events" in s]
+    # Обе смены дня — один SELECT с остановками и последними решениями, без запросов по сменам.
+    assert len(decisions_sql) == 1 and decisions_sql == stops_sql
+    assert decisions_sql[0].lstrip().startswith("select")
+
+    o = r.json()
+    rows = o["machines"]
+    assert [(m["machine"], m["shift"]) for m in rows] == [("TPA-01", "S01"), ("TPA-02", "S02")]
+    for m in rows:
+        assert m["stops"] == _stops_via_queue(c, m["shift_id"]) > 0
+        assert m["pending_events"] == _pending_via_queue(c, [m["shift_id"]])
+    assert o["pending_events"]["count"] == sum(m["pending_events"] for m in rows)
+    assert o["totals"]["shifts"] == 2 and o["totals"]["downtime_machine_seconds"] == 6000
+
+
+def test_latest_decisions_without_shifts_skips_db():
+    db = dbmod.session_factory()()
+    try:
+        with _sql_log() as statements:
+            assert latest_decisions(db, []) == []
+        assert statements == []
+    finally:
+        db.close()
+
+
+def test_needs_review_keeps_legacy_decisions_without_hash():
+    db = dbmod.session_factory()()
+    try:
+        stop = db.scalars(select(StopEvent).order_by(StopEvent.start).limit(1)).one()
+        assert needs_review(db, stop, None) is True  # решения нет — ждёт мастера
+        # Решение, сохранённое до появления evidence_hash, сравнивать не с чем — оно окончательное.
+        assert needs_review(db, stop, MasterDecision(evidence_hash=None)) is False
+        assert needs_review(db, stop, MasterDecision(evidence_hash=evidence_hash(db, stop))) is False
+        assert needs_review(db, stop, MasterDecision(evidence_hash="stale")) is True
+    finally:
+        db.close()

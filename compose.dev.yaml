@@ -1,0 +1,5 @@
+# Доступ к PostgreSQL из IDE и локального процесса API.
+services:
+  db:
+    ports:
+      - "127.0.0.1:${RADUGA_DB_PORT:-55432}:5432"

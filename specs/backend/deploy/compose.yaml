@@ -1,0 +1,199 @@
+name: raduga-target
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: "${RADUGA_IMAGE:?Set RADUGA_IMAGE}@sha256:${RADUGA_IMAGE_SHA256:?Set release digest}"
+  entrypoint: ["/opt/venv/bin/raduga"]
+  init: true
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  tmpfs: ["/tmp:size=128m,mode=1777"]
+  restart: unless-stopped
+  logging: *logging
+
+x-db-env: &db-env
+  RADUGA_DB_HOST: db
+  RADUGA_DB_PORT: "5432"
+  RADUGA_DB_NAME: raduga
+  RADUGA_DB_USER: raduga_runtime
+  RADUGA_DB_PASSWORD_FILE: /run/secrets/db_runtime
+  RADUGA_RELEASE: "${RADUGA_IMAGE_SHA256}"
+  RADUGA_METRICS_LISTEN: "0.0.0.0:9100"
+
+x-broker-env: &broker-env
+  RADUGA_BROKER_HOST: redis
+  RADUGA_BROKER_PORT: "6379"
+  RADUGA_BROKER_PASSWORD_FILE: /run/secrets/redis_password
+
+x-health: &health
+  interval: 15s
+  timeout: 5s
+  retries: 4
+  start_period: 30s
+
+x-worker: &worker
+  <<: *app
+  environment:
+    <<: [*db-env, *broker-env]
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+  secrets: [db_runtime, redis_password]
+  networks: [data]
+  stop_grace_period: 120s
+
+services:
+  db:
+    image: "${POSTGRES_IMAGE:-postgres:16-alpine@sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50}"
+    environment:
+      POSTGRES_DB: raduga
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_bootstrap
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
+    secrets: [db_bootstrap, db_migrator, db_runtime, db_dispatch]
+    shm_size: 256m
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-roles.sh:/docker-entrypoint-initdb.d/10-raduga-roles.sh:ro
+    networks: [data]
+    healthcheck:
+      <<: *health
+      # Временный сервер initdb использует Unix-сокет. TCP появится после bootstrap.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "raduga"]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    logging: *logging
+
+  redis:
+    image: "${REDIS_IMAGE:-redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99}"
+    user: redis
+    command: ["/bin/sh", "/etc/raduga/start-redis.sh"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=8m,mode=1777"]
+    mem_limit: 512m
+    secrets: [redis_password]
+    volumes:
+      - redisdata:/data
+      - ./start-redis.sh:/etc/raduga/start-redis.sh:ro
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", 'test "$$(REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli --raw ping)" = PONG']
+    restart: unless-stopped
+    stop_grace_period: 45s
+    logging: *logging
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    environment:
+      <<: *db-env
+      RADUGA_DB_USER: raduga_migrator
+      RADUGA_DB_PASSWORD_FILE: /run/secrets/db_migrator
+    secrets: [db_migrator]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [data]
+    restart: "no"
+
+  api:
+    <<: *app
+    command: ["api", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *db-env
+      RADUGA_PUBLIC_ORIGIN: "${RADUGA_PUBLIC_ORIGIN:-http://localhost:4190}"
+      RADUGA_SESSION_KEY_FILE: /run/secrets/session_key
+      RADUGA_OIDC_ISSUER: "${RADUGA_OIDC_ISSUER:-}"
+      RADUGA_OIDC_CLIENT_ID: "${RADUGA_OIDC_CLIENT_ID:-}"
+      RADUGA_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+    secrets: [db_runtime, session_key, oidc_client_secret]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1:${API_PORT:-4190}:8000"]
+    networks: [data, egress]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/venv/bin/raduga", "health", "--component", "api"]
+    stop_grace_period: 45s
+
+  dispatcher:
+    <<: *app
+    command: ["dispatch"]
+    environment:
+      <<: [*db-env, *broker-env]
+      RADUGA_DB_USER: raduga_dispatch
+      RADUGA_DB_PASSWORD_FILE: /run/secrets/db_dispatch
+    secrets: [db_dispatch, redis_password]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/venv/bin/raduga", "health", "--component", "dispatcher"]
+    stop_grace_period: 30s
+
+  worker-analysis:
+    <<: *worker
+    command: ["worker", "--queue", "analysis", "--concurrency", "${ANALYSIS_CONCURRENCY:-3}"]
+    environment:
+      <<: [*db-env, *broker-env]
+      RADUGA_LLM_MODE: "${RADUGA_LLM_MODE:-disabled}"
+      RADUGA_LLM_ENDPOINT: "${RADUGA_LLM_ENDPOINT:-}"
+      RADUGA_LLM_MODEL: "${RADUGA_LLM_MODEL:-}"
+      RADUGA_LLM_KEY_FILE: /run/secrets/llm_key
+    secrets: [db_runtime, redis_password, llm_key]
+    networks: [data, egress]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/venv/bin/raduga", "health", "--component", "worker-analysis"]
+
+  worker-simulation:
+    <<: *worker
+    # Начальная доля CPU для теста двух станков. При росте отставания меняем по замеру.
+    cpus: ${SIMULATION_CPUS:-1.0}
+    command: ["worker", "--queue", "simulation", "--concurrency", "${SIMULATION_CONCURRENCY:-1}"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/venv/bin/raduga", "health", "--component", "worker-simulation"]
+
+networks:
+  data:
+    internal: true
+  egress: {}
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+
+secrets:
+  db_bootstrap:
+    file: "${RADUGA_SECRETS_DIR:?Set secrets directory}/db_bootstrap"
+  db_migrator:
+    file: "${RADUGA_SECRETS_DIR}/db_migrator"
+  db_runtime:
+    file: "${RADUGA_SECRETS_DIR}/db_runtime"
+  db_dispatch:
+    file: "${RADUGA_SECRETS_DIR}/db_dispatch"
+  redis_password:
+    file: "${RADUGA_SECRETS_DIR}/redis_password"
+  session_key:
+    file: "${RADUGA_SECRETS_DIR}/session_key"
+  llm_key:
+    file: "${RADUGA_SECRETS_DIR}/llm_key"
+  oidc_client_secret:
+    file: "${RADUGA_SECRETS_DIR}/oidc_client_secret"

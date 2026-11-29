@@ -7,10 +7,12 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from app import db as dbmod
-from app import metrics
-from app import models as m
-from app.services import shift_input
+from app.db import session as dbmod
+from app.db.models.accounts import Organization
+from app.db.models.shifts import Shift
+from app.db.models.sources import DataSource
+from app.shifts import metrics
+from app.shifts.queries import shift_input
 
 EXPECTED = json.loads(
     (Path(__file__).resolve().parents[2] / "spec" / "contracts" / "expected_metrics.json").read_text(encoding="utf-8")
@@ -19,11 +21,9 @@ EXPECTED = json.loads(
 
 def _shift(external_id: str):
     s = dbmod.session_factory()()
-    org = s.scalar(select(m.Organization).where(m.Organization.slug == "raduga-demo"))
-    src = s.scalar(
-        select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01")
-    )
-    sh = s.scalar(select(m.Shift).where(m.Shift.source_id == src.id, m.Shift.external_id == external_id))
+    org = s.scalar(select(Organization).where(Organization.slug == "raduga-demo"))
+    src = s.scalar(select(DataSource).where(DataSource.organization_id == org.id, DataSource.slug == "training-01"))
+    sh = s.scalar(select(Shift).where(Shift.source_id == src.id, Shift.external_id == external_id))
     return s, sh
 
 
@@ -130,3 +130,20 @@ def test_zero_denominators_are_undefined_not_zero():
 def test_category_minutes_keep_total():
     cats = metrics.category_minutes([(1800, "other"), (1200, None)])
     assert cats["other"] == 1800 and cats["pending"] == 1200 and cats["total"] == 3000
+
+
+def test_legacy_invalid_duration_breaks_slowdown_series():
+    """Старый цикл с непредставимой длительностью не соединяет соседние эпизоды и не ломает обзор."""
+    s, sh = _shift("S01")
+    with s:
+        inp = shift_input(s, sh)
+    inp.cycles = [
+        metrics.CycleIn(1, inp.start + timedelta(seconds=40), 40, 2),
+        metrics.CycleIn(2, inp.start + timedelta(seconds=60), 1e300, 2),
+        metrics.CycleIn(3, inp.start + timedelta(seconds=80), 40, 2),
+    ]
+    episodes = metrics.slowdown_episodes(inp)
+    assert [(e["start"], e["end"]) for e in episodes] == [
+        (inp.start, inp.start + timedelta(seconds=40)),
+        (inp.start + timedelta(seconds=40), inp.start + timedelta(seconds=80)),
+    ]

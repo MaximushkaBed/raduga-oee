@@ -43,4 +43,4 @@
 
 ## Где в коде
 
-`backend/app/auth.py` (`OrgContext`, `org_context`, хеширование), `backend/app/members.py`, `spec/contracts/permissions.json`, тесты `backend/tests/test_api.py`, `test_members.py`, `test_overview.py`.
+`backend/app/accounts/auth.py` (`OrgContext`, `org_context`, хеширование), `backend/app/accounts/members.py`, `spec/contracts/permissions.json`, тесты `backend/tests/test_api.py`, `test_members.py`, `test_overview.py`.
