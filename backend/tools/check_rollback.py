@@ -1,0 +1,112 @@
+"""Репетиция миграции на отдельной пустой PostgreSQL с учебными сменами S01–S10."""
+
+import os
+
+import psycopg
+from alembic import command
+from alembic.config import Config
+from preflight import counts
+from psycopg import sql
+from sqlalchemy import inspect
+from sqlalchemy.exc import IntegrityError
+
+from app.core.config import BACKEND_DIR
+from app.db import session as db
+from app.demo.seed import import_fixtures, seed_demo
+
+
+def fingerprint(conn):
+    """Сверяем содержимое каждой прикладной таблицы, включая JSON и ссылки."""
+    tables = conn.execute("""SELECT tablename FROM pg_tables WHERE schemaname='public'
+                             AND tablename <> 'alembic_version' ORDER BY tablename""").fetchall()
+    query = sql.SQL("""SELECT count(*),md5(coalesce(string_agg(row_to_json(r)::text, E'\n'
+                       ORDER BY row_to_json(r)::text COLLATE "C"),'')) FROM {} r""")
+    return {name: conn.execute(query.format(sql.Identifier(name))).fetchone() for (name,) in tables}
+
+
+def expect_rejected(conn, statement, code):
+    """Проверить SQLSTATE отказа с учётом ограничений, отложенных до COMMIT."""
+    try:
+        with conn.transaction():
+            conn.execute(statement)
+    except psycopg.IntegrityError as exc:
+        assert exc.sqlstate == code, exc.sqlstate
+    else:
+        raise AssertionError("Ограничение должно было отклонить запись")
+
+
+def main():
+    """Пройти ошибочное обновление, восстановление связи, откат и повторный выпуск."""
+    dsn = os.environ["RADUGA_AUDIT_DATABASE_URL"]
+    if not dsn.startswith("postgresql://"):
+        raise SystemExit("Нужен DSN вида postgresql:// для пустой базы учения")
+    url = dsn.replace("postgresql://", "postgresql+psycopg://", 1)
+    os.environ["DATABASE_URL"] = url
+    db.configure(url)
+    if inspect(db.engine()).get_table_names():
+        raise SystemExit("Для учения нужна пустая база")
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    base, target = "603fc663d4e7", "da71c08b4f21"
+    command.upgrade(cfg, base)
+    seed_demo("local-db-schema-drill")
+    import_fixtures()
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO organizations(id,slug,title) VALUES('test-org','second','Учебная организация')")
+        change = "UPDATE shifts SET organization_id='test-org' WHERE external_id='S01'"
+        conn.execute(change)
+        assert counts(conn)["shifts -> machines"] == 1
+        before_failure = fingerprint(conn)
+        try:
+            command.upgrade(cfg, target)
+        except IntegrityError as exc:
+            assert exc.orig.sqlstate == "23503"
+        else:
+            raise AssertionError("Нарушенная связь должна остановить миграцию")
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == base
+        assert not conn.execute("SELECT 1 FROM pg_constraint WHERE conname='fk_shifts_machines_scope'").fetchall()
+        assert not conn.execute("SELECT 1 FROM pg_constraint WHERE conname='uq_areas_organization_id_id'").fetchall()
+        assert before_failure == fingerprint(conn)
+        # Источник истины для исправления известен именно в специально подготовленном примере.
+        conn.execute("""UPDATE shifts s SET organization_id=m.organization_id FROM machines m
+                        WHERE s.machine_id=m.id AND s.external_id='S01'""")
+        assert not any(counts(conn).values())
+        original = fingerprint(conn)
+        command.upgrade(cfg, target)
+        assert fingerprint(conn) == original
+        expect_rejected(conn, change, "23503")
+        expect_rejected(conn, "UPDATE cycles SET duration_s='NaN' WHERE cycle_no=1", "23514")
+        expect_rejected(conn, "UPDATE quality_summaries SET rejected=produced+1", "23514")
+        conn.execute("""INSERT INTO master_decisions(id,event_id,revision,category,author_user_id,created_at,evidence_hash)
+                        SELECT 'after-upgrade',e.id,1,'other',u.id,now(),repeat('a',64)
+                        FROM stop_events e CROSS JOIN users u WHERE e.state_record_id='S01-D0' AND u.username='sergey'""")
+        assert conn.execute("SELECT count(*) FROM master_decisions WHERE id='after-upgrade'").fetchone() == (1,)
+        conn.execute("""INSERT INTO cause_assessments
+                        (id,event_id,status,evidence_ids,provider,model,prompt_version,input_hash,input_record_ids,created_at)
+                        SELECT 'elsewhere',id,'running','[]','fixture','fixture','v1',repeat('b',64),'[]',now()
+                        FROM stop_events WHERE id <> (SELECT event_id FROM master_decisions WHERE id='after-upgrade')
+                        ORDER BY id LIMIT 1""")
+        assert conn.execute("SELECT count(*) FROM cause_assessments WHERE id='elsewhere'").fetchone() == (1,)
+        expect_rejected(
+            conn, "UPDATE master_decisions SET based_on_assessment_id='elsewhere' WHERE id='after-upgrade'", "23503"
+        )
+        # Отложенный внешний ключ проверяется при завершении транзакции импорта.
+        expect_rejected(
+            conn,
+            """UPDATE stop_events SET state_record_id='missing-in-fixture'
+               WHERE id=(SELECT event_id FROM master_decisions WHERE id='after-upgrade')""",
+            "23503",
+        )
+        with_new_decision = fingerprint(conn)
+        command.downgrade(cfg, base)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == base
+        assert with_new_decision == fingerprint(conn)
+        command.upgrade(cfg, target)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == target
+        assert with_new_decision == fingerprint(conn)
+        assert conn.execute("SELECT count(*) FROM cycles").fetchone() == (8081,)
+        print("Сбой DDL и повтор, upgrade/downgrade/upgrade, 8 081 цикл и новая ревизия сохранены.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,62 @@
+"""Маршруты смен: список смен источника, разбор смены, эпизоды замедления и сводка руководителя за день."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from app.accounts.auth import OrgContext, org_context
+from app.api import API_PREFIX
+from app.core.errors import forbidden
+from app.db.session import get_db
+from app.shifts import overview as shift_overview
+from app.shifts import queries as shift_queries
+from app.shifts import service as shift_service
+from app.sources import queries as source_queries
+
+router = APIRouter(prefix=API_PREFIX)
+
+
+@router.get("/organizations/{org_slug}/shifts")
+def shifts(
+    source: str,
+    machine: str | None = None,
+    until: datetime | None = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Список смен источника. Право production.read; в список попадают только станки из области."""
+    if not ctx.can_any("production.read"):
+        raise forbidden("Нет доступа к производственным данным.")
+    src = source_queries.get_source(db, ctx, source)
+    return {"data": shift_service.list_shifts(db, ctx, src, machine, until)}
+
+
+@router.get("/organizations/{org_slug}/shifts/{shift_id}/analysis")
+def analysis(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Разбор смены: показатели, основания OEE, эпизоды, остановки. Право production.read на станок."""
+    shift = shift_queries.get_shift(db, ctx, shift_id)
+    return shift_service.shift_analysis(db, ctx, shift)
+
+
+@router.get("/organizations/{org_slug}/shifts/{shift_id}/episodes/{index}")
+def episode(shift_id: str, index: int, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Эпизод замедления смены по номеру (с 1). Право evidence.read на станок."""
+    shift = shift_queries.get_shift(db, ctx, shift_id, permission="evidence.read")
+    return shift_service.episode_detail(db, ctx, shift, index)
+
+
+@router.get("/organizations/{org_slug}/overview")
+def overview(
+    source: str = "training-01",
+    date: str | None = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Сводка руководителя за день по доступным станкам. Право production.read."""
+    if not ctx.can_any("production.read"):
+        raise forbidden("Нет доступа к производственным данным.")
+    src = source_queries.get_source(db, ctx, source)
+    return shift_overview.overview_summary(db, ctx, src, date)

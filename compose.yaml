@@ -1,0 +1,59 @@
+x-backend: &backend
+  image: ${RADUGA_BACKEND_IMAGE:-raduga-backend:local}
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: &pg-client
+    PGHOST: db
+    PGDATABASE: raduga
+    PGUSER: raduga
+    PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: raduga
+      POSTGRES_USER: raduga
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raduga -d raduga"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    environment:
+      <<: *pg-client
+      AI_PROVIDER: ${AI_PROVIDER:-disabled}
+      AI_MODEL: ${AI_MODEL:-claude-opus-5-5}
+      AI_EFFORT: ${AI_EFFORT:-low}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      DEMO_MODE: ${DEMO_MODE:-off}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      RELEASE: ${RELEASE:-local}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${RADUGA_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  dbdata:

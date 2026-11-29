@@ -46,4 +46,4 @@
 
 ## Где в коде
 
-`backend/app/ai.py` (`SYSTEM_PROMPT`, `OUTPUT_SCHEMA`, `validate_output`, `AnthropicClient`, `generate_scenario_effects`), `backend/app/services.py` (`evidence_for`, `assessment_input`, `start_assessment`, `execute_assessment`), `spec/contracts/assessment.schema.json`, тесты `backend/tests/test_api.py`.
+`backend/app/investigations/ai.py` (`SYSTEM_PROMPT`, `OUTPUT_SCHEMA`, `validate_output`, `AnthropicClient`, `generate_scenario_effects`), `backend/app/investigations/ и backend/app/shifts/` (`evidence_for`, `assessment_input`, `start_assessment`, `execute_assessment`), `spec/contracts/assessment.schema.json`, тесты `backend/tests/test_api.py`.

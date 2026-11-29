@@ -1,0 +1,88 @@
+rule_files: [rules.yml]
+evaluation_interval: 15s
+tests:
+  - name: Доставка и устаревший снимок
+    interval: 1m
+    input_series:
+      - series: 'up{job="raduga",instance="dispatcher:9100",service="dispatcher"}'
+        values: '1+0x8'
+      - series: 'raduga_queue_snapshot_timestamp_seconds{job="raduga",instance="dispatcher:9100",service="dispatcher"}'
+        values: '0+60x4 240+0x3'
+      - series: 'raduga_outbox_oldest_pending_seconds{job="raduga",instance="dispatcher:9100",service="dispatcher",queue="analysis"}'
+        values: '0 100+0x7'
+    alert_rule_test:
+      - eval_time: 3m30s
+        alertname: RadugaDeliveryDelayed
+        exp_alerts:
+          - exp_labels: {job: raduga, instance: 'dispatcher:9100', service: dispatcher, queue: analysis, severity: page}
+            exp_annotations: {summary: "Растёт задержка публикации или начала разбора"}
+      - eval_time: 7m
+        alertname: RadugaDeliveryDelayed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: RadugaQueueSnapshotStale
+        exp_alerts:
+          - exp_labels: {job: raduga, instance: 'dispatcher:9100', service: dispatcher, severity: page}
+            exp_annotations: {summary: "Диспетчер не подтверждает свежесть состояния очередей"}
+  - name: Потеря цели и живой HTTP без рабочего heartbeat
+    interval: 1m
+    input_series:
+      - series: 'up{job="raduga",service="api",instance="api:9100"}'
+        values: '1+0x5'
+      - series: 'up{job="raduga",service="dispatcher",instance="dispatcher:9100"}'
+        values: '1+0x5'
+      - series: 'up{job="raduga",service="worker-analysis",instance="worker-analysis:9100"}'
+        values: '1+0x5'
+      - series: 'raduga_process_heartbeat_timestamp_seconds{job="raduga",service="api",instance="api:9100"}'
+        values: '0+60x5'
+      - series: 'raduga_process_heartbeat_timestamp_seconds{job="raduga",service="dispatcher",instance="dispatcher:9100"}'
+        values: '0+60x5'
+      - series: 'raduga_process_heartbeat_timestamp_seconds{job="raduga",service="worker-analysis",instance="worker-analysis:9100"}'
+        values: '0+0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RadugaTargetDown
+        exp_alerts:
+          - exp_labels: {job: raduga, service: worker-simulation, severity: page}
+            exp_annotations: {summary: "Отсутствует обязательная цель мониторинга"}
+      - eval_time: 3m
+        alertname: RadugaProcessStale
+        exp_alerts:
+          - exp_labels: {job: raduga, service: worker-analysis, instance: 'worker-analysis:9100', severity: page}
+            exp_annotations: {summary: "Процесс отвечает, но не подтверждает рабочий цикл"}
+  - name: Включён DR и опоздали WAL
+    interval: 1m
+    input_series:
+      - series: 'raduga_dr_required{job="raduga",instance="dispatcher:9100",service="dispatcher"}'
+        values: '1+0x7'
+      - series: 'raduga_dr_wal_protected_timestamp_seconds{job="raduga",instance="dispatcher:9100",service="dispatcher"}'
+        values: '0+0x7'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RadugaWalOutsideBudget
+        exp_alerts:
+          - exp_labels: {job: raduga, instance: 'dispatcher:9100', service: dispatcher, severity: page}
+            exp_annotations: {summary: "Горизонт архивированных WAL приближается к пределу RPO"}
+      - eval_time: 5m
+        alertname: RadugaBackupSignalMissing
+        exp_alerts:
+          - exp_labels: {job: raduga, instance: 'dispatcher:9100', service: dispatcher, severity: page}
+            exp_annotations: {summary: "Нет подтверждения состояния резервного контура"}
+  - name: Ошибки и медленные ответы ухудшают долю успешных чтений
+    interval: 1m
+    input_series:
+      - series: 'raduga_http_read_duration_seconds_bucket{operation="shift_read",outcome="success",le="0.5"}'
+        values: '0+90x14'
+      - series: 'raduga_http_read_duration_seconds_count{operation="shift_read",outcome="success"}'
+        values: '0+99x14'
+      - series: 'raduga_http_read_duration_seconds_count{operation="shift_read",outcome="error"}'
+        values: '0+1x14'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RadugaShiftReadSlow
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: RadugaShiftReadSlow
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Менее 95% чтений смены уложились в 500 мс"}

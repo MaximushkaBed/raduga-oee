@@ -1,4 +1,4 @@
-"""Регрессии по итогам архитектурного ревью (docs/architecture/review.md)."""
+"""Регрессии по итогам архитектурного ревью (specs/backend/architecture.md)."""
 
 import importlib
 from datetime import timedelta
@@ -6,21 +6,22 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from app import config, ingestion
-from app import db as dbmod
-from app import models as m
-from app.db import utcnow
+from app.core import config
+from app.db import session as dbmod
+from app.db.models.accounts import Organization
+from app.db.models.investigations import CauseAssessment
+from app.db.models.sources import DataSource, ImportBatch
+from app.db.types import utcnow
+from app.sources import ingestion
 
 ORG = "/api/v1/organizations/raduga-demo"
-FIX = Path(__file__).resolve().parents[1] / "fixtures" / "participant"
+FIX = Path(__file__).resolve().parents[2] / "spec" / "data" / "participant"
 
 
 def _ctx():
     s = dbmod.session_factory()()
-    org = s.scalar(select(m.Organization).where(m.Organization.slug == "raduga-demo"))
-    src = s.scalar(
-        select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01")
-    )
+    org = s.scalar(select(Organization).where(Organization.slug == "raduga-demo"))
+    src = s.scalar(select(DataSource).where(DataSource.organization_id == org.id, DataSource.slug == "training-01"))
     return s, org, src
 
 
@@ -72,7 +73,7 @@ def test_stale_running_assessment_is_interrupted_and_can_be_retried(as_user):
     ev = c.get(f"{ORG}/events", params={"source": "training-01", "shift": s01["id"], "status": "all"}).json()["data"][0]
     s = dbmod.session_factory()()
     s.add(
-        m.CauseAssessment(
+        CauseAssessment(
             event_id=ev["id"],
             status="running",
             provider="test",
@@ -132,9 +133,9 @@ def test_preview_report_in_db_does_not_contain_file_text():
     s, org, src = _ctx()
     files = [(p.name, p.read_bytes()) for p in (FIX / "basic" / "S01").glob("*.csv")]
     batch = ingestion.create_preview(s, org, src, files, None)
-    batch_id = s.scalar(select(m.ImportBatch.id).where(m.ImportBatch.id == batch.id))
+    batch_id = s.scalar(select(ImportBatch.id).where(ImportBatch.id == batch.id))
     s.close()
     fresh = dbmod.session_factory()()
-    stored = fresh.get(m.ImportBatch, batch_id).report
+    stored = fresh.get(ImportBatch, batch_id).report
     fresh.close()
     assert stored["files"] and all("_text" not in f for f in stored["files"])

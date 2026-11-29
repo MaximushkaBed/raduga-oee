@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import ai
+from app.investigations import ai
 
 ORG = "/api/v1/organizations/raduga-demo"
 

@@ -40,4 +40,4 @@
 
 ## Где в коде
 
-`backend/app/ingestion.py` (`analyze`, `create_preview`, `commit_batch`), `backend/app/models.py` (`RawRecord`, `ImportBatch`, `SourceFile`), тесты `backend/tests/test_import.py`.
+`backend/app/sources/ingestion.py` (`analyze`, `create_preview`, `commit_batch`), `backend/app/db/models/` (`RawRecord`, `ImportBatch`, `SourceFile`), тесты `backend/tests/test_import.py`.

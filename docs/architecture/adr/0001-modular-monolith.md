@@ -38,4 +38,4 @@
 
 ## Где в коде
 
-`backend/app/` — модули; `backend/app/api.py` — только маршруты; правило «маршрут → services → metrics» зафиксировано в `AGENTS.md`.
+`backend/app/` — модули; `backend/app/api/router.py` — только маршруты; правило «маршрут → services → metrics» зафиксировано в `AGENTS.md`.

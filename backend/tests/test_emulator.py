@@ -5,9 +5,10 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select
 
-from app import db as dbmod
-from app import emulator
-from app import models as m
+from app.db import session as dbmod
+from app.db.models.simulation import SimulationRun
+from app.db.models.sources import RawRecord
+from app.simulation import emulator
 
 ORG = "/api/v1/organizations/raduga-demo"
 
@@ -27,7 +28,7 @@ def _start(c, speed=600):
 def _advance_to(run_id, hhmm: str | None = None, step_minutes: int | None = None):
     """Детерминированно двигает часы прогона (как фоновый движок, но без реального времени)."""
     s = dbmod.session_factory()()
-    run = s.get(m.SimulationRun, run_id)
+    run = s.get(SimulationRun, run_id)
     if hhmm is None:
         target = run.virtual_end
     else:
@@ -95,10 +96,8 @@ def test_same_result_regardless_of_tick_size(as_user):
     s = dbmod.session_factory()()
     counts = []
     for rid in (one["id"], many["id"]):
-        run = s.get(m.SimulationRun, rid)
-        counts.append(
-            s.scalar(select(func.count()).select_from(m.RawRecord).where(m.RawRecord.source_id == run.source_id))
-        )
+        run = s.get(SimulationRun, rid)
+        counts.append(s.scalar(select(func.count()).select_from(RawRecord).where(RawRecord.source_id == run.source_id)))
         assert run.status == "completed"
     s.close()
     assert counts[0] == counts[1]

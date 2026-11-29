@@ -1,0 +1,54 @@
+# Второй файл Compose. Пути томов считаются от specs/backend/deploy/compose.yaml.
+services:
+  dispatcher:
+    environment:
+      # Режим 1 допускается после подготовки внешнего архива и сборщика ops.dr_status.
+      RADUGA_DR_REQUIRED: "${RADUGA_DR_REQUIRED:-0}"
+
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=14d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ../operations/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../operations/monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+      - promdata:/prometheus
+    networks: [data, monitoring]
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-19090}:9090"
+    logging: &local-log
+      driver: local
+      options: {max-size: 10m, max-file: "3"}
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    secrets: [alert_gateway_url]
+    volumes:
+      - ../operations/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertdata:/alertmanager
+    networks: [monitoring]
+    logging: *local-log
+
+networks:
+  monitoring: {}
+volumes:
+  promdata: {}
+  alertdata: {}
+secrets:
+  alert_gateway_url:
+    file: ${RADUGA_ALERT_GATEWAY_FILE:?Укажите путь к файлу с HTTPS URL дежурного шлюза}
