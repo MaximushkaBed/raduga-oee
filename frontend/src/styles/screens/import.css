@@ -14,3 +14,24 @@
 .preview {
   margin-top: 12px;
 }
+
+/* Карточка источника (экран 08, features/SourceDetailPage.tsx): группы файлов и исходные строки */
+.file-group {
+  border-top: 1px solid var(--divider);
+  padding: 10px 0;
+}
+.file-group summary {
+  cursor: pointer;
+}
+.file-list {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+.raw-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.table-scroll {
+  overflow-x: auto;
+}

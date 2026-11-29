@@ -2,7 +2,7 @@
  * Маршруты приложения. Номера экранов — по `spec/docs/screens_and_copy.md`:
  * `/overview` — 16 сводка руководителя, `/shifts/:id` — 01 обзор смены, `/shifts/:id/cycles` — 04 замедление,
  * `/events/:id` — 03 разбор остановки, `/scenarios/new` — 05, `/scenarios/runs/:id` — эмулятор / 06 симуляция,
- * `/forecasts/:id` — 07 прогноз, `/scenarios/compare` — 11 «что, если», `/settings/members` — 17 участники.
+ * `/forecasts/:id` — 07 прогноз, `/sources/:slug` — 08 источник, `/scenarios/compare` — 11 «что, если», `/settings/members` — 17 участники.
  *
  * Все разделы, кроме входа и приглашения, требуют сессии. Видимость разделов в меню — по `/capabilities`,
  * но доступ к данным всё равно решает сервер (ADR-0007).
@@ -22,6 +22,7 @@ import { ComparePage } from './features/ComparePage'
 import { EventsIndex, EventsPage } from './features/EventsPage'
 import { ShiftsPage } from './features/ShiftsPage'
 import { SourcesPage } from './features/SourcesPage'
+import { SourceDetailPage } from './features/SourceDetailPage'
 import { RunPage, ScenariosPage } from './features/EmulatorPage'
 import { EpisodePage } from './features/EpisodePage'
 import { Shell } from './app/Shell'
@@ -177,6 +178,14 @@ export default function App() {
         element={
           <RequireAuth>
             <SourcesPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/sources/:sourceSlug"
+        element={
+          <RequireAuth>
+            <SourceDetailPage />
           </RequireAuth>
         }
       />

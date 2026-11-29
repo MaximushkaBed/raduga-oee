@@ -8,6 +8,7 @@
  * разрешении `sources.import`, но проверку прав всё равно делает сервер.
  */
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession } from '../app/session'
 import { api, ApiError, orgUrl } from '../shared/api'
@@ -245,7 +246,9 @@ export function SourcesPage() {
 
       {list.data?.data.map((s) => (
         <section className="panel" key={s.slug}>
-          <h2>{s.title}</h2>
+          <h2>
+            <Link to={`/sources/${encodeURIComponent(s.slug)}`}>{s.title}</Link>
+          </h2>
           <div className="muted small">
             {s.slug} · {s.kind === 'import' ? 'импорт CSV' : s.kind}
           </div>
