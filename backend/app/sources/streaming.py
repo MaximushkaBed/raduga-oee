@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models.accounts import Organization
@@ -151,6 +151,7 @@ def ingest_events(
     """
     machines = {mc.external_id: mc for mc in db.scalars(select(Machine).where(Machine.organization_id == org.id))}
     seq = db.scalar(select(func.max(RawRecord.seq)).where(RawRecord.source_id == source.id)) or 0
+    changed_shifts: set[str] = set()
     stats = {"accepted": 0, "duplicate": 0}
     now = utcnow()
     for i, ev in enumerate(events):
@@ -303,4 +304,10 @@ def ingest_events(
         )
         db.flush()
         stats["accepted"] += 1
+        changed_shifts.add(shift.id)
+    if changed_shifts:
+        # Одна версия на принятую пачку каждой смены. Откат фактов откатывает и сигнал для графика.
+        db.execute(
+            update(Shift).where(Shift.id.in_(changed_shifts)).values(telemetry_revision=Shift.telemetry_revision + 1)
+        )
     return stats

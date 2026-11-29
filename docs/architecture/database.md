@@ -1,4 +1,4 @@
-# Физическая схема БД `a7bb76a372d9`
+# Физическая схема БД `5466c1fae08f`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -473,6 +473,7 @@
 | `ideal_cycle_s` | `double precision` | нет | — |
 | `active_cavities` | `integer` | нет | — |
 | `target_good` | `integer` | нет | — |
+| `telemetry_revision` | `bigint` | нет | '0'::bigint |
 
 - `ck_shifts_basis` — `CHECK ((("end" > start) AND (planned_seconds > 0) AND (active_cavities > 0) AND (target_good >= 0) AND (ideal_cycle_s > (0)::double precision) AND (ideal_cycle_s <= ('179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000'::numeric)::double precision)))`
 - `fk_shifts_data_sources_scope` — `FOREIGN KEY (organization_id, source_id) REFERENCES data_sources(organization_id, id)`

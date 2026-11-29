@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Float,
     ForeignKey,
@@ -70,6 +71,7 @@ class Shift(Base):
     ideal_cycle_s: Mapped[float] = mapped_column(Float)  # идеальный цикл, секунды
     active_cavities: Mapped[int] = mapped_column(Integer)  # гнёзд в форме: штук за цикл
     target_good: Mapped[int] = mapped_column(Integer)  # сменное задание, годных штук
+    telemetry_revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
     # joined: станок нужен почти всегда — права проверяются по machine.external_id.
     # foreign_keys: к machines ведут два FK (простой и fk_shifts_machines_scope); соединяем по простому,
     # иначе organization_id попал бы в условие соединения и в синхронизацию при присвоении станка.

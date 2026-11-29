@@ -41,6 +41,7 @@ def expect_rejected(conn, statement, code):
 
 def check_proposal_rollback(cfg, conn):
     """Заполненная таблица предложений останавливает откат до потери пользовательской записи."""
+    previous_head = conn.execute("SELECT version_num FROM alembic_version").fetchone()
     conn.execute("""INSERT INTO human_proposals (id,event_id,author_user_id,category,evidence,created_at)
                     SELECT 'proposal-drill',event_id,author_user_id,'other','[]',now()
                     FROM master_decisions WHERE id='after-upgrade'""")
@@ -51,7 +52,7 @@ def check_proposal_rollback(cfg, conn):
     else:
         raise AssertionError("Откат удалил предложение сотрудника")
     assert conn.execute("SELECT category FROM human_proposals WHERE id='proposal-drill'").fetchone() == ("other",)
-    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("a7bb76a372d9",)
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == previous_head
     conn.execute("DELETE FROM human_proposals WHERE id='proposal-drill'")
 
 
