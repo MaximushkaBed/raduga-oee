@@ -4,8 +4,20 @@
  * которые переопределяет, и перенос по файлам поменял бы порядок каскада.
  */
 @media (max-width: 1180px) {
+  /* minmax(0, …): широкая таблица не распирает колонку, а прокручивается внутри своего блока */
   .grid-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :has(> .table) {
+    overflow-x: auto;
+  }
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 0;
+  }
+  .kpis:not(.kpis-3) .kpi:nth-child(3) {
+    border-left: 0;
+    padding-left: 0;
   }
   .grid-2 > .panel:first-child {
     padding-right: 0;
@@ -16,44 +28,71 @@
     border-radius: var(--radius-panel);
   }
   .events-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    background: none;
   }
   .queue {
-    border-right: 0;
+    position: static;
+    max-height: none;
+    overflow-y: visible;
     border-bottom: 1px solid var(--divider);
     padding-right: 0;
   }
   .detail {
     padding-left: 0;
   }
+  .radios {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: 1fr;
   }
+  /* меню — одна строка с горизонтальной прокруткой вместо трёх рядов кнопок */
   .sidebar {
     position: static;
     height: auto;
     flex-direction: row;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 10px 16px;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 16px;
     border-right: 0;
     border-bottom: 1px solid var(--divider);
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
-  .brand-sub {
+  .brand {
+    flex: none;
+    font-size: 18px;
+    padding: 0 8px 0 0;
+  }
+  .brand-sub,
+  .org-switch {
     display: none;
   }
   .nav,
   .nav-bottom {
+    flex: none;
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 2px;
     margin: 0;
     border: 0;
     padding: 0;
   }
+  .nav-item {
+    flex: none;
+    gap: 6px;
+    padding: 7px 10px;
+    white-space: nowrap;
+  }
   .nav-item.disabled {
     display: none;
+  }
+  .topbar {
+    gap: 12px;
   }
   .topbar,
   .content {
@@ -69,13 +108,13 @@
     padding-left: 0;
   }
   .kpi-value {
-    font-size: 38px;
+    font-size: clamp(28px, 9vw, 38px);
   }
   h1 {
     font-size: 26px;
   }
   .radios {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .table {
     display: block;
@@ -83,5 +122,29 @@
   }
   .head-kpis div {
     padding: 0 14px;
+  }
+  /* «Открыть в источнике» — под текстом ссылки, а не узкой колонкой рядом */
+  .proposal-head {
+    flex-wrap: wrap;
+  }
+  /* имя автора не сжимается в столбик: статус уходит на следующую строку */
+  .proposal-who {
+    flex-basis: 160px;
+  }
+  .proposal-category,
+  .proposal-comment,
+  .proposal-refs {
+    margin-left: 0;
+  }
+  .proposal-refs li,
+  .evidence li {
+    flex-wrap: wrap;
+  }
+  .proposal-refs li > .link,
+  .evidence li > .link {
+    flex-basis: 100%;
+  }
+  .evidence li > .link {
+    margin-left: 54px;
   }
 }

@@ -5,24 +5,33 @@
  * эмуляторе. Библиотеку графиков не берём намеренно: нужны честные разрывы линии там, где циклов нет
  * (STOP, BREAK, NO_SIGNAL), штриховка «нет связи» и кликабельные полосы эпизодов.
  *
- * Все графики рисуются в координатах viewBox фиксированной ширины и масштабируются CSS по ширине
- * контейнера. Время по оси X — миллисекунды эпохи, подписи — местное время Алматы (`shared/format`).
+ * Ширина viewBox равна фактической ширине графика в CSS-пикселях (`useChartWidth`), поэтому подписи
+ * читаются и на телефоне; высота у каждого графика своя и не масштабируется. Время по оси X —
+ * миллисекунды эпохи, подписи — местное время Алматы (`shared/format`).
  */
 import { useId, useMemo } from 'react'
 import type { Analysis, Episode, StateRow } from '../../shared/types'
 import { int, ms, range, STATE_TITLES, time, timeSec } from '../../shared/format'
+import { useChartWidth } from './useChartWidth'
 
-/** Ширина viewBox всех графиков смены; высота у каждого своя. */
-const W = 820
+/** Запасная ширина viewBox — до первого замера и там, где замерить нельзя (тесты). */
+const FALLBACK_W = 820
+/**
+ * Поля слева и справа у графиков циклов и выпуска и у ленты состояний под ними: одно время — на одной
+ * вертикали. Слева помещаются подписи оси Y вида «1 500».
+ */
+const PAD_X = { l: 52, r: 12 }
+/** Уже этой области построения подписи короткого окна (с секундами) не помещаются впятером. */
+const NARROW_PLOT = 420
 const HOUR_MS = 3_600_000
 /** Шаг подписей оси времени для полной смены. */
 const HOUR_TICK_STEP_MS = 2 * HOUR_MS
 /** Окно короче этого (экраны 03, 04) подписывается с секундами пятью равными делениями. */
 const SHORT_WINDOW_MS = 3 * HOUR_MS
 /**
- * Допуск стыка циклов: если следующий цикл начался позже конца предыдущего больше чем на секунду,
- * между ними был разрыв (остановка, перерыв, нет связи) и линия прерывается. Тот же допуск 1 с —
- * у сервера при поиске эпизодов (`CONTIGUITY_TOLERANCE_S` в `backend/app/metrics.py`).
+ * Допуск стыка циклов: если следующий цикл начался позже конца предыдущего на секунду и больше,
+ * между ними был разрыв (остановка, перерыв, нет связи) и линия прерывается. Так же (`>= 1 с`) серия
+ * циклов рвётся у сервера (`CONTIGUITY_TOLERANCE_S` в `backend/app/shifts/metrics.py`).
  */
 const CYCLE_GAP_TOLERANCE_MS = 1000
 /** Нижняя граница оси Y — 75 % идеального цикла, чтобы линия идеала не лежала на оси. */
@@ -44,10 +53,13 @@ function hourTicks(start: number, end: number) {
   return out
 }
 
-/** Для короткого окна — пять равных делений с секундами (08:43:30, 08:53:30 …). */
-function windowTicks(start: number, end: number) {
-  return [0, 1, 2, 3, 4].map((i) => start + ((end - start) * i) / 4)
+/** Для короткого окна — равные деления с секундами (08:43:30, 08:53:30 …): пять, на узком графике три. */
+function windowTicks(start: number, end: number, count: number) {
+  return Array.from({ length: count }, (_, i) => start + ((end - start) * i) / (count - 1))
 }
+
+/** Крайняя правая подпись выравнивается к краю, иначе «16:00» обрезается границей viewBox. */
+const edgeAnchor = (x: number, w: number) => (x >= w - PAD_X.r - 1 ? 'end' : 'middle')
 
 /** Цикл в том виде, как его передаёт контроллер: время завершения и длительность. */
 export interface CycleRow {
@@ -88,8 +100,9 @@ export function CyclesChart({
   onSelect,
   label,
 }: CyclesChartProps) {
+  const [svgRef, W] = useChartWidth(FALLBACK_W)
   const H = 210
-  const pad = { l: 44, r: 12, t: 12, b: 26 }
+  const pad = { ...PAD_X, t: 12, b: 26 }
   const x0 = ms(start)
   const x1 = ms(end)
   const short = x1 - x0 <= SHORT_WINDOW_MS
@@ -109,24 +122,30 @@ export function CyclesChart({
       // контроллер сообщает только завершение; начало = завершение − длительность
       const cycleStart = cycleEnd - c.duration_s * 1000
       if (cycleEnd < x0 || cycleStart > x1) continue
-      const gap = prevEnd === null || Math.abs(cycleStart - prevEnd) > CYCLE_GAP_TOLERANCE_MS
+      const gap = prevEnd === null || Math.abs(cycleStart - prevEnd) >= CYCLE_GAP_TOLERANCE_MS
       // M начинает новый отрезок (разрыв), L продолжает линию от конца предыдущего цикла
       d += `${gap ? 'M' : 'L'}${sx(cycleStart).toFixed(1)},${sy(c.duration_s).toFixed(1)}L${sx(cycleEnd).toFixed(1)},${sy(c.duration_s).toFixed(1)}`
       prevEnd = cycleEnd
     }
     return d
-    // sx и sy зависят только от start, end, ideal и cycles
+    // sx и sy зависят только от start, end, ideal, cycles и ширины
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cycles, start, end, ideal])
+  }, [cycles, start, end, ideal, W])
 
   // на оси Y только значимые уровни: идеал и средние длительности эпизодов («30 с», «40 с»)
   const yTicks = Array.from(new Set([ideal, ...episodes.map((ep) => Math.round(ep.avg_duration_s))])).sort(
     (p, q) => p - q,
   )
-  const xTicks = short ? windowTicks(x0, x1) : hourTicks(x0, x1)
+  const xTicks = short ? windowTicks(x0, x1, W - pad.l - pad.r < NARROW_PLOT ? 3 : 5) : hourTicks(x0, x1)
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={`${label}, идеальный цикл ${ideal} с`}>
+    <svg
+      ref={svgRef}
+      viewBox={`0 0 ${W} ${H}`}
+      className="chart"
+      role="img"
+      aria-label={`${label}, идеальный цикл ${ideal} с`}
+    >
       {episodes.map((ep) => (
         <rect
           key={ep.index}
@@ -170,7 +189,7 @@ export function CyclesChart({
           x={sx(t)}
           y={H - 6}
           // крайние подписи короткого окна выравниваются внутрь, иначе обрезаются краем viewBox
-          textAnchor={short && i === 0 ? 'start' : short && i === xTicks.length - 1 ? 'end' : 'middle'}
+          textAnchor={short && i === 0 ? 'start' : short && i === xTicks.length - 1 ? 'end' : edgeAnchor(sx(t), W)}
           className="tick"
         >
           {short ? timeSec(new Date(t).toISOString()) : time(new Date(t).toISOString())}
@@ -193,6 +212,7 @@ const STATE_CLASS: Record<string, string> = {
  *
  * @param highlight `record_id` интервала, который нужно выделить (остановка на экране 03).
  * @param showTimes подписать время на границах интервалов.
+ * @param aligned поля как у графиков циклов и выпуска — для ленты под ними: время совпадает по вертикали.
  */
 export function StateBar({
   states,
@@ -201,6 +221,7 @@ export function StateBar({
   highlight,
   showTimes = false,
   height = 22,
+  aligned = false,
 }: {
   states: StateRow[]
   start: string
@@ -208,20 +229,25 @@ export function StateBar({
   highlight?: string
   showTimes?: boolean
   height?: number
+  aligned?: boolean
 }) {
   // id штриховки уникален для каждого экземпляра: на странице бывает несколько лент; «:» из useId недопустим в url(#…)
   const pid = useId().replace(/:/g, '')
+  const [svgRef, W] = useChartWidth(FALLBACK_W)
+  const pl = aligned ? PAD_X.l : 0
+  const pr = aligned ? PAD_X.r : 0
   const x0 = ms(start)
   const x1 = ms(end)
-  const sx = (t: number) => ((Math.min(Math.max(t, x0), x1) - x0) / (x1 - x0)) * W
+  const sx = (t: number) => pl + ((Math.min(Math.max(t, x0), x1) - x0) / (x1 - x0)) * (W - pl - pr)
   const visible = states.filter((s) => ms(s.end) > x0 && ms(s.start) < x1)
   const H = height + (showTimes ? 18 : 0)
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="statebar" role="img" aria-label="Ход смены по состояниям">
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="statebar" role="img" aria-label="Ход смены по состояниям">
       <defs>
         <pattern id={`hatch-${pid}`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="6" height="6" fill="#ECEDE8" />
-          <line x1="0" y1="0" x2="0" y2="6" stroke="#9A9D98" strokeWidth="2" />
+          {/* цвета штриховки — токены из CSS (components/charts.css), как у образца в легенде */}
+          <rect width="6" height="6" className="hatch-bg" />
+          <line x1="0" y1="0" x2="0" y2="6" className="hatch-line" strokeWidth="2" />
         </pattern>
       </defs>
       {visible.map((s) => {
@@ -288,8 +314,9 @@ export function StateLegend({ withUnknown }: { withUnknown: boolean }) {
  * Линия включает брак: брак известен только из сводки качества и по циклам не распределяется.
  */
 export function OutputChart({ a }: { a: Analysis }) {
+  const [svgRef, W] = useChartWidth(FALLBACK_W)
   const H = 210
-  const pad = { l: 52, r: 12, t: 12, b: 26 }
+  const pad = { ...PAD_X, t: 12, b: 26 }
   const x0 = ms(a.context.start)
   const x1 = ms(a.context.end)
   const target = a.metrics.target_good
@@ -307,7 +334,7 @@ export function OutputChart({ a }: { a: Analysis }) {
     d += `L${sx(ms(c.end)).toFixed(1)},${sy(acc).toFixed(1)}`
   }
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Накопленный выпуск за смену">
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Накопленный выпуск за смену">
       <line x1={pad.l} x2={pad.l} y1={pad.t} y2={H - pad.b} className="axis" />
       <line x1={pad.l} x2={W - pad.r} y1={H - pad.b} y2={H - pad.b} className="axis" />
       <line x1={pad.l} x2={W - pad.r} y1={sy(target)} y2={sy(target)} className="ideal-line" />
@@ -324,7 +351,7 @@ export function OutputChart({ a }: { a: Analysis }) {
         {int(acc)} шт произведено
       </text>
       {hourTicks(x0, x1).map((t) => (
-        <text key={t} x={sx(t)} y={H - 6} textAnchor="middle" className="tick">
+        <text key={t} x={sx(t)} y={H - 6} textAnchor={edgeAnchor(sx(t), W)} className="tick">
           {time(new Date(t).toISOString())}
         </text>
       ))}

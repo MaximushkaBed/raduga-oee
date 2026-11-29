@@ -102,7 +102,7 @@ test.describe('Объект вне области — «не найден или
 
     // своя смена открывается (R01)
     await page.goto(`/shifts/${ownShift}?source=${SOURCE}`)
-    await expect(page.getByRole('heading', { name: 'Обзор производства' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /^Смена .+ · / })).toBeVisible()
 
     // в списке смен только свой станок: TPA-02 не просачивается и через список
     await page.goto(`/shifts?source=${SOURCE}`)
@@ -131,7 +131,7 @@ test.describe('Объект вне области — «не найден или
     await expect(page.getByRole('alert')).toHaveText(NOT_FOUND_TEXT)
 
     await page.goto(`/shifts/${ownShift}?source=${SOURCE}`)
-    await expect(page.getByRole('heading', { name: 'Обзор производства' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /^Смена .+ · / })).toBeVisible()
   })
 })
 

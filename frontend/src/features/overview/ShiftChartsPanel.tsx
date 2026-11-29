@@ -61,7 +61,7 @@ export function ShiftChartsPanel({
         </>
       )}
       <div className="statebar-wrap">
-        <StateBar states={a.states} start={a.context.start} end={a.context.end} />
+        <StateBar states={a.states} start={a.context.start} end={a.context.end} aligned />
         <StateLegend withUnknown={hasUnknown} />
       </div>
     </div>

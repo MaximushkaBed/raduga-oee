@@ -29,10 +29,13 @@
   font-weight: 550;
 }
 .btn-ghost:hover:not(:disabled) {
-  background: #f0f1ec;
+  background: var(--row-hover);
 }
+/* серая заливка вместо полупрозрачности: бледная лайм-кнопка сливалась с фоном; текст ≥ 4,5:1 */
 .btn:disabled {
-  opacity: 0.5;
+  background: var(--disabled-bg);
+  border-color: transparent;
+  color: var(--disabled-ink);
   cursor: not-allowed;
 }
 .link {

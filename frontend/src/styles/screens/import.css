@@ -14,14 +14,50 @@
 .preview {
   margin-top: 12px;
 }
+/* таблицы пакетов всех источников стоят друг под другом — колонки одной ширины */
+.batches {
+  table-layout: fixed;
+}
+.batches th:nth-child(1),
+.batches th:nth-child(2) {
+  width: 12%;
+}
+.batches th:nth-child(3) {
+  width: 24%;
+}
+.batches th:nth-child(5) {
+  width: 16%;
+}
+.batches td {
+  overflow-wrap: anywhere;
+}
 
 /* Карточка источника (экран 08, features/SourceDetailPage.tsx): группы файлов и исходные строки */
 .file-group {
   border-top: 1px solid var(--divider);
   padding: 10px 0;
 }
+/* свой шеврон вместо системного треугольника: поворачивается при раскрытии */
 .file-group summary {
   cursor: pointer;
+  list-style: none;
+}
+.file-group summary::-webkit-details-marker {
+  display: none;
+}
+.file-group summary::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 10px 2px 2px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.file-group[open] > summary::before {
+  transform: rotate(45deg);
 }
 .file-list {
   margin: 8px 0;

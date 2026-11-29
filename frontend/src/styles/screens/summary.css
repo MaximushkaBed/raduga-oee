@@ -3,7 +3,7 @@
  * Чип роли .role-chip стоит в шапке оболочки (app/Shell.tsx), но появился вместе с этим экраном.
  */
 .role-chip {
-  background: #ecede7;
+  background: var(--surface-hover);
   border-radius: 20px;
   padding: 7px 14px;
   font-weight: 550;
@@ -14,6 +14,9 @@
 }
 .summary-grid .table td {
   padding: 14px 10px;
+}
+.summary-side .attention h3 {
+  font-size: 18px;
 }
 .summary-side .attention {
   border-bottom: 0;

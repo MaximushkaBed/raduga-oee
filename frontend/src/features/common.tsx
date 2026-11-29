@@ -23,8 +23,10 @@ export function ErrorBox({ error, onRetry }: { error: ApiError; onRetry?: () => 
       : error.status === 403
         ? 'Недостаточно прав для этого раздела.'
         : error.message
+  // «нет прав» — не сбой: нейтральная плашка вместо розовой ошибки
+  const tone = error.status === 403 ? 'alert-info' : 'alert-error'
   return (
-    <div className="state-box alert alert-error" role="alert">
+    <div className={`state-box alert ${tone}`} role="alert">
       {text}
       {onRetry && (
         // type="button": ErrorBox бывает внутри формы, и без него «Повторить» отправил бы её
@@ -37,7 +39,7 @@ export function ErrorBox({ error, onRetry }: { error: ApiError; onRetry?: () => 
 }
 
 /** Пустое состояние с заголовком и пояснением, что делать дальше. */
-export function Empty({ title, text }: { title: string; text: string }) {
+export function Empty({ title, text }: { title: string; text: ReactNode }) {
   return (
     <div className="state-box">
       <h2>{title}</h2>

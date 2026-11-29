@@ -3,7 +3,7 @@
  * У неполной смены (нет связи) годные — только по зарегистрированной части (помечены «*»), а выполнение
  * и OEE неизвестны: показать их нулём значило бы выдать догадку за провал смены.
  */
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { makeAnalysis } from '../test/fixtures'
@@ -249,6 +249,17 @@ describe('ShiftsPage: сравнение двух смен (экран 02)', () 
     await user.click(box('S01'))
     expect(box('S03')).toBeEnabled()
     expect(location()).toHaveTextContent('cmp=shift-s02')
+  })
+
+  it('два быстрых клика до перерисовки: первая отметка не теряется', async () => {
+    render()
+    await screen.findByRole('row', { name: /S01/ })
+    // оба клика в одном act: второй обработчик срабатывает раньше, чем адрес после первого дойдёт до экрана
+    act(() => {
+      fireEvent.click(box('S01'))
+      fireEvent.click(box('S02'))
+    })
+    expect(location()).toHaveTextContent('cmp=shift-s01%2Cshift-s02')
   })
 
   it('«Сравнить» открывает панель показателей обеих смен; заголовок столбца ведёт на смену', async () => {

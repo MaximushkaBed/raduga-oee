@@ -186,7 +186,7 @@ export function SourcesPage() {
           <div className="muted small">
             {s.slug} · {s.kind === 'import' ? 'импорт CSV' : s.kind}
           </div>
-          <table className="table compact">
+          <table className="table compact batches">
             <thead>
               <tr>
                 <th>Пакет</th>
@@ -197,6 +197,13 @@ export function SourcesPage() {
               </tr>
             </thead>
             <tbody>
+              {s.batches.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="muted">
+                    Пакетов пока нет
+                  </td>
+                </tr>
+              )}
               {s.batches.map((b) => (
                 <tr key={b.id}>
                   <td className="muted">{b.id.slice(0, 8)}</td>

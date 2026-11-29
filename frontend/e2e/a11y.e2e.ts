@@ -68,7 +68,7 @@ test('графики обзора смены подписаны, полоса э
   const api = await loginAs('anna')
   const s01 = await api.shiftId('S01')
   await page.goto(`/shifts/${s01}?source=${SOURCE}`)
-  await expect(page.getByRole('heading', { name: 'Обзор производства' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: /^Смена .+ · / })).toBeVisible()
 
   await expect(page.getByRole('img', { name: /идеальный цикл 30 с/ })).toBeVisible()
   await expect(page.getByRole('img', { name: 'Ход смены по состояниям' })).toBeVisible()

@@ -1,6 +1,6 @@
 /*
  * Экран 03 — события и разбор остановки (EventsPage, features/events/): очередь эпизодов, фильтры-чипы,
- * свидетельства, сырые записи, блок ИИ и форма решения. Статус needs_review — в screens/events-review.css.
+ * свидетельства, сырые записи, блок ИИ и форма решения.
  */
 .head-kpis {
   display: flex;
@@ -9,6 +9,10 @@
   display: grid;
   padding: 0 26px;
   border-left: 1px solid var(--divider);
+}
+.head-kpis div:first-child {
+  border-left: 0;
+  padding-left: 0;
 }
 .head-kpis span {
   color: var(--muted);
@@ -20,12 +24,19 @@
 }
 .events-layout {
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
+  grid-template-columns: 400px minmax(0, 1fr);
   border-top: 1px solid var(--divider);
+  /* разделитель колонок на всю высоту: очередь липкая и короче разбора, её рамка оборвалась бы */
+  background: linear-gradient(var(--divider), var(--divider)) 399px 0 / 1px 100% no-repeat;
 }
 .queue {
-  border-right: 1px solid var(--divider);
   padding: 18px 18px 18px 0;
+  /* очередь остаётся на экране, пока разбор прокручивается; длинная — листается внутри */
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: 100vh;
+  overflow-y: auto;
 }
 .queue ul {
   list-style: none;
@@ -35,13 +46,14 @@
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
 }
 .chip {
   border: 1px solid var(--divider);
   background: var(--surface);
   border-radius: 20px;
-  padding: 5px 12px;
+  padding: 5px 9px;
+  white-space: nowrap;
   cursor: pointer;
   font-size: 13px;
 }
@@ -60,7 +72,7 @@
   border-left: 3px solid transparent;
 }
 .queue-item:hover {
-  background: #efefe9;
+  background: var(--row-hover);
   text-decoration: none;
 }
 .queue-item.active {
@@ -122,7 +134,7 @@
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: #ecede7;
+  background: var(--surface-hover);
   display: grid;
   place-items: center;
   flex: none;
@@ -156,7 +168,7 @@
   margin: 20px 0;
 }
 .ai-block.error {
-  background: #fbe9e7;
+  background: var(--danger-soft);
 }
 .ai-block p {
   margin: 4px 0 6px;
@@ -177,7 +189,7 @@
 }
 .radios {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   margin: 12px 0;
 }
@@ -314,4 +326,10 @@
   height: 18px;
   margin: 2px 0 0;
   flex: none;
+}
+
+/* Статус needs_review в очереди: после .ring, чтобы перекрыть его рамку */
+.ring-needs_review {
+  border-color: var(--warning);
+  background: var(--warning-soft);
 }

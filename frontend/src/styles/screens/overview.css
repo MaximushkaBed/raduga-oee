@@ -38,7 +38,7 @@
   padding-bottom: 18px;
 }
 .eyebrow {
-  color: #c0852f;
+  color: var(--warning-text);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -49,9 +49,15 @@
   margin: 6px 0;
   line-height: 1.15;
 }
+/* ссылки под карточкой: при переносе встают друг под другом без лесенки */
+.attention-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
 .attention p {
   margin: 0 0 8px;
-  color: #464946;
+  color: var(--ink-soft);
 }
 .losses h3 {
   margin-top: 18px;

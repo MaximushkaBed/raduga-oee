@@ -20,14 +20,14 @@
   flex-wrap: wrap;
 }
 .alert-error {
-  background: #fbe9e7;
-  color: #8f2f29;
+  background: var(--danger-soft);
+  color: var(--danger-ink);
 }
 .alert-warn {
   background: var(--warning-soft);
-  color: #6f4a14;
+  color: var(--warning-ink);
 }
 .alert-ok {
-  background: #edf6dc;
-  color: #39591f;
+  background: var(--ok-soft);
+  color: var(--ok-ink);
 }

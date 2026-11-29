@@ -22,6 +22,10 @@
   padding: 6px 10px;
   font-size: 14px;
 }
+.table .num,
+.table .nowrap {
+  white-space: nowrap;
+}
 .table .num {
   text-align: right;
 }
@@ -29,7 +33,29 @@
   cursor: pointer;
 }
 .table.clickable tbody tr:hover {
-  background: #efefe9;
+  background: var(--row-hover);
+}
+/* флажок выбора строки: label растянут на ячейку, сам флажок крупнее системного */
+.table .pick {
+  width: 1%;
+  padding: 0;
+}
+.table .pick label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.table .pick input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--cobalt);
+  cursor: pointer;
+}
+.table .pick input:disabled {
+  cursor: not-allowed;
 }
 .table .chev {
   width: 30px;

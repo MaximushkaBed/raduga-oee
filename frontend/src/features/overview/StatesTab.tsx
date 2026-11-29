@@ -8,7 +8,7 @@ import { intervalSeconds, stateTitle } from './shiftView'
 export function StatesTab({ a }: { a: Analysis }) {
   return (
     <div className="states-tab">
-      <StateBar states={a.states} start={a.context.start} end={a.context.end} showTimes height={34} />
+      <StateBar states={a.states} start={a.context.start} end={a.context.end} showTimes height={34} aligned />
       <table className="table compact">
         <thead>
           <tr>

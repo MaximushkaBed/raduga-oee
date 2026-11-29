@@ -14,7 +14,7 @@
  * Все разделы, кроме входа и приглашения, требуют сессии (один layout-маршрут с `RequireAuth`).
  * Видимость разделов в меню — по `/capabilities`, но доступ к данным всё равно решает сервер (ADR-0007).
  */
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useSession } from './app/session'
 import { startPath } from './app/landing'
@@ -97,7 +97,14 @@ export default function App() {
           path="*"
           element={
             <Shell crumbs={[]}>
-              <Empty title="Страница не найдена" text="Проверьте адрес или вернитесь к обзору." />
+              <Empty
+                title="Страница не найдена"
+                text={
+                  <>
+                    Проверьте адрес или <Link to="/">вернитесь к обзору</Link>.
+                  </>
+                }
+              />
             </Shell>
           }
         />

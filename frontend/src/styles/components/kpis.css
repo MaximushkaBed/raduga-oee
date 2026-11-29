@@ -4,7 +4,8 @@
  */
 .kpis {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* minmax(0, …): длинное значение не распирает колонку и не выталкивает ряд за экран */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--divider);
   padding: 16px 0;
 }
@@ -21,7 +22,8 @@
   font-weight: 550;
 }
 .kpi-value {
-  font-size: 52px;
+  font-size: clamp(32px, 3.6vw, 52px);
+  white-space: nowrap;
   font-weight: 780;
   line-height: 1.1;
   letter-spacing: -0.02em;

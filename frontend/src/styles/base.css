@@ -53,7 +53,7 @@ button {
   color: var(--stopped);
 }
 .text-warn {
-  color: #a86a1d;
+  color: var(--warning-text);
 }
 .sr-only {
   position: absolute;

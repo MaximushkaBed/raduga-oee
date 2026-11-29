@@ -68,11 +68,11 @@ describe('Shell: меню по разрешениям', () => {
     expect(within(bottomNav()).queryByRole('link', { name: /Помощь/ })).not.toBeInTheDocument()
   })
 
-  it('текущий раздел подсвечен; карточка смены относится к «Обзору», а не к «Сменам»', async () => {
-    renderShell({ route: '/shifts/s1' })
+  it.each(['/shifts/s1', '/shifts/s1/cycles'])('%s — одна смена, подсвечены «Смены», а не «Обзор»', async (route) => {
+    renderShell({ route })
     await ready()
-    expect(within(mainNav()).getByRole('link', { name: 'Обзор' })).toHaveClass('active')
-    expect(within(mainNav()).getByRole('link', { name: 'Смены' })).not.toHaveClass('active')
+    expect(within(mainNav()).getByRole('link', { name: 'Смены' })).toHaveClass('active')
+    expect(within(mainNav()).getByRole('link', { name: 'Обзор' })).not.toHaveClass('active')
   })
 
   it('на списке смен подсвечены «Смены»', async () => {
@@ -145,6 +145,20 @@ describe('Shell: шапка', () => {
     expect(menu).toHaveTextContent('Оператор · станок TPA-01, TPA-02')
     expect(menu).toHaveTextContent('Наблюдатель · вся организация')
     await user.click(avatar)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('меню профиля закрывается по Escape и по клику вне него', async () => {
+    const { user } = renderShell()
+    const avatar = await screen.findByTitle('Руководитель Демо')
+    await user.click(avatar)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    await user.click(avatar)
+    // клик внутри меню его не закрывает, клик по содержимому экрана — закрывает
+    await user.pointer({ keys: '[MouseLeft]', target: screen.getByRole('menu') })
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    await user.click(screen.getByText('Содержимое экрана'))
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 

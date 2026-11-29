@@ -18,7 +18,7 @@ test.describe('Экран 01: обзор смены S01', () => {
     const api = await loginAs('anna')
     const s01 = await api.shiftId('S01')
     await page.goto(`/shifts/${s01}?source=${SOURCE}`)
-    await expect(page.getByRole('heading', { name: 'Обзор производства' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /^Смена .+ · / })).toBeVisible()
 
     const kpi = (label: string | RegExp) => page.locator('.kpi').filter({ hasText: label })
     await expect(kpi('Годные изделия').locator('.kpi-value')).toHaveText(n('1 368'))
@@ -56,6 +56,6 @@ test.describe('Экран 01: обзор смены S01', () => {
 
     // «назад» возвращает в обзор с тем же выбранным эпизодом
     await page.goBack()
-    await expect(page.getByRole('heading', { name: 'Обзор производства' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: /^Смена .+ · / })).toBeVisible()
   })
 })

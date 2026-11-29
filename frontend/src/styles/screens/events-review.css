@@ -1,8 +1,0 @@
-/*
- * Статус эпизода needs_review в очереди событий (screens/events.css). Добавлен последним
- * и остаётся в конце каскада, чтобы порядок правил не поменялся.
- */
-.ring-needs_review {
-  border-color: var(--warning);
-  background: var(--warning-soft);
-}

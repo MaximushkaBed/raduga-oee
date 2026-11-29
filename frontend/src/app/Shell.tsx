@@ -5,12 +5,13 @@
  * (ADR-0007). Недоделанный раздел не прячется и не притворяется рабочим: он показан неактивным
  * с пометкой «скоро» (правило AGENTS.md).
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
 import { DemoRoleSwitch } from './DemoRoleSwitch'
 import { savedDemoOrg } from './demoSession'
+import { useDismiss } from '../shared/useDismiss'
 import {
   IconBell,
   IconCalendar,
@@ -53,13 +54,21 @@ const BOTTOM: NavItem[] = [
 export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: ReactNode }) {
   const { me, org, membership, caps, logout } = useSession()
   const navigate = useNavigate()
-  const location = useLocation()
   const [menu, setMenu] = useState(false)
+  const profile = useRef<HTMLDivElement>(null)
+  useDismiss(profile, menu, () => setMenu(false))
+  const sidebar = useRef<HTMLElement>(null)
+  const { pathname } = useLocation()
+  // на телефоне меню — одна прокручиваемая строка: текущий раздел не должен остаться за краем экрана
+  useEffect(() => {
+    const bar = sidebar.current
+    const active = bar?.querySelector('.nav-item.active')
+    if (!bar || !active || bar.scrollWidth <= bar.clientWidth) return
+    bar.scrollLeft += active.getBoundingClientRect().left - bar.getBoundingClientRect().left - 16
+  }, [pathname, caps])
   const allowed = (item: NavItem) => !item.needs || caps?.permissions[item.needs]?.any
 
   const renderItem = (item: NavItem) => {
-    // «Смены» подсвечены только на списке (`end`), а карточка смены `/shifts/:id` относится к «Обзору»
-    const overviewOfShift = item.to === '/overview' && location.pathname.startsWith('/shifts/')
     return item.soon ? (
       <span key={item.to} className="nav-item disabled" title={item.soon} aria-disabled="true">
         {item.icon}
@@ -67,12 +76,8 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
         <span className="soon">скоро</span>
       </span>
     ) : (
-      <NavLink
-        key={item.to}
-        to={item.to}
-        end={item.to === '/shifts'}
-        className={({ isActive }) => `nav-item${isActive || overviewOfShift ? ' active' : ''}`}
-      >
+      // «Смены» подсвечены и на карточке смены `/shifts/:id`, и на замедлении `/shifts/:id/cycles`
+      <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
         {item.icon}
         <span>{item.label}</span>
       </NavLink>
@@ -89,7 +94,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <aside className="sidebar" ref={sidebar}>
         <div className="brand">
           <IconLogo />
           <span>Радуга</span>
@@ -113,7 +118,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
               </span>
             ))}
           </div>
-          <div className="topbar-right">
+          <div className="topbar-right" ref={profile}>
             {membership?.assignments.length ? (
               <span className="role-chip" title="Ваши роли в организации">
                 {/* одна роль может быть назначена на несколько областей — показываем её один раз */}

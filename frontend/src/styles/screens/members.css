@@ -16,8 +16,9 @@
 .members-table td {
   padding: 14px 10px;
 }
-.row-selected {
-  background: #eef6d2 !important;
+.table.clickable tbody tr.row-selected {
+  /* та же специфичность, что у наведения в components/table.css, но правило позже — выбор не гаснет */
+  background: var(--lime-soft);
 }
 .pill-status {
   display: inline-flex;
@@ -25,7 +26,7 @@
   gap: 8px;
   border-radius: 16px;
   padding: 4px 12px;
-  background: #eef1e4;
+  background: var(--ok-faint);
   font-size: 14px;
 }
 .pill-status i {
@@ -35,13 +36,13 @@
   background: var(--lime-strong);
 }
 .pill-status.disabled {
-  background: #f3e3e1;
+  background: var(--danger-faint);
 }
 .pill-status.disabled i {
   background: var(--stopped);
 }
 .tab.disabled {
-  color: #a3a6a2;
+  color: var(--ink-disabled);
   cursor: not-allowed;
   display: inline-flex;
   gap: 6px;
@@ -85,7 +86,7 @@
   background: var(--surface);
 }
 .field select:disabled {
-  background: #f1f1ed;
+  background: var(--surface-muted);
   color: var(--muted);
 }
 .readonly {
@@ -93,14 +94,14 @@
   align-items: center;
   gap: 10px;
   color: var(--ink);
-  background: #f1f1ed;
+  background: var(--surface-muted);
   border: 1px solid var(--divider);
   border-radius: var(--radius-input);
   padding: 10px 12px;
   font-size: 16px;
 }
-.readonly-input {
-  background: #f1f1ed !important;
+input.readonly-input {
+  background: var(--surface-muted);
 }
 .blocks {
   display: grid;
@@ -136,7 +137,7 @@
 .check input {
   width: 18px;
   height: 18px;
-  accent-color: #6cbf3c;
+  accent-color: var(--live);
 }
 .caps ul {
   list-style: none;

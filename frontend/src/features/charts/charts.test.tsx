@@ -4,7 +4,7 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CyclesChart, OutputChart, StateBar, StateLegend, type CyclesChartProps } from './charts'
 import {
   at,
@@ -46,9 +46,9 @@ function expectFiniteGeometry(container: HTMLElement) {
   }
 }
 
-// геометрия CyclesChart: viewBox 820 × 210, поля слева 44 и справа 12
+// геометрия CyclesChart без ResizeObserver (jsdom): запасной viewBox 820 × 210, поля слева 52 и справа 12
 const W = 820
-const PAD_L = 44
+const PAD_L = 52
 const PAD_R = 12
 const sxShift = (iso: string) =>
   PAD_L + ((new Date(iso).getTime() - new Date(SHIFT_START).getTime()) / (8 * 3_600_000)) * (W - PAD_L - PAD_R)
@@ -120,6 +120,11 @@ describe('CyclesChart: линия циклов', () => {
 
     const broken = [cycle(1, at('08:00:30'), 30), { ...cycle(2, at('08:01:00'), 28.5) }]
     expect(segments(cyclePath(renderCycles({ cycles: broken }).container))).toHaveLength(2)
+  })
+
+  it('ровно 1 с — уже разрыв, как у сервера (`>= CONTIGUITY_TOLERANCE_S`)', () => {
+    const edge = [cycle(1, at('08:00:30'), 30), { ...cycle(2, at('08:01:00'), 29) }]
+    expect(segments(cyclePath(renderCycles({ cycles: edge }).container))).toHaveLength(2)
   })
 
   it('циклы вне окна не рисуются, пересекающие край — прижимаются к оси', () => {
@@ -413,5 +418,56 @@ describe('OutputChart: накопленный выпуск', () => {
     )
     expectFiniteGeometry(container)
     expect(screen.getAllByText('0', { selector: 'text' })).toHaveLength(1)
+  })
+})
+
+describe('Графики: ширина по факту и выравнивание ленты', () => {
+  /** jsdom не знает ни ResizeObserver, ни раскладки: подставляем их, чтобы график «оказался» нужной ширины. */
+  function withWidth(px: number) {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: px } as DOMRect)
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('узкий график: viewBox по фактической ширине (подписи не ужимаются), у короткого окна три подписи', () => {
+    withWidth(360)
+    renderCycles({ start: at('08:43:30'), end: at('09:23:30'), cycles: [] })
+    const svg = screen.getByRole('img')
+    expect(svg).toHaveAttribute('viewBox', '0 0 360 210')
+    const labels = [...svg.querySelectorAll('text.tick')]
+      .map((t) => t.textContent ?? '')
+      .filter((t) => /^\d\d:\d\d:\d\d$/.test(t))
+    expect(labels).toEqual(['08:43:30', '09:03:30', '09:23:30'])
+  })
+
+  it('лента с aligned начинается и кончается на тех же x, что ось графика циклов', () => {
+    const { container } = render(
+      <>
+        <CyclesChart start={SHIFT_START} end={SHIFT_END} cycles={[]} ideal={30} episodes={[]} label="Смена" />
+        <StateBar states={[state('r', 'RUN', SHIFT_START, SHIFT_END)]} start={SHIFT_START} end={SHIFT_END} aligned />
+      </>,
+    )
+    const rect = container.querySelector('svg.statebar rect.st-run')!
+    const x = Number(rect.getAttribute('x'))
+    const right = x + Number(rect.getAttribute('width'))
+    // 1,5 — зазор между интервалами ленты (STATE_GAP)
+    expect(x).toBeCloseTo(PAD_L + 1.5, 5)
+    expect(right).toBeCloseTo(W - PAD_R - 1.5, 5)
+  })
+
+  it('крайняя подпись «16:00» выровнена к правому краю и не обрезается', () => {
+    renderCycles()
+    const last = [...screen.getByRole('img').querySelectorAll('text.tick')].find((t) => t.textContent === '16:00')
+    expect(last).toHaveAttribute('text-anchor', 'end')
   })
 })

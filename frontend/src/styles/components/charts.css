@@ -8,7 +8,7 @@
   display: block;
 }
 .chart .axis {
-  stroke: #b9bcb6;
+  stroke: var(--axis);
 }
 .chart .tick {
   fill: var(--muted);
@@ -19,7 +19,7 @@
   font-weight: 600;
 }
 .chart .ideal-line {
-  stroke: #9a9d98;
+  stroke: var(--ink-faint);
   stroke-dasharray: 4 4;
 }
 .chart .cycle-line {
@@ -55,7 +55,7 @@
   font-size: 12px;
 }
 .st-run {
-  fill: #cfe57b;
+  fill: var(--run);
 }
 .st-stop {
   fill: var(--stopped);
@@ -63,8 +63,15 @@
 .st-break {
   fill: var(--break);
 }
+/* штриховка «нет связи» в <pattern> ленты — те же цвета, что у образца .sw-hatch в легенде */
+.hatch-bg {
+  fill: var(--surface-hover);
+}
+.hatch-line {
+  stroke: var(--ink-faint);
+}
 .st-unknown {
-  stroke: #9a9d98;
+  stroke: var(--ink-faint);
 }
 .statebar rect.hl {
   stroke: var(--ink);

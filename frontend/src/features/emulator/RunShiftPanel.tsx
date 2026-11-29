@@ -26,7 +26,7 @@ export function RunShiftPanel({ r, a, shiftId }: { r: RunInfo; a: Analysis | nul
         <>
           <CyclesChart {...shiftChartProps(a)} />
           <div className="statebar-wrap">
-            <StateBar states={a.states} start={a.context.start} end={a.context.end} />
+            <StateBar states={a.states} start={a.context.start} end={a.context.end} aligned />
             <StateLegend withUnknown={false} />
           </div>
           <div className="footnote">

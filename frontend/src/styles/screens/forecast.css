@@ -55,7 +55,7 @@
   gap: 8px;
 }
 .chips-ro span {
-  background: #ecede7;
+  background: var(--surface-hover);
   border-radius: 16px;
   padding: 6px 12px;
   font-size: 14px;
@@ -78,6 +78,7 @@
 }
 .fc-kpis .kpi-value.mid {
   font-size: 28px;
+  white-space: normal;
 }
 .check-progress {
   display: flex;
@@ -102,9 +103,6 @@
 .row-actions {
   display: flex;
   gap: 14px;
-}
-.what-if {
-  margin-left: 14px;
 }
 .back-btn {
   margin-bottom: 12px;

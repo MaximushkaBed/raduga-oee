@@ -31,14 +31,16 @@ export function OverviewAside({
             {Math.round(a.episodes[0].avg_duration_s)} с вместо {mt.ideal_cycle_s} с на{' '}
             {episodeSitesPhrase(a.episodes.length)} смены, пока станок работал.
           </p>
-          <button type="button" className="link" onClick={() => onSelectEpisode(a.episodes[0].index)}>
-            Разобрать замедления <IconArrow />
-          </button>
-          {mt.complete && (
-            <Link className="link what-if" to={`/scenarios/compare${qs({ source, shift: shiftId })}`}>
-              Что, если убрать замедления? <IconArrow />
-            </Link>
-          )}
+          <div className="attention-links">
+            <button type="button" className="link" onClick={() => onSelectEpisode(a.episodes[0].index)}>
+              Разобрать замедления <IconArrow />
+            </button>
+            {mt.complete && (
+              <Link className="link" to={`/scenarios/compare${qs({ source, shift: shiftId })}`}>
+                Что, если убрать замедления? <IconArrow />
+              </Link>
+            )}
+          </div>
         </div>
       )}
       <LossesPanel losses={mt.losses} />

@@ -1,6 +1,6 @@
 /*
  * Цветовые токены, радиусы и базовый шрифт приложения (:root).
- * Остальные файлы берут цвета только отсюда: так палитру макета можно поправить в одном месте.
+ * Остальные файлы берут цвета только отсюда (исключение — стрелка select в data:-URL, где var() не работает).
  * Состояния станка различаются не только цветом: «нет связи» — штриховка (см. features/charts/charts.tsx).
  */
 :root {
@@ -19,6 +19,56 @@
   --scrap: #ebb5b2;
   --break: #d7d8d3;
   --ok: #4f8a3c;
+
+  /* Текст на светлых и серых фонах: затемнённые варианты акцентов, контраст ≥ 4,5:1 */
+  --ink-soft: #464946;
+  --ink-hover: #000000;
+  --ink-disabled: #a3a6a2;
+  --ink-faint: #9a9d98;
+  --cobalt-ink: #3b46a8;
+  --stopped-ink: #a8403a;
+  --ok-ink: #39591f;
+  --warning-ink: #6f4a14;
+  --warning-text: #a86a1d;
+  --danger-ink: #8f2f29;
+
+  /* Нейтральные подложки: боковая колонка, наведение, чипы, неактивные кнопки */
+  --surface-muted: #f1f1ec;
+  --surface-hover: #ecede7;
+  --row-hover: #efefe9;
+  --chip: #e7e8e2;
+  --disabled-bg: #e4e5df;
+  --disabled-ink: #5a5d5a;
+  --axis: #b9bcb6;
+  --shadow-menu: 0 10px 30px rgba(0, 0, 0, 0.08);
+
+  /* Мягкие фоны статусов */
+  --lime-soft: #eef6d2;
+  --lime-faint: #f4f9df;
+  --ok-soft: #edf6dc;
+  --ok-faint: #eef1e4;
+  --danger-soft: #fbe9e7;
+  --danger-faint: #f3e3e1;
+
+  /* Состояния станка на графиках; --live — идущий прогон эмулятора */
+  --run: #cfe57b;
+  --live: #6cbf3c;
+
+  /* Тёмная панель прогноза (spec/contracts/design_tokens.json: chart_dark, history_mint, forecast_lime) */
+  --dark: #202522;
+  --dark-ink: #e9ece6;
+  --dark-muted: #b9beb6;
+  --dark-legend: #d3d7cf;
+  --dark-line: #3a403c;
+  --dark-grid: #343a36;
+  --dark-plan: #9aa096;
+  --mint: #bfe4da;
+  --mint-soft: #e6f5ee;
+  --forecast-lime: #d5ef66;
+  --forecast-band: rgba(213, 239, 102, 0.18);
+  --forecast-band-strong: rgba(213, 239, 102, 0.3);
+  --forecast-tick: rgba(213, 239, 102, 0.6);
+
   --radius-input: 8px;
   --radius-panel: 12px;
   font-family:
@@ -27,6 +77,7 @@
     system-ui,
     -apple-system,
     sans-serif;
+  /* ТЗ (spec/SPEC.md): основной текст 14–16 px; design_tokens.json body_px 14 — ориентир, не требование */
   font-size: 15px;
   line-height: 1.45;
   color: var(--ink);

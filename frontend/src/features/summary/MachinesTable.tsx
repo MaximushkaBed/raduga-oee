@@ -36,7 +36,7 @@ export function MachinesTable({
         <tbody>
           {rows.map((r) => (
             <tr key={r.shift_id}>
-              <td>
+              <td className="nowrap">
                 <b>{r.machine}</b>
               </td>
               <td>{r.product}</td>
@@ -48,7 +48,7 @@ export function MachinesTable({
               <td className="num">{int(r.target_good)}</td>
               <td className={`num${r.shortfall ? ' text-stop' : ''}`}>{pct(r.fulfillment, 1)}</td>
               <td className="num">{pct(r.oee, 1)}</td>
-              <td>
+              <td className="nowrap">
                 <Link className="link" to={shiftUrl(r.shift_id)}>
                   Открыть смену <IconArrow />
                 </Link>

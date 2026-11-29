@@ -65,7 +65,8 @@ export function SourceDetailPage() {
     <Link key="s" to="/sources">
       Источники
     </Link>,
-    sourceSlug ?? '',
+    // название источника вместо технического slug, как только карточка загружена
+    card.data?.title ?? sourceSlug ?? '',
   ]
   if (card.error || !card.data)
     return <PageState crumbs={crumbs} error={card.error} onRetry={() => void card.reload()} />

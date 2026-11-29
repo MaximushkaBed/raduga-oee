@@ -1,64 +1,64 @@
 /*
  * График прогноза на тёмной панели и его легенда (features/charts/ForecastChart.tsx).
- * Цвета тёмной панели заданы прямо здесь и в screens/scenario-run.css: в tokens.css для них токенов нет.
+ * Цвета тёмной панели — токены --dark-*, --mint и --forecast-* из tokens.css.
  */
 .fchart {
   width: 100%;
   height: auto;
 }
 .fchart .grid {
-  stroke: #343a36;
+  stroke: var(--dark-grid);
 }
 .fchart .tick {
-  fill: #b9beb6;
+  fill: var(--dark-muted);
   font-size: 12px;
 }
 .fchart .plan {
-  stroke: #9aa096;
+  stroke: var(--dark-plan);
   stroke-dasharray: 5 5;
 }
 .fchart .band {
-  fill: rgba(213, 239, 102, 0.18);
+  fill: var(--forecast-band);
   stroke: none;
 }
 .fchart .obs {
   fill: none;
-  stroke: #bfe4da;
+  stroke: var(--mint);
   stroke-width: 2.5;
   stroke-linejoin: round;
 }
 .fchart .obs-dot {
-  fill: #bfe4da;
+  fill: var(--mint);
 }
 .fchart .obs-partial {
   fill: none;
-  stroke: #bfe4da;
+  stroke: var(--mint);
   stroke-width: 2;
   stroke-dasharray: 2 2;
 }
 .fchart .now {
-  stroke: #e9ece6;
+  stroke: var(--dark-ink);
   stroke-dasharray: 3 4;
 }
 .fchart .now-pill {
-  fill: #e6f5ee;
+  fill: var(--mint-soft);
 }
 .fchart .now-text {
-  fill: #202522;
+  fill: var(--dark);
   font-size: 12px;
   font-weight: 600;
 }
 .fchart .range-tick {
-  stroke: rgba(213, 239, 102, 0.6);
+  stroke: var(--forecast-tick);
   stroke-width: 2;
 }
 .fchart .fc-dot {
-  fill: #202522;
-  stroke: #d5ef66;
+  fill: var(--dark);
+  stroke: var(--forecast-lime);
   stroke-width: 2.5;
 }
 .fchart .fc-dot.hl {
-  fill: #d5ef66;
+  fill: var(--forecast-lime);
 }
 .fchart .fact-dot {
   fill: var(--surface);
@@ -68,7 +68,7 @@
   gap: 18px;
   flex-wrap: wrap;
   font-size: 13px;
-  color: #d3d7cf;
+  color: var(--dark-legend);
 }
 .flegend span {
   display: inline-flex;
@@ -81,28 +81,28 @@
   height: 0;
 }
 .lg-obs {
-  border-top: 3px solid #bfe4da;
+  border-top: 3px solid var(--mint);
 }
-.lg-fc {
-  width: 12px !important;
-  height: 12px !important;
+.flegend .lg-fc {
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  border: 2.5px solid #d5ef66;
+  border: 2.5px solid var(--forecast-lime);
 }
-.lg-band {
-  height: 12px !important;
-  background: rgba(213, 239, 102, 0.3);
+.flegend .lg-band {
+  height: 12px;
+  background: var(--forecast-band-strong);
   border-radius: 3px;
 }
-.lg-fact {
-  width: 10px !important;
-  height: 10px !important;
+.flegend .lg-fact {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--surface);
 }
-.lg-partial {
-  width: 12px !important;
-  height: 12px !important;
+.flegend .lg-partial {
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  border: 2px dashed #bfe4da;
+  border: 2px dashed var(--mint);
 }

@@ -65,9 +65,12 @@ export function OverviewPage() {
     <Shell crumbs={['Пластмассы', `Смена ${a.context.shift}`]}>
       <div className="page-head">
         <div>
-          <h1>Обзор производства</h1>
+          {/* экран одной смены: в заголовке — смена и станок, «Обзор производства» — у сводки /overview */}
+          <h1>
+            Смена {a.context.shift} · {a.context.machine}
+          </h1>
           <div className="subtitle">
-            Смена {a.context.shift} · {a.status === 'completed' ? 'завершена' : 'идёт'} · {a.context.product}
+            Обзор смены · {a.status === 'completed' ? 'завершена' : 'идёт'} · {a.context.product}
           </div>
         </div>
         <ShiftPicker

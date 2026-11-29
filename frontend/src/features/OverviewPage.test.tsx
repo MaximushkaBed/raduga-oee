@@ -79,15 +79,16 @@ function renderOverview(route = '/shifts/shift-s01?source=training-01', analysis
   return { user, ...view }
 }
 
-const loaded = () => screen.findByRole('heading', { name: 'Обзор производства' })
+// заголовок экрана одной смены — «Смена S01 · TPA-01»; у неполных смен в фикстурах другие номер и станок
+const loaded = () => screen.findByRole('heading', { level: 1, name: /^Смена S\d+ · / })
 const kpi = (label: string) => screen.getByText(label, { selector: '.kpi-label' }).closest('.kpi') as HTMLElement
 const location = () => screen.getByTestId('location')
 
 describe('OverviewPage: показатели полной смены (D02, D03)', () => {
   it('заголовок, статус и изделие; четыре карточки с числами сервера', async () => {
     renderOverview()
-    await loaded()
-    expect(screen.getByText(/Смена S01 · завершена · Крышка 38 мм/)).toBeInTheDocument()
+    expect(await loaded()).toHaveTextContent('Смена S01 · TPA-01')
+    expect(screen.getByText(/Обзор смены · завершена · Крышка 38 мм/)).toBeInTheDocument()
     expect(kpi('Выполнение задания')).toHaveTextContent(`91,2%План 1 500 шт`)
     expect(kpi('Годные изделия')).toHaveTextContent(`1 368Недовыпуск 132 шт`)
     expect(kpi('OEE')).toHaveTextContent('76%88,9% × 90% × 95%')
@@ -328,7 +329,7 @@ describe('OverviewPage: загрузка, ошибки и опрос', () => {
     const info = screen.getByText('Смена идёт.').closest('[role="status"]')!
     expect(info).toHaveTextContent('Данные на 10:30:15 (Учебный набор)')
     expect(info).toHaveTextContent('доступность 80,0%, производительность 90,0%')
-    expect(screen.getByText(/Смена S01 · идёт/)).toBeInTheDocument()
+    expect(screen.getByText(/Обзор смены · идёт/)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Станок работает. Темп снижается.' })).toBeInTheDocument()
 
     await act(() => vi.advanceTimersByTimeAsync(2000))
@@ -337,7 +338,7 @@ describe('OverviewPage: загрузка, ошибки и опрос', () => {
     expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument()
 
     await act(() => vi.advanceTimersByTimeAsync(2000))
-    await waitFor(() => expect(screen.getByText(/Смена S01 · завершена/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/Обзор смены · завершена/)).toBeInTheDocument())
     const calls = fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`).length
     await act(() => vi.advanceTimersByTimeAsync(10_000))
     expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`)).toHaveLength(calls)

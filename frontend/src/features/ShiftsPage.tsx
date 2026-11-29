@@ -8,7 +8,7 @@
  * - Две смены можно отметить флажками и сравнить (`shifts/selection.ts`, `?cmp=`): отметка — не переход,
  *   клик по строке по-прежнему открывает смену.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
@@ -39,7 +39,17 @@ export function ShiftsPage() {
   // панель сравнения открывается кнопкой; при смене выбора закрывается, чтобы не подписывать старый результат
   const [comparing, setComparing] = useState<string | null>(null)
   const pairKey = selected.join(',')
-  const select = (id: string) => setSearch(withSelection(search, toggleSelection(selected, id)), { replace: true })
+  // последний записанный адрес: при двух быстрых кликах второй видел бы `search` до первого и терял его отметку
+  // (функциональный setSearchParams не спасает — react-router передаёт в него тот же устаревший search)
+  const latest = useRef(search)
+  useEffect(() => {
+    latest.current = search
+  }, [search])
+  const select = (id: string) => {
+    const next = withSelection(latest.current, toggleSelection(parseSelection(latest.current), id))
+    latest.current = next
+    setSearch(next, { replace: true })
+  }
   const openShift = (id: string) => navigate(`/shifts/${id}${qs({ source })}`)
 
   return (
@@ -98,14 +108,17 @@ export function ShiftsPage() {
               {rows.map((s) => (
                 <tr key={s.id} onClick={() => openShift(s.id)}>
                   {/* отметка для сравнения не открывает смену: клик по флажку не всплывает до строки */}
-                  <td onClick={(e) => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Сравнить ${s.external_id} · ${s.machine}`}
-                      checked={selected.includes(s.id)}
-                      disabled={!selected.includes(s.id) && selected.length >= COMPARE_MAX}
-                      onChange={() => select(s.id)}
-                    />
+                  <td className="pick" onClick={(e) => e.stopPropagation()}>
+                    {/* label на всю ячейку — зона клика больше самого флажка */}
+                    <label>
+                      <input
+                        type="checkbox"
+                        aria-label={`Сравнить ${s.external_id} · ${s.machine}`}
+                        checked={selected.includes(s.id)}
+                        disabled={!selected.includes(s.id) && selected.length >= COMPARE_MAX}
+                        onChange={() => select(s.id)}
+                      />
+                    </label>
                   </td>
                   <td>
                     {/* настоящая ссылка — для клавиатуры и «открыть в новой вкладке»; клик обрабатывает строка */}
@@ -113,8 +126,8 @@ export function ShiftsPage() {
                       {s.external_id}
                     </a>
                   </td>
-                  <td>{date(s.date)}</td>
-                  <td>{s.machine}</td>
+                  <td className="nowrap">{date(s.date)}</td>
+                  <td className="nowrap">{s.machine}</td>
                   <td>{s.product}</td>
                   <td className="num">
                     {int(s.good)}

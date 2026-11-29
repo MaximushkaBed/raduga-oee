@@ -5,10 +5,11 @@
  * организации открывается стартовый экран: адрес текущей страницы содержит id смены или события
  * прежней организации, и в новой он дал бы 404.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSession } from './session'
 import { IconChevronDown } from '../shared/icons'
+import { useDismiss } from '../shared/useDismiss'
 
 export function OrgSwitcher() {
   const { me, org, caps, switchOrg } = useSession()
@@ -19,22 +20,7 @@ export function OrgSwitcher() {
   const orgs = me?.organizations ?? []
   const title = caps?.organization.title ?? orgs.find((o) => o.slug === org)?.title ?? 'Производство'
 
-  // закрывать по клику вне списка и по Escape — как обычный выпадающий список
-  useEffect(() => {
-    if (!open) return
-    const onClick = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onClick)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onClick)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
+  useDismiss(root, open, () => setOpen(false))
 
   if (orgs.length <= 1) return <div className="brand-sub">{title}</div>
 

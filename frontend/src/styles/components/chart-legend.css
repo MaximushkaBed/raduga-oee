@@ -21,7 +21,7 @@
   display: inline-block;
 }
 .sw.st-run {
-  background: #cfe57b;
+  background: var(--run);
 }
 .sw.st-stop {
   background: var(--stopped);
@@ -30,5 +30,5 @@
   background: var(--break);
 }
 .sw-hatch {
-  background: repeating-linear-gradient(45deg, #ecede8 0 3px, #9a9d98 3px 5px);
+  background: repeating-linear-gradient(45deg, var(--surface-hover) 0 3px, var(--ink-faint) 3px 5px);
 }

@@ -21,16 +21,16 @@
   padding: 12px 14px;
 }
 .cmp-table .col-a {
-  background: #efefea;
+  background: var(--row-hover);
 }
 .cmp-table .col-b {
-  background: #f4f9df;
+  background: var(--lime-faint);
 }
 .gain {
   display: flex;
   align-items: center;
   gap: 32px;
-  background: #eef6d2;
+  background: var(--lime-soft);
   border-radius: var(--radius-panel);
   padding: 18px 24px;
   margin: 16px 0;

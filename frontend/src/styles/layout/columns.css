@@ -12,5 +12,5 @@
 .side {
   border-left: 1px solid var(--divider);
   padding-left: 24px;
-  background: #f1f1ec;
+  background: var(--surface-muted);
 }
