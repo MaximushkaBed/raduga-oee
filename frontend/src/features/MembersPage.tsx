@@ -14,6 +14,7 @@
  *
  * Здесь только загрузка данных и раскладка; таблицы, панели и правила доступа — в `members/`.
  */
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession } from '../app/session'
@@ -38,6 +39,9 @@ export function MembersPage() {
   const invitations = useAsync(() => api.get<{ data: InvitationRow[] }>(orgUrl(org!, '/invitations')), [org])
   const selectedId = search.get('member')
   const inviting = search.get('invite') === '1'
+  // «участник-ревизия», которую только что сохранили: панель пересоздаётся по ревизии и своё
+  // подтверждение потеряла бы, поэтому оно хранится здесь
+  const [savedKey, setSavedKey] = useState<string | null>(null)
 
   // участник и приглашение — взаимоисключающие панели: открытие одной закрывает другую
   const setParam = (k: string, v: string | null) => setSearch(withMembersParam(search, k, v), { replace: true })
@@ -101,8 +105,13 @@ export function MembersPage() {
             m={selected}
             d={d}
             org={org!}
+            justSaved={savedKey === `${selected.id}-${selected.revision}`}
             onClose={() => setParam('member', null)}
-            onSaved={(next) => members.setData(next)}
+            onSaved={(next, what) => {
+              const saved = next.members.find((x) => x.id === selected.id)
+              setSavedKey(what === 'assignments' && saved ? `${saved.id}-${saved.revision}` : null)
+              members.setData(next)
+            }}
           />
         )}
         {inviting && !selected && (

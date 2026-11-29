@@ -216,10 +216,7 @@ describe('MembersPage: панель доступа участника', () => {
     expect(within(panel()).getByRole('button', { name: 'Сохранить доступ' })).toBeDisabled()
   })
 
-  it.fails('БАГ: после сохранения видно «Доступ сохранён…»', async () => {
-    // БАГ: MemberEditor ставит savedNote и тут же отдаёт ответ наверх; MembersPage пересоздаёт панель
-    // по key `${id}-${revision}`, а сервер после изменения всегда увеличивает revision — новая панель
-    // монтируется с savedNote=false, и подтверждение сохранения не показывается никогда.
+  it('после сохранения видно «Доступ сохранён…», хотя панель пересоздана на новой ревизии', async () => {
     const saved = withMember(makeMembersData(), { ...OPERATOR_MEMBER, revision: 4 })
     const { user } = renderMembers('?member=m-operator', {
       routes: { [`PUT ${ORG}/members/m-operator/assignments`]: reply(saved) },
@@ -227,7 +224,10 @@ describe('MembersPage: панель доступа участника', () => {
     await loaded()
     await user.click(within(panel()).getByRole('checkbox', { name: 'TPA-02' }))
     await user.click(within(panel()).getByRole('button', { name: 'Сохранить доступ' }))
-    expect(await within(panel()).findByText(/Доступ сохранён/, {}, { timeout: 300 })).toBeInTheDocument()
+    expect(await within(panel()).findByText(/Доступ сохранён/)).toBeInTheDocument()
+    // новая правка — снова «не сохранены»
+    await user.click(within(panel()).getByRole('checkbox', { name: 'TPA-02' }))
+    expect(panel()).toHaveTextContent('Изменения не сохранены')
   })
 
   it('смена участка отмечает все его станки и сохраняется участком', async () => {

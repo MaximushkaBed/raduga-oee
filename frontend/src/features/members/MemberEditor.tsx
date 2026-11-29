@@ -2,7 +2,7 @@
  * Боковая панель доступа участника экрана 17: назначения, журнал, сохранение (`PUT /members/{id}/assignments`)
  * и блокировка (`POST /members/{id}/disable|enable`).
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api, ApiError, orgUrl } from '../../shared/api'
 import { IconUser } from '../../shared/icons'
 import { AccessHistory } from './AccessHistory'
@@ -12,7 +12,8 @@ import type { Block, Member, MembersData } from './types'
 
 /**
  * Монтируется заново на каждую ревизию участника (`key`), поэтому после сохранения начальное состояние —
- * уже сохранённое. Изменения считаются по нормализованному виду назначений (`blocksChanged`), а не по блокам.
+ * уже сохранённое. По той же причине подтверждение «Доступ сохранён» не может жить в состоянии панели
+ * (новая панель монтируется без него): его держит страница и передаёт `justSaved` для этой ревизии. Изменения считаются по нормализованному виду назначений (`blocksChanged`), а не по блокам.
  * `expected_revision` защищает от одновременной правки доступа двумя людьми (сервер ответит 409).
  */
 export function MemberEditor({
@@ -21,18 +22,21 @@ export function MemberEditor({
   org,
   onClose,
   onSaved,
+  justSaved = false,
 }: {
   m: Member
   d: MembersData
   org: string
   onClose: () => void
-  onSaved: (d: MembersData) => void
+  /** `assignments` — сохранены назначения (а не статус): только тогда показываем «Доступ сохранён». */
+  onSaved: (d: MembersData, what: 'assignments' | 'status') => void
+  /** Эта ревизия участника — результат только что сделанного сохранения доступа. */
+  justSaved?: boolean
 }) {
   const initial = useMemo(() => m.assignments.map((a) => toBlock(a, d.catalog)), [m, d.catalog])
   const [blocks, setBlocks] = useState<Block[]>(initial)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [savedNote, setSavedNote] = useState(false)
   const canAssign = assignable(d.roles, d.abilities)
   // уже назначенные роли, которые текущий пользователь менять не вправе
   const lockedRoles = lockedRolesOf(m.assignments, canAssign)
@@ -40,8 +44,6 @@ export function MemberEditor({
   // свои назначения меняет только владелец (ADR-0007): иначе администратор выдал бы себе производственную роль
   const ownLocked = m.is_self && !d.abilities.manage_ownership
   const readOnly = !d.abilities.assign_basic || ownLocked
-
-  useEffect(() => setSavedNote(false), [blocks])
 
   async function save() {
     setSaving(true)
@@ -51,8 +53,7 @@ export function MemberEditor({
         assignments: toPayload(blocks, d.catalog, d.roles),
         expected_revision: m.revision,
       })
-      setSavedNote(true)
-      onSaved(next)
+      onSaved(next, 'assignments')
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Не удалось сохранить доступ.')
     } finally {
@@ -66,6 +67,7 @@ export function MemberEditor({
     try {
       onSaved(
         await api.post<MembersData>(orgUrl(org, `/members/${m.id}/${m.status === 'active' ? 'disable' : 'enable'}`)),
+        'status',
       )
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Не удалось изменить статус.')
@@ -134,7 +136,7 @@ export function MemberEditor({
       <div className="muted small">
         {dirty
           ? 'Изменения не сохранены'
-          : savedNote
+          : justSaved
             ? 'Доступ сохранён. Участник увидит изменения при следующем запросе.'
             : ' '}
       </div>
