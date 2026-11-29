@@ -1,7 +1,7 @@
-"""Маршруты моделирования: прогоны эмулятора ТПА, поток событий станка и сценарии на 21 день.
+"""Маршруты моделирования: прогоны эмулятора ТПА и сценарии на 21 день.
 
 Эмулятор и виртуальные часы — ADR-0008, ADR-0009; сценарии и прогоны по сценарию — ADR-0010.
-Логика — в app/emulator.py, app/streaming.py и app/scenarios.py; здесь только транспорт и права.
+Логика — в emulator.py и scenarios.py; здесь только транспорт и права.
 """
 
 from __future__ import annotations
@@ -20,8 +20,6 @@ from app.db.session import get_db
 from app.shifts import queries as shift_queries
 from app.simulation import emulator, scenarios
 from app.simulation import runs as run_queries
-from app.sources import queries as source_queries
-from app.sources import streaming
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -91,33 +89,6 @@ def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_cont
             409, {"code": "version_conflict", "message": "Прогон изменился. Повторите команду."}
         ) from None
     return run_queries.run_dict(db, ctx, db.get(SimulationRun, run_id))
-
-
-class StreamIn(BaseModel):
-    """Пачка событий потока: {"type": ..., "row": {...}} в формате строк CSV."""
-
-    events: list[dict]
-
-
-@router.post("/organizations/{org_slug}/streams/{source}/events")
-def stream_events(source: str, body: StreamIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Приём потока событий станка (формат строк CSV + state_change/shift_end). Право sources.import на станок."""
-    src = source_queries.get_source(db, ctx, source)
-    if src.kind != "stream":
-        raise HTTPException(409, {"code": "source_not_stream", "message": "Этот источник не принимает поток событий."})
-    # Право проверяется для каждого события до приёма: пачка не принимается частично.
-    for ev in body.events:
-        machine_ext = (ev.get("row") or {}).get("machine_id")
-        ctx.require("sources.import", machine_ext)
-    try:
-        stats = streaming.ingest_events(db, ctx.org, src, body.events)
-        db.commit()
-    except streaming.StreamError as e:
-        db.rollback()
-        raise HTTPException(
-            422, {"code": "event_rejected", "message": "Событие отклонено.", "details": e.as_dict()}
-        ) from None
-    return stats
 
 
 # =====================================================================================================

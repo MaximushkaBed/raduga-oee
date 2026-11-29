@@ -1,0 +1,95 @@
+"""Приём от двух внешних отправителей и восстановление потока после перерыва связи."""
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from app.db import session as db
+from app.db.models.sources import RawRecord
+
+ORG = "/api/v1/organizations/raduga-demo"
+STREAM = f"{ORG}/streams/stream-01/events"
+
+
+def event(shift, kind, **fields):
+    return {"type": kind, "row": {"machine_id": "TPA-02", "shift_id": shift, **fields}}
+
+
+def start(shift):
+    return event(
+        shift,
+        "shift",
+        product="Крышка",
+        start="2026-11-10T08:00:00+05:00",
+        end="2026-11-10T16:00:00+05:00",
+        planned_seconds=28800,
+        ideal_cycle_s=24,
+        active_cavities=4,
+        target_good=3600,
+    )
+
+
+def test_concurrent_gateways_receive_durable_receipts(as_user):
+    shift = uuid4().hex
+    clients = [as_user("sergey"), as_user("sergey")]
+    clients[0].post(STREAM, json={"events": [start(shift)]}).raise_for_status()
+    gate = Barrier(2)
+    common = event(shift, "message", record_id="shared", time="2026-11-10T08:03:00+05:00", message="Общий сигнал")
+
+    def publish(index):
+        distinct = event(shift, "message", record_id=str(index), time="2026-11-10T08:04:00+05:00", message="Замер")
+        gate.wait(timeout=10)
+        response = clients[index].post(STREAM, json={"events": [common, distinct]})
+        response.raise_for_status()
+        return response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        receipts = list(workers.map(publish, range(2)))
+    assert sorted((r["accepted"], r["duplicate"]) for r in receipts) == [(1, 1), (2, 0)]
+    with db.session_factory()() as session:
+        seqs = session.scalars(select(RawRecord.seq).where(RawRecord.record_key.like(f"TPA-02|{shift}|%"))).all()
+        assert len(seqs) == len(set(seqs)) == 3
+
+
+def test_late_delivery_and_batch_rollback(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    state = event(shift, "state_change", record_id="s1", start="2026-11-10T08:05:00+05:00", state="RUN")
+    client.post(STREAM, json={"events": [start(shift), state]}).raise_for_status()
+    cycle = event(shift, "cycle", cycle_no=1, end="2026-11-10T08:03:00+05:00", duration_s=24, produced=4)
+    # Переход назад отклоняет всю пачку, включая валидный цикл перед ним.
+    late_state = event(shift, "state_change", record_id="s0", start="2026-11-10T08:01:00+05:00", state="STOP")
+    bad = client.post(STREAM, json={"events": [cycle, late_state]})
+    assert bad.status_code == 422
+    assert bad.json()["error"]["details"] == {"event": 1, "code": "state_out_of_order", "field": "start"}
+    finish = event(shift, "shift_end", end="2026-11-10T16:00:00+05:00")
+    client.post(STREAM, json={"events": [finish]}).raise_for_status()
+    # После восстановления связи старый цикл сохраняет время станка. Потеря квитанции допускает повтор.
+    for accepted in (1, 0):
+        response = client.post(STREAM, json={"events": [cycle]})
+        response.raise_for_status()
+        assert response.json() == {"accepted": accepted, "duplicate": 1 - accepted}
+    records = client.get(f"{ORG}/sources/stream-01/records", params={"schema": "cycles", "shift": shift})
+    records.raise_for_status()
+    assert [r["payload"]["end"] for r in records.json()["data"]] == [cycle["row"]["end"]]
+    refused = client.post(STREAM, json={"events": [late_state]})
+    assert refused.status_code == 422 and refused.json()["error"]["details"]["code"] == "shift_closed"
+
+
+def test_invalid_input_is_rejected_before_ack(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    for message in ({"type": "cycle", "row": "invalid"}, {"type": "message", "row": {"machine_id": ["TPA-02"]}}):
+        response = client.post(STREAM, json={"events": [message]})
+        assert response.status_code == 422 and response.json()["error"]["code"] == "validation_error"
+    oversized = client.post(STREAM, json={"events": [start(shift)] * 501})
+    assert oversized.status_code == 422
+    bad = event(shift, "message", record_id="r" * 65, time="2026-11-10T08:01:00+05:00", message="Сигнал")
+    rejected = client.post(STREAM, json={"events": [start(shift), bad]})
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["details"] == {"event": 1, "code": "value_too_long", "field": "record_id"}
+    retry = client.post(STREAM, json={"events": [start(shift)]})
+    retry.raise_for_status()
+    assert retry.json() == {"accepted": 1, "duplicate": 0}

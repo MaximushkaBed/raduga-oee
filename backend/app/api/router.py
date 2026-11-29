@@ -11,6 +11,7 @@ from app.investigations.routes import router as investigations_router
 from app.shifts.routes import router as shifts_router
 from app.simulation.routes import router as simulation_router
 from app.sources.routes import router as sources_router
+from app.sources.stream_routes import router as streams_router
 
 router = APIRouter()
 
@@ -19,7 +20,8 @@ for _domain_router in (
     shifts_router,  # смены, разбор смены, эпизоды, сводка руководителя
     investigations_router,  # остановки, анализ ИИ, решения мастера, наблюдения
     sources_router,  # источники, исходные записи, импорт
-    simulation_router,  # прогоны эмулятора, поток событий, сценарии
+    streams_router,  # приём событий от внешнего оборудования
+    simulation_router,  # прогоны эмулятора и сценарии
     forecasts_router,  # прогнозы прогонов по сценарию
     demo_router,  # учебный вход мастером/администратором, только DEMO_MODE=on
 ):

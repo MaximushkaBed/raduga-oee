@@ -66,6 +66,17 @@ class StreamError(Exception):
 
 def _parse(etype: str, row: dict[str, str], index: int) -> dict:
     """Типизирует строку события; для типов из CSV — теми же проверками, что и импорт файла."""
+    # Эти значения входят в ключ или в ограниченное поле ORM. Ошибка формы принадлежит событию в пачке.
+    for field in ("machine_id", "shift_id", "record_id", "product"):
+        value = row.get(field)
+        if value is None:
+            continue
+        if not value.strip():
+            raise StreamError(index, "required", field)
+        if len(value.strip()) > (128 if field == "product" else 64):
+            raise StreamError(index, "value_too_long", field)
+    if any("\x00" in key or "\x00" in value for key, value in row.items()):
+        raise StreamError(index, "nul_byte")
     if etype in ("shift", "planned_break", "cycle", "message", "note", "quality"):
         an = parser.Analysis()
         parsed = parser.parse_row(STREAM_TYPES[etype], row, an, "stream", index)
@@ -115,7 +126,7 @@ def _close_open_state(db: Session, org_id: str, source_id: str, shift_id: str, a
     )
     if open_state is None:
         return
-    if at < open_state.start:
+    if at <= open_state.start:
         raise StreamError(index, "state_out_of_order", "start")
     open_state.end = at
     db.flush()
@@ -197,6 +208,17 @@ def ingest_events(
             # Переход ровно в момент конца смены не имеет длительности внутри неё — отклоняется.
             if not (shift.start <= p["start"] < shift.end):
                 raise StreamError(i, "outside_shift_window", "start")
+            # Повтор старого перехода уже распознан по исходному ключу. Новое состояние закрытую смену не открывает.
+            closed_key = "|".join((p["machine_id"], p["shift_id"]))
+            closed = db.scalar(
+                select(RawRecord.id).where(
+                    RawRecord.source_id == source.id,
+                    RawRecord.schema == "shift_end",
+                    RawRecord.record_key == closed_key,
+                )
+            )
+            if closed:
+                raise StreamError(i, "shift_closed", "shift_id")
             _close_open_state(db, org.id, source.id, shift.id, p["start"], i)
             db.add(
                 StateObservation(
@@ -229,6 +251,8 @@ def ingest_events(
         elif etype == "quality":
             db.add(QualitySummary(shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]))
         elif etype == "shift_end":
+            if not shift.start < p["end"] <= shift.end:
+                raise StreamError(i, "outside_shift_window", "end")
             _close_open_state(db, org.id, source.id, shift.id, p["end"], i)
 
         # seq — сквозной порядок принятых событий источника; он же номер «строки» потока.

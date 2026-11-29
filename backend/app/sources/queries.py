@@ -17,12 +17,13 @@ from app.db.models.simulation import SimulationRun
 from app.db.models.sources import DataSource
 
 
-def get_source(db: Session, ctx: OrgContext, slug: str) -> DataSource:
+def get_source(db: Session, ctx: OrgContext, slug: str, *, for_update: bool = False) -> DataSource:
     """Источник данных организации по slug; чужой или несуществующий — 404.
 
     Сам источник — метаданные: доступ к содержимому проверяется дальше по станку каждой смены или записи.
     """
-    src = db.scalar(select(DataSource).where(DataSource.organization_id == ctx.org.id, DataSource.slug == slug))
+    query = select(DataSource).where(DataSource.organization_id == ctx.org.id, DataSource.slug == slug)
+    src = db.scalar(query.with_for_update() if for_update else query)
     if src is None:
         raise not_found("Источник не найден.")
     return src
