@@ -5,7 +5,9 @@
  * в систему или поднимать Compose ради разработки интерфейса не нужно. Бинарники лежат в
  * node_modules, данные — в `.local/postgres/` в корне репозитория (в git не попадают).
  *
- *   npm run stand            PostgreSQL → миграции → учебные данные (один раз) → uvicorn :8000
+ *   npm run stand            PostgreSQL → миграции → учебные данные (один раз) → API :8000 и два
+ *                            фоновых процесса, как в compose.yaml: разбор остановок (очередь оценок
+ *                            в PostgreSQL) и виртуальные часы симуляции (ADR-0015)
  *   npm run stand -- --db    только PostgreSQL: для `uv run pytest` (TEST_DATABASE_URL печатается)
  *
  * Сайт отдаётся из frontend/dist (`npm run build`), при разработке — `npm run dev` на :5173.
@@ -14,7 +16,7 @@
  * включён (DEMO_MODE=on), если в окружении не задано иное.
  */
 import EmbeddedPostgres from 'embedded-postgres'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,6 +35,27 @@ const API_PORT = process.env.STAND_API_PORT ?? '8000'
 const DB = 'raduga'
 const TEST_DB = 'raduga_test'
 const dbOnly = process.argv.includes('--db')
+
+/**
+ * Если прошлый стенд закрыли жёстко (закрыли окно терминала), на Windows его дочерние процессы живут
+ * дальше: PostgreSQL держит данные и порт, и новый запуск упал бы. Останавливаем такой кластер штатно.
+ */
+function stopLeftoverCluster() {
+  if (!existsSync(join(DATA, 'postmaster.pid'))) return
+  const platform = { win32: 'windows', darwin: 'darwin', linux: 'linux' }[process.platform]
+  const pgCtl = join(
+    REPO,
+    'frontend',
+    'node_modules',
+    '@embedded-postgres',
+    `${platform}-${process.arch}`,
+    'native',
+    'bin',
+    'pg_ctl',
+  )
+  const r = spawnSync(pgCtl, ['stop', '-D', DATA, '-m', 'fast'], { stdio: 'ignore' })
+  if (r.status === 0) console.log('[stand] остановлен PostgreSQL от прошлого запуска')
+}
 
 function credentials() {
   if (existsSync(CREDENTIALS)) return JSON.parse(readFileSync(CREDENTIALS, 'utf8'))
@@ -66,12 +89,19 @@ async function main() {
     autoRehydrateSymlinks: true,
     onLog: () => {},
   })
+  if (!fresh) stopLeftoverCluster()
   if (fresh) {
     console.log(`[stand] первый запуск: создаю кластер PostgreSQL в ${DATA}`)
     await pg.initialise()
   }
   await pg.start()
+  /** Процессы бэкенда; при остановке стенда гасим их до базы, чтобы они не писали в закрытую базу. */
+  const children = []
+  let stopping = false
   const stop = async () => {
+    if (stopping) return
+    stopping = true
+    for (const ch of children) ch.kill()
     await pg.stop().catch(() => undefined)
     process.exit(0)
   }
@@ -96,13 +126,21 @@ async function main() {
     await run('учебные данные и импорт CSV', ['-m', 'app.demo.seed', 'demo', '--import-fixtures'], env)
     writeFileSync(SEEDED, new Date().toISOString())
   }
+  const processes = [
+    ['API и сайт', ['-m', 'uvicorn', 'app.main:app', '--port', API_PORT]],
+    ['разбор остановок', ['-m', 'app.investigations.worker']],
+    ['виртуальные часы', ['-m', 'app.simulation.runner']],
+  ]
+  for (const [title, args] of processes) {
+    const ch = spawn(PYTHON, args, { cwd: BACKEND, env, stdio: 'inherit' })
+    // любой упавший процесс останавливает весь стенд: полуживой стенд хуже понятной ошибки
+    ch.on('exit', (code) => {
+      if (!stopping) console.error(`[stand] процесс «${title}» завершился (код ${code}) — останавливаю стенд`)
+      void stop()
+    })
+    children.push(ch)
+  }
   console.log(`[stand] API и сайт: http://localhost:${API_PORT}`)
-  const api = spawn(PYTHON, ['-m', 'uvicorn', 'app.main:app', '--port', API_PORT], {
-    cwd: BACKEND,
-    env,
-    stdio: 'inherit',
-  })
-  api.on('exit', stop)
 }
 
 main().catch(async (err) => {
