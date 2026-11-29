@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Подтягивает актуальную версию проекта из GitHub и обновляет то, что от неё зависит.
 
@@ -9,7 +9,7 @@
          Если ветки разошлись (у нас есть свои незапушенные коммиты) или локальные
          правки мешают обновлению — ничего не трогаем, а пишем, что сделать вручную.
       3. После обновления по списку изменённых файлов:
-           backend/requirements.txt  -> pip install
+           backend/uv.lock, pyproject -> uv sync --locked --inexact (uv стоит в backend/.venv)
            backend/migrations/**     -> alembic upgrade head
            frontend/package-lock.json-> npm ci
            frontend/**               -> npm run build (сайт отдаётся из frontend/dist)
@@ -92,8 +92,12 @@ try {
 
     $python = Join-Path $Repo 'backend\.venv\Scripts\python.exe'
     $steps = @()
-    if ($changed -match '^backend/requirements\.txt$' -and (Test-Path $python)) {
-        & $python -m pip install -q -r (Join-Path $Repo 'backend\requirements.txt'); $steps += 'pip install'
+    # Зависимости сервера фиксирует backend/uv.lock (requirements.txt больше нет). --inexact: не удалять
+    # пакеты вне lock-файла — в том числе сам uv, установленный в это окружение.
+    $uv = Join-Path $Repo 'backend\.venv\Scripts\uv.exe'
+    if ($changed -match '^backend/(uv\.lock|pyproject\.toml)$' -and (Test-Path $uv)) {
+        Push-Location (Join-Path $Repo 'backend')
+        try { & $uv sync --locked --inexact --quiet; $steps += 'uv sync' } finally { Pop-Location }
     }
     if ($changed -match '^backend/migrations/' -and (Test-Path $python)) {
         Push-Location (Join-Path $Repo 'backend')

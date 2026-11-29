@@ -7,7 +7,8 @@
 - Новые эндпоинты вызывают функции из `services.py` и не дублируют расчёты.
 - Не выдавать заглушку за работающую функцию: недоделанный раздел отключён в меню с пометкой «скоро».
 - Секреты только в `.env`, его не коммитить. Демо-пароль — `DEMO_PASSWORD`.
-- После изменений запускать `cd backend && .venv/Scripts/python -m pytest -q` и `cd frontend && npm run build`.
+- После изменений запускать `cd backend && .venv/Scripts/python -m pytest -q` и `cd frontend && npm test && npm run build`; перед сдачей — ещё `npm run test:e2e` (Playwright на отдельной копии базы, демо-базу не трогает).
+- Фронтенд: страница `features/XxxPage.tsx` — загрузка и раскладка; её части и чистая логика — в `features/<экран>/`; HTTP только через `shared/api.ts`, живые обновления только через `shared/usePolling.ts` (ADR-0014); цвета — переменные из `styles/tokens.css`.
 - Схема БД меняется только миграцией Alembic: `alembic revision --autogenerate -m "..."`.
 - Стиль кода: Python — `cd backend && .venv/Scripts/ruff format app tests && .venv/Scripts/ruff check app tests`; фронтенд — `cd frontend && npm run format && npm run lint`.
 - Комментарии — на русском и объясняют «почему», а не пересказывают код: у модуля — docstring о назначении и границах, у публичной функции — что делает и какие правила предметной области соблюдает, внутри — только неочевидные решения (ссылка на ADR или пункт ТЗ, если есть).
