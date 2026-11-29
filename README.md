@@ -9,7 +9,7 @@
 
 ## База и устройство сервиса
 
-PostgreSQL 16 хранит первичные наблюдения станка и решения мастера. При подтверждении импорта строки и их производные записываются в одной транзакции. Составные внешние ключи проверяют организацию и источник, а блокировка источника упорядочивает одновременные импорты. SQLAlchemy 2 описывает таблицы и связи в Python. Alembic переводит уже заполненную базу между версиями. SQLite поддерживается для локальной разработки. [Физическая схема, поля, индексы и связи](docs/architecture/database.md) · [ORM-модели](backend/app/db/models/) · [Обновление, откат и восстановление](docs/architecture/database-migrations.md)
+PostgreSQL 16 хранит первичные наблюдения станка и решения мастера. При подтверждении импорта строки и их производные записываются в одной транзакции. Составные внешние ключи проверяют организацию и источник, а блокировка источника упорядочивает одновременные импорты. SQLAlchemy 2 описывает таблицы и связи в Python. Alembic переводит уже заполненную базу между версиями. Разработка, тесты и стенд используют PostgreSQL 16. [Физическая схема, поля, индексы и связи](docs/architecture/database.md) · [ORM-модели](backend/app/db/models/) · [Обновление, откат и восстановление](docs/architecture/database-migrations.md)
 
 FastAPI собирает HTTP-контракт предметных модулей, расчёты смены доступны и из API, и из эмулятора. Compose запускает PostgreSQL, затем Alembic, затем сервер с собранным React-интерфейсом. Сервер пишет события запросов в stdout в формате JSON. В ответе и логе один и тот же `X-Request-ID`. Redis и Celery запланированы для доставки фоновых задач, их целевые гарантии описаны в [спецификации](specs/backend/jobs-interface.md).
 
@@ -24,7 +24,9 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 
 Откройте [интерфейс](http://localhost:8000) или [Swagger UI](http://localhost:8000/api/docs). При повторном импорте одинаковых строк число новых записей равно нулю.
 
-Для локальной разработки нужны Python 3.13, uv и Node.js 22. Из `backend/` выполните `uv sync --locked`, `uv run alembic upgrade head`, `uv run python -m app.demo.seed demo --import-fixtures` и `uv run uvicorn app.main:app --port 8000`. В отдельном терминале из `frontend/` выполните `npm ci` и `npm run dev`. Vite перенаправляет запросы к API на порт 8000.
+Для локальной разработки нужны Python 3.13, uv и Node.js 22. Чтобы запустить API из IDE, поднимите базу командой `docker compose -f compose.yaml -f compose.dev.yaml up -d --wait db`. Она откроет PostgreSQL на `127.0.0.1:55432`. Укажите в корневом `.env` адрес `DATABASE_URL=postgresql+psycopg://raduga:<пароль>@127.0.0.1:55432/raduga`. Используйте тот же пароль, что в `POSTGRES_PASSWORD`, и закодируйте спецсимволы для URL.
+
+Из `backend/` выполните `uv sync --locked`, `uv run alembic upgrade head`, `uv run python -m app.demo.seed demo --import-fixtures` и `uv run uvicorn app.main:app --port 8000`. В отдельном терминале из `frontend/` выполните `npm ci` и `npm run dev`. Vite перенаправляет запросы к API на порт 8000.
 
 ## Каталоги
 
@@ -110,12 +112,16 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 
 ## Тесты
 
+Создайте отдельную базу один раз на локальном PostgreSQL из раздела «Запуск». Задайте `TEST_DATABASE_URL` в окружении терминала, из которого запускаете pytest. Пример для PowerShell:
+
 ```powershell
+docker compose exec db createdb -U raduga raduga_test
+$env:TEST_DATABASE_URL = "postgresql+psycopg://raduga:<пароль>@127.0.0.1:55432/raduga_test"
 cd backend
 uv run python -m pytest -q
 ```
 
-CI запускает тесты на SQLite и PostgreSQL 16, сверяет ORM с миграциями и каталогом, проверяет откат заполненной базы. Набор покрывает следующие сценарии.
+CI запускает тесты на PostgreSQL 16, сверяет ORM с миграциями и каталогом, проверяет откат заполненной базы. Набор покрывает следующие сценарии.
 
 - контрольные числа всех 10 смен против `spec/contracts/expected_metrics.json`;
 - S01: потери 200/160/72/432 и 4 эпизода по 60 циклов;

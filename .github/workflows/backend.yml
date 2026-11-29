@@ -38,8 +38,6 @@ jobs:
           uv sync --locked --no-install-project
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - run: ruff check app tests tools migrations/env.py && ruff format --check app tests tools migrations/env.py
-      - name: Проверка SQLite
-        run: python -m pytest -q
       - name: Модели, миграции и приёмка на PostgreSQL
         env:
           DATABASE_URL: postgresql+psycopg://postgres:ci-local@127.0.0.1:${{ job.services.postgres.ports[5432] }}/raduga_test

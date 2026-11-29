@@ -83,8 +83,6 @@ def test_concurrent_decision_writers(as_user, decision_url, same_key):
 def test_revoked_access_while_replay_waits_for_event(app_, decision_url, change, status):
     """Пока повтор ждёт блокировку, мастер может выйти или утратить право подтверждения причины."""
     engine = database.engine()
-    if engine.dialect.name != "postgresql":
-        pytest.skip("Ожидание строчной блокировки наблюдаем через PostgreSQL")
     client, url, version = decision_url
     event_id = url.rsplit("/", 1)[-1]
     options = {

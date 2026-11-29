@@ -4,7 +4,7 @@ import importlib
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import make_url, select
 
 from app.core import config
 from app.db import session as dbmod
@@ -57,11 +57,26 @@ def test_admin_cannot_grant_themselves_a_production_role(as_user):
 
 
 def test_empty_values_in_env_fall_back_to_defaults(monkeypatch):
-    """Находка 9: строка DATABASE_URL= из .env.example ломала первый запуск."""
+    """Находка 9: строка DATABASE_URL= из .env.example ломала первый запуск.
+
+    Пустой адрес не считается адресом: берётся PostgreSQL из переменных Compose, пароль не искажается.
+    """
     monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setenv("AI_EFFORT", "")
+    compose = {"PGHOST": "db", "PGPORT": "5432", "PGUSER": "raduga", "PGPASSWORD": "p@ss:w/rd", "PGDATABASE": "oee"}
+    for key, value in compose.items():
+        monkeypatch.setenv(key, value)
     s = importlib.reload(config).get_settings()
-    assert s.database_url.startswith("sqlite:///") and s.ai_effort == "low"
+    url = make_url(s.database_url)
+    assert (url.get_backend_name(), url.host, url.port, url.username, url.password, url.database) == (
+        "postgresql",
+        "db",
+        5432,
+        "raduga",
+        "p@ss:w/rd",
+        "oee",
+    )
+    assert s.ai_effort == "low"
 
 
 def test_stale_running_assessment_is_interrupted_and_can_be_retried(as_user):

@@ -1,6 +1,5 @@
 """Сверка ограничений, которые Alembic autogenerate не сравнивает полностью."""
 
-import pytest
 from sqlalchemy import CheckConstraint, inspect, text
 
 from app.db import session as db
@@ -21,8 +20,6 @@ def test_stop_state_scope_is_deferred():
 def test_check_definitions_match_postgres_catalog():
     """Сравнить разобранные PostgreSQL выражения CHECK из миграций и SQLAlchemy."""
     engine = db.engine()
-    if engine.dialect.name != "postgresql":
-        pytest.skip("Сверка разобранных выражений выполняется PostgreSQL")
     read_checks = text("""
         SELECT conname, pg_get_expr(conbin, conrelid)
           FROM pg_constraint

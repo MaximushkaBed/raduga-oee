@@ -7,7 +7,7 @@
 - Новые эндпоинты вызывают операции своего предметного модуля и не дублируют расчёты.
 - Не выдавать заглушку за работающую функцию: недоделанный раздел отключён в меню с пометкой «скоро».
 - Секреты только в `.env`, его не коммитить. Демо-пароль — `DEMO_PASSWORD`.
-- После изменений запускать `cd backend && .venv/Scripts/python -m pytest -q` и `cd frontend && npm run build`.
+- После изменений запускать тесты на отдельной PostgreSQL 16 с `TEST_DATABASE_URL` по инструкции в README: `cd backend && uv run python -m pytest -q` и `cd frontend && npm run build`.
 - Схема БД меняется только миграцией Alembic: `alembic revision --autogenerate -m "..."`.
 - Стиль кода: Python — `cd backend && .venv/Scripts/ruff format app tests && .venv/Scripts/ruff check app tests`; фронтенд — `cd frontend && npm run format && npm run lint`.
 - Комментарии — на русском и объясняют «почему», а не пересказывают код: у модуля — docstring о назначении и границах, у публичной функции — что делает и какие правила предметной области соблюдает, внутри — только неочевидные решения (ссылка на ADR или пункт ТЗ, если есть).

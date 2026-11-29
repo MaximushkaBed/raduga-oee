@@ -21,29 +21,8 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def run_sqlite_migrations(connection) -> None:
-    """Пересоздать таблицы SQLite атомарно и проверить все ссылки до фиксации."""
-    # SQLite позволяет менять режим FK лишь вне транзакции. BEGIN IMMEDIATE исключает
-    # конкурирующую запись, пока Alembic переносит строки в новую версию таблицы.
-    connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
-    connection.commit()
-    try:
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
-        context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True)
-        context.run_migrations()
-        if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
-            raise RuntimeError("Миграция нарушает внешние ключи SQLite")
-        connection.commit()
-    finally:
-        connection.rollback()
-        connection.exec_driver_sql("PRAGMA foreign_keys=ON")
-
-
 def run_migrations_online() -> None:
     with engine().connect() as connection:
-        if connection.dialect.name == "sqlite":
-            run_sqlite_migrations(connection)
-            return
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()

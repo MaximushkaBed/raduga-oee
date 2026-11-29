@@ -6,9 +6,8 @@
 с SQLSTATE 23505. Второй commit запускается только после того, как pg_blocking_pids подтвердил, что
 он ждёт строку data_sources, удерживаемую первым. Никаких «подождать полсекунды и надеяться».
 
-На SQLite (тестовый путь по умолчанию) конкурентные сценарии пропускаются: SQLite игнорирует
-FOR UPDATE и сериализует запись блокировкой всего файла. Проверки области станков через API и
-устаревшей identity map выполняются на обоих диалектах.
+Сценарии работают в общей БД прогона, поэтому каждый заводит свой источник и сверяет только его
+факты: другие тесты могли уже записать строки в те же таблицы.
 """
 
 import json
@@ -30,8 +29,6 @@ from app.db.models.sources import DataSource, ImportBatch, RawRecord
 from app.sources import ingestion, parser
 
 FIX = Path(__file__).resolve().parents[2] / "spec" / "data" / "participant"
-POSTGRES = os.environ["DATABASE_URL"].startswith("postgresql")
-only_postgres = pytest.mark.skipif(not POSTGRES, reason="строчные блокировки проверяются только на PostgreSQL")
 # Верхняя граница ожиданий: при регрессии тест падает с понятной ошибкой, а не висит.
 WAIT_SECONDS = 30
 
@@ -220,7 +217,6 @@ def _race(monkeypatch, org_id: str, first_batch: str, second_batch: str):
     return holder, waiter
 
 
-@only_postgres
 def test_same_batch_twice_returns_first_report(races, monkeypatch):
     """Двойное «Принять»: второй вызов с устаревшим пакетом в identity map возвращает отчёт первого."""
     source_id, _ = _new_source(races["org_id"])
@@ -241,7 +237,6 @@ def test_same_batch_twice_returns_first_report(races, monkeypatch):
     assert {f["filename"]: f["sha256"] for f in first.report["files"]} == manifest
 
 
-@only_postgres
 def test_other_batch_with_same_facts_gets_own_report(races, monkeypatch):
     """Два предпросмотра показали «720 новых»; окончательные счётчики определяет транзакция commit."""
     source_id, _ = _new_source(races["org_id"])
@@ -264,7 +259,6 @@ def test_other_batch_with_same_facts_gets_own_report(races, monkeypatch):
     assert replay.replayed and replay.report == second.report
 
 
-@only_postgres
 def test_conflicting_batch_is_rejected_without_partial_writes(races, monkeypatch):
     """Тот же ключ цикла с иным выпуском после конкурентного commit — отказ с координатами, без записи."""
     source_id, _ = _new_source(races["org_id"])
@@ -284,7 +278,6 @@ def test_conflicting_batch_is_rejected_without_partial_writes(races, monkeypatch
     assert set(facts["raw"]) == {first_id}
 
 
-@only_postgres
 def test_other_source_is_not_blocked(races, monkeypatch):
     """Импорт другого источника блокирует свою строку data_source и завершается, пока первый удержан."""
     org_id = races["org_id"]
@@ -367,9 +360,13 @@ def test_scope_covers_every_row_and_replays(races, as_user, monkeypatch):
     assert _facts(source_id)["cycles"] == 720 + 898
 
     # Неизвестный пакет и пакет другой организации неразличимы: одинаковый 404.
+    # Нулевой UUID uuid4 не выдаёт; отсутствие всё равно проверяем, а не предполагаем.
+    missing_id = str(uuid.UUID(int=0))
     with dbmod.session_factory()() as s:
+        assert s.get(ImportBatch, missing_id) is None
         foreign = s.scalar(select(ImportBatch.id).join(Organization).where(Organization.slug == "org-b").limit(1))
-    missing = full.post(f"{org_url}/imports/{uuid.uuid4()}/commit")
+    assert foreign is not None
+    missing = full.post(f"{org_url}/imports/{missing_id}/commit")
     other_org = full.post(f"{org_url}/imports/{foreign}/commit")
     assert missing.status_code == other_org.status_code == 404
 
@@ -378,26 +375,3 @@ def test_scope_covers_every_row_and_replays(races, as_user, monkeypatch):
         return {k: v for k, v in response.json().items() if k != "request_id"}
 
     assert without_request_id(missing) == without_request_id(other_org)
-
-
-@pytest.mark.skipif(POSTGRES, reason="Локальная SQLite сериализует писателей до чтения статуса")
-def test_local_sqlite_replays_concurrent_commit(races):
-    from concurrent.futures import ThreadPoolExecutor
-
-    source, _ = _new_source(races["org_id"])
-    batch = _preview(races["org_id"], source, _s01())
-    ready = threading.Barrier(2, timeout=WAIT_SECONDS)
-
-    def accept():
-        with dbmod.session_factory()() as session:
-            org = session.get(Organization, races["org_id"])
-            stale_batch = session.get(ImportBatch, batch)
-            assert stale_batch.status == "preview"
-            ready.wait()
-            return ingestion.commit_import(session, org, batch)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = [future.result(timeout=WAIT_SECONDS) for future in [pool.submit(accept), pool.submit(accept)]]
-    assert first.report == second.report
-    assert {first.replayed, second.replayed} == {False, True}
-    assert _facts(source)["cycles"] == 720

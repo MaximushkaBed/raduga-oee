@@ -1,6 +1,5 @@
 """Отзыв доступа во время ожидания источника должен распространяться и на повторы импорта."""
 
-import pytest
 from sqlalchemy import select, update
 
 from app.db import session as db
@@ -10,8 +9,6 @@ from app.sources import ingestion
 
 
 def test_revoked_membership_cannot_read_saved_report(as_user, monkeypatch):
-    if db.engine().dialect.name != "postgresql":
-        pytest.skip("Для изменения членства в отдельной транзакции используется PostgreSQL")
     client = as_user("sergey")
     with db.session_factory()() as session:
         org = session.scalar(select(Organization).where(Organization.slug == "raduga-demo"))

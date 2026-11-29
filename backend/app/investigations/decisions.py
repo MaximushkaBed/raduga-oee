@@ -18,7 +18,6 @@ from app.accounts.auth import OrgContext
 from app.core.errors import _version_conflict, not_found
 from app.core.timezone import iso
 from app.db.models.investigations import CauseAssessment, MasterDecision, StopEvent
-from app.db.session import begin_sqlite_write
 from app.investigations.assessments import CATEGORY_TITLES, latest_assessment
 from app.investigations.decision_queries import current_decision, latest_decisions, needs_review
 from app.investigations.evidence import evidence_hash
@@ -86,7 +85,6 @@ def save_decision(
 ) -> dict:
     """Сериализует команды одной остановки и возвращает ревизию команды и текущую сводку смены."""
     ctx.require("decisions.confirm", event.shift.machine.external_id)
-    begin_sqlite_write(db)
     locked_id = db.scalar(
         select(StopEvent.id).where(StopEvent.id == event.id, StopEvent.organization_id == ctx.org.id).with_for_update()
     )

@@ -32,7 +32,6 @@ from app.db.models.equipment import Machine
 from app.db.models.investigations import MasterNote, StopEvent
 from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
-from app.db.session import begin_sqlite_write
 from app.db.types import utcnow
 from app.sources import parser
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
@@ -43,8 +42,7 @@ REQUIRED_FOR_NEW_SHIFT = ("states", "quality", "cycles")
 ORDER = ["shifts", "states", "planned_breaks", "cycles", "messages", "notes", "quality"]
 # Сколько ошибок отдать в тексте ImportError_: полный список уже есть в отчёте preview.
 MAX_REPORTED_ERRORS = 50
-# Размер порции ключей в IN-запросе к raw_records: укладывается в лимит параметров SQLite (999)
-# и позволяет PostgreSQL искать по уникальному индексу (organization_id, source_id, schema, record_key).
+# Делим большие пакеты на порции для поиска по уникальному индексу raw_records.
 KEY_LOOKUP_CHUNK = 500
 
 
@@ -267,7 +265,6 @@ def _lock_source_and_batch(db: Session, org: Organization, batch_id: str) -> tup
     зафиксированным конкурентом. populate_existing нужен потому, что ImportBatch и DataSource могли
     быть загружены этой сессией раньше (до захвата) и остаться в identity map с прежним статусом.
     """
-    begin_sqlite_write(db)
     # Идентификатор источника читается колонкой, а не объектом: identity map здесь не участвует.
     source_id = db.scalar(
         select(ImportBatch.source_id).where(ImportBatch.id == batch_id, ImportBatch.organization_id == org.id)
@@ -361,9 +358,7 @@ def commit_import(
         # означает запись в источник в обход протокола. Ответ — отклонение пакета (409), а не 500;
         # повторный commit перечитает принятые факты и классифицирует их заново.
         db.rollback()
-        pg_code = getattr(exc.orig, "sqlstate", None)
-        sqlite_code = getattr(exc.orig, "sqlite_errorname", None)
-        if pg_code != "23505" and sqlite_code not in {"SQLITE_CONSTRAINT_UNIQUE", "SQLITE_CONSTRAINT_PRIMARYKEY"}:
+        if getattr(exc.orig, "sqlstate", None) != "23505":
             raise
         error = {"filename": None, "row": None, "field": None, "code": "concurrent_write_conflict"}
         raise ImportError_(json.dumps({"errors": [error]}, ensure_ascii=False)) from exc
