@@ -73,12 +73,13 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, stored: str) -> bool:
     """Проверка пароля по сохранённому хешу; повреждённая запись даёт False, а не исключение."""
     try:
-        _, rounds, salt, digest = stored.split("$")
-    except ValueError:
+        scheme, rounds, salt, digest = stored.split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds)).hex()
+        return hmac.compare_digest(candidate, digest)
+    except (ValueError, OverflowError, TypeError):
         return False
-    candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds)).hex()
-    # сравнение за постоянное время: по задержке ответа нельзя подобрать хеш
-    return hmac.compare_digest(candidate, digest)
 
 
 def token_digest(token: str) -> str:

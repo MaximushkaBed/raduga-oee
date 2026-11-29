@@ -209,3 +209,42 @@ def test_owner_grants_privileged_with_separate_scopes(app_, as_user):
         json={"assignments": [target[0], target[0]], "expected_revision": mem["revision"] + 1},
     )
     assert dup.status_code == 422
+
+
+def test_two_edits_to_the_same_revision_apply_once(app_, as_user):
+    """Два администратора открыли одну ревизию. Победитель меняет роль и оставляет одну запись аудита."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    clients = [as_user("sergey"), as_user("alexey")]
+    _, username = _join(app_, _invite(clients[0], OPERATOR_TPA01)["token"])
+    member = _member(clients[0], username)
+    gate = Barrier(2)
+
+    def change(index):
+        gate.wait(timeout=5)
+        return clients[index].put(
+            f"{ORG}/members/{member['id']}/assignments",
+            json={
+                "expected_revision": member["revision"],
+                "assignments": [{"role": ["viewer", "analyst"][index], "scope_type": "organization"}],
+            },
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(change, (0, 1)))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert next(r for r in responses if r.status_code == 409).json()["error"]["code"] == "version_conflict"
+    assert _member(clients[0], username)["revision"] == member["revision"] + 1
+    audit = clients[0].get(f"{ORG}/members/{member['id']}/audit").json()["data"]
+    assert [entry["action"] for entry in audit].count("assignments_changed") == 1
+
+
+def test_registration_username_uses_latin_characters(app_, as_user):
+    inv = _invite(as_user("alexey"), OPERATOR_TPA01)
+    response = TestClient(app_).post(
+        "/api/v1/invitations/accept-new",
+        json={"token": inv["token"], "username": "оператор", "display_name": "Оператор", "password": "test-pass"},
+    )
+    assert response.status_code == 422 and response.json()["error"]["code"] == "invalid_username"
+    assert TestClient(app_).get("/api/v1/invitations/lookup", params={"token": inv["token"]}).status_code == 200

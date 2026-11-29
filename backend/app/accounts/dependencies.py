@@ -58,3 +58,14 @@ def refresh_org_context(request: Request, db: Session, org_slug: str) -> OrgCont
     """После ожидания блокировки заново проверяет cookie, членство и область прав по текущим записям БД."""
     db.expire_all()
     return org_context(org_slug, current_user(request, db), db)
+
+
+def access_management_context(
+    org_slug: str, request: Request, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+) -> OrgContext:
+    """Изменения доступа одной организации проходят по очереди, с повторной проверкой прав автора."""
+    # Два владельца могут одновременно снимать права у разных участников. Блокировка участника
+    # защитила бы его ревизию, но не общее требование оставить хотя бы одного активного владельца.
+    # FOR NO KEY UPDATE совместим с проверкой внешних ключей при принятии приглашения.
+    db.scalar(select(Organization.id).where(Organization.id == ctx.org.id).with_for_update(key_share=True))
+    return refresh_org_context(request, db, org_slug)

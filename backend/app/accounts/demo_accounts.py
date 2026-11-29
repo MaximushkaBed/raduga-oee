@@ -171,7 +171,7 @@ def resolve_account(db: Session, role: str) -> User:
     Не создаёт ни организацию, ни учётки: их заводит только seed-команда (app.demo.seed).
     """
     account = ROLE_SWITCH_ACCOUNTS[role]
-    org = db.scalar(select(Organization).where(Organization.slug == ROLE_SWITCH_ORG))
+    org = db.scalar(select(Organization).where(Organization.slug == ROLE_SWITCH_ORG).with_for_update(key_share=True))
     user = db.scalar(select(User).where(User.username == account.username))
     if org is None or user is None:
         raise RoleSwitchUnavailable(
