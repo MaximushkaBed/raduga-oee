@@ -85,6 +85,8 @@ class ShiftIn:
 
     awaiting_shift_end: bool = False  # внешний поток ещё не подтвердил закрытие смены
 
+    cycles_loaded: bool = True  # облегчённые выборки для прогноза и решения мастера пропускают циклы
+
     @property
     def is_open(self) -> bool:
         """Смена ещё идёт: есть незакрытое состояние или виртуальные часы не дошли до её конца."""
@@ -206,13 +208,14 @@ def compute(shift: ShiftIn) -> dict:
     rejected = summary.rejected if summary else None
     good = (summary.produced - summary.rejected) if summary else None
 
+    cycles_produced = sum(c.produced for c in shift.cycles) if shift.cycles_loaded else None
     reasons: list[str] = []
     live = None
     if shift.is_open:
         reasons.append("shift_open")
         if shift.awaiting_shift_end and shift.horizon >= shift.end:
             reasons.append("missing_shift_end")
-        live = _live(shift, secs, per_unit, elapsed, unrecorded)
+        live = _live(shift, secs, per_unit, elapsed, unrecorded, cycles_produced)
     elif abs(elapsed - t_plan) > 1e-6:
         reasons.append("planned_time_mismatch")
         coverage = None
@@ -226,9 +229,8 @@ def compute(shift: ShiftIn) -> dict:
         reasons.append("quality_partial_scope")
     complete = not reasons
 
-    cycles_produced = sum(c.produced for c in shift.cycles)
     diagnostics: list[str] = []
-    if summary is not None and shift.cycles and cycles_produced != summary.produced:
+    if summary is not None and cycles_produced is not None and cycles_produced != summary.produced:
         diagnostics.append("cycles_quality_mismatch")
     if summary is not None and summary.rejected > summary.produced:
         diagnostics.append("rejected_exceeds_produced")
@@ -293,13 +295,14 @@ def compute(shift: ShiftIn) -> dict:
     }
 
 
-def _live(shift: ShiftIn, secs: dict[str, float], per_unit: float, elapsed: float, unrecorded: float) -> dict:
+def _live(
+    shift: ShiftIn, secs: dict[str, float], per_unit: float, elapsed: float, unrecorded: float, produced: int | None
+) -> dict:
     """Показатели идущей смены на границе известного: только прошедшая часть, без будущего и без брака.
 
     Брака нет, потому что сводка ОТК приходит в конце смены; выпуск — по уже завершённым циклам.
     """
     horizon = shift.horizon
-    produced = sum(c.produced for c in shift.cycles)
     current = next((st for st in shift.states if st.end is None), None)
     run_s = secs["RUN"]
     return {
@@ -310,8 +313,8 @@ def _live(shift: ShiftIn, secs: dict[str, float], per_unit: float, elapsed: floa
         "coverage": _ratio(secs["RUN"] + secs["STOP"], elapsed),
         "produced_cycles": produced,
         "availability": _ratio(run_s, elapsed),
-        "performance": _ratio(produced * per_unit, run_s) if run_s > 0 else None,
-        "pace_units_per_hour": _ratio(produced * 3600, run_s) if run_s > 0 else None,
+        "performance": _ratio(produced * per_unit, run_s) if produced is not None and run_s > 0 else None,
+        "pace_units_per_hour": _ratio(produced * 3600, run_s) if produced is not None and run_s > 0 else None,
         "current_state": current.state if current else None,
         "current_state_since": current.start if current else None,
         "progress": _ratio(elapsed, shift.planned_seconds),

@@ -22,6 +22,12 @@ def without_slowdowns(shift: ShiftIn, target_cycle_s: float | None = None) -> di
         raise ComparisonUnavailable(
             "incomplete_shift", "Смена с неполными данными: расчёт «без замедлений» не выполняется."
         )
+    # ОТК уже может подтвердить итог, пока шлюз догружает циклы. Сравнивать выпуск
+    # по всей смене с вариантом, построенным по части циклов, в этот момент нельзя.
+    if calc["produced"] and calc["cycles_produced"] != calc["produced"]:
+        raise ComparisonUnavailable(
+            "cycles_quality_mismatch", "Выпуск по циклам расходится со сводкой ОТК. Проверьте полноту поставки."
+        )
     episodes = slowdown_episodes(shift)
     ideal, cavities = shift.ideal_cycle_s, shift.active_cavities
     target = float(target_cycle_s) if target_cycle_s is not None else ideal
@@ -33,7 +39,7 @@ def without_slowdowns(shift: ShiftIn, target_cycle_s: float | None = None) -> di
     if not (ideal <= target <= slow_avg):
         raise ComparisonUnavailable("invalid_condition", f"Целевой цикл должен быть от {ideal:g} до {slow_avg:g} с.")
     # Эпизод уже содержит выпуск и средний цикл. Номера циклов могут иметь пропуски.
-    produced_outside = sum(cycle.produced for cycle in shift.cycles) - sum(ep["produced"] for ep in episodes)
+    produced_outside = calc["produced"] - sum(ep["produced"] for ep in episodes)
     if not calc["produced"]:
         raise ComparisonUnavailable("unknown_reject_rate", "В сводке ОТК нет выпуска для расчёта доли брака.")
     produced_new = produced_outside + slow_time_s / (target / cavities)

@@ -131,6 +131,7 @@ def shift_input(db: Session, shift: Shift, with_cycles: bool = True) -> metrics.
         breaks=[metrics.Interval(b.start, b.end) for b in breaks],
         quality=metrics.QualityIn(quality.scope, quality.produced, quality.rejected) if quality else None,
         cycles=cycles,
+        cycles_loaded=with_cycles,
         as_of=horizon,
         awaiting_shift_end=awaiting_shift_end,
     )

@@ -78,3 +78,78 @@ def test_external_shift_coverage_and_decision_minutes(as_user):
 def test_shift_history_cutoff_requires_timezone(as_user):
     response = as_user("sergey").get(f"{ORG}/shifts", params={"source": "training-01", "until": "2026-11-10T09:00"})
     assert response.status_code == 422 and "query.until" in response.json()["error"]["details"]["fields"]
+
+
+def test_late_facts_after_shift_end_reach_comparison_and_investigation(as_user):
+    client = as_user("sergey")
+    external_id = uuid4().hex
+    source = "stream-01"
+    begin = "2026-11-11T08:00:00+05:00"
+    restart = "2026-11-11T08:00:30+05:00"
+    end = "2026-11-11T08:02:00+05:00"
+
+    def publish(*events):
+        rows = [
+            {"type": kind, "row": {"machine_id": "TPA-01", "shift_id": external_id, **fields}}
+            for kind, fields in events
+        ]
+        response = client.post(f"{ORG}/streams/{source}/events", json={"events": rows})
+        response.raise_for_status()
+        return response.json()
+
+    publish(
+        (
+            "shift",
+            dict(
+                product="Корпус",
+                start=begin,
+                end=end,
+                planned_seconds=120,
+                ideal_cycle_s=30,
+                active_cavities=1,
+                target_good=4,
+            ),
+        ),
+        ("state_change", dict(record_id="stop", start=begin, state="STOP")),
+        ("state_change", dict(record_id="run", start=restart, state="RUN")),
+        ("shift_end", dict(end=end)),
+    )
+    shifts = client.get(f"{ORG}/shifts", params={"source": source}).json()["data"]
+    shift_id = next(s["id"] for s in shifts if s["external_id"] == external_id)
+    analysis_url = f"{ORG}/shifts/{shift_id}/analysis"
+    analysis = client.get(analysis_url).json()
+    assert analysis["metrics"]["incomplete_reasons"] == ["quality_missing"]
+    [stop] = analysis["events"]
+    event_url = f"{ORG}/events/{stop['id']}"
+    client.put(event_url + "/decision", json={"expected_version": 0, "category": "other"}).raise_for_status()
+
+    def compare():
+        return client.post(f"{ORG}/scenario-comparisons", json={"shift_id": shift_id})
+
+    publish(("quality", dict(scope="whole_shift", produced=2, rejected=0)))
+    mt = client.get(analysis_url).json()["metrics"]
+    assert mt["complete"] and mt["good"] == 2 and mt["oee"] == 0.5
+    assert mt["cycles_produced"] == 0 and "cycles_quality_mismatch" in mt["diagnostics"]
+    assert compare().json()["error"]["code"] == "cycles_quality_mismatch"
+
+    publish(("cycle", dict(cycle_no=1, end="2026-11-11T08:01:30+05:00", duration_s=60, produced=1)))
+    partial = compare()
+    assert partial.status_code == 422 and partial.json()["error"]["code"] == "cycles_quality_mismatch"
+
+    # Позднее сообщение относится к уже разобранной остановке по времени станка.
+    last = ("cycle", dict(cycle_no=2, end=end, duration_s=30, produced=1))
+    alarm = ("message", dict(record_id="alarm", time=begin, message="Сбой привода"))
+    assert publish(last, alarm) == {"accepted": 2, "duplicate": 0}
+    assert publish(last, alarm) == {"accepted": 0, "duplicate": 2}
+    result = compare()
+    result.raise_for_status()
+    assert result.json()["scenario"]["good"] == 3 and result.json()["delta_good"] == 1
+    mt = client.get(analysis_url).json()["metrics"]
+    assert mt["cycles_produced"] == mt["good"] == 2 and mt["oee"] == 0.5
+    assert "cycles_quality_mismatch" not in mt["diagnostics"]
+    card = client.get(event_url).json()
+    assert [r["record_id"] for r in card["evidence"]] == ["alarm"]
+    assert card["review_status"] == "needs_review" and card["decision"]["revision"] == 1
+    overview = client.get(f"{ORG}/overview", params={"source": source, "date": "2026-11-11"}).json()
+    row = next(r for r in overview["machines"] if r["shift_id"] == shift_id)
+    assert (row["good"], row["oee"], row["stop_seconds"], row["pending_events"]) == (2, 0.5, 30, 1)
