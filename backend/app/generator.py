@@ -16,12 +16,16 @@ GENERATOR_VERSION = "gen-v1"
 TZ = timezone(timedelta(hours=5))  # Asia/Almaty, UTC+05:00 без перехода на летнее время
 
 CAUSE_TEXTS = {
-    "failure": [("Зафиксировано падение давления в контуре", "Устранили течь, после проверки запустились."),
-                ("Сработала защита гидронасоса", "Заменили датчик давления, запустились.")],
+    "failure": [
+        ("Зафиксировано падение давления в контуре", "Устранили течь, после проверки запустились."),
+        ("Сработала защита гидронасоса", "Заменили датчик давления, запустились."),
+    ],
     "changeover": [("Выбран режим настройки", "Поставили другую форму, проверили первый отлив.")],
     "material_wait": [("Нижний уровень в бункере", "Гранулу подвезли только к концу остановки.")],
-    "other": [("Цикл остановлен с панели", "Пересчитывали тару по просьбе ОТК."),
-              ("Автоматический цикл прерван", "Вернулись к работе. Подробностей в журнале нет.")],
+    "other": [
+        ("Цикл остановлен с панели", "Пересчитывали тару по просьбе ОТК."),
+        ("Автоматический цикл прерван", "Вернулись к работе. Подробностей в журнале нет."),
+    ],
 }
 
 
@@ -50,7 +54,9 @@ def _iso(dt: datetime) -> str:
     return dt.isoformat(timespec="milliseconds") if dt.microsecond else dt.isoformat(timespec="seconds")
 
 
-def _place(rng: random.Random, busy: list[tuple[float, float]], length: float, lo: float, hi: float) -> tuple[float, float] | None:
+def _place(
+    rng: random.Random, busy: list[tuple[float, float]], length: float, lo: float, hi: float
+) -> tuple[float, float] | None:
     for _ in range(60):
         s = rng.uniform(lo, hi - length)
         e = s + length
@@ -67,13 +73,24 @@ def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str
     days = spec["duration_days"]
     mult = 1.0 + (eff["cycle_multiplier_end"] - 1.0) * (plan.index / (days - 1) if days > 1 else 1.0)
     sid = plan.shift_id
-    rows: dict[str, list[dict]] = {k: [] for k in ("shifts", "states", "cycles", "messages", "notes", "quality", "planned_breaks")}
+    rows: dict[str, list[dict]] = {
+        k: [] for k in ("shifts", "states", "cycles", "messages", "notes", "quality", "planned_breaks")
+    }
 
     planned_seconds = (dur_min - sch["break_minutes"]) * 60
-    rows["shifts"].append({
-        "machine_id": machine_id, "shift_id": sid, "product": product, "start": _iso(plan.start), "end": _iso(plan.end),
-        "planned_seconds": str(planned_seconds), "ideal_cycle_s": f"{ideal:g}", "active_cavities": str(cav), "target_good": str(base["target_good"]),
-    })
+    rows["shifts"].append(
+        {
+            "machine_id": machine_id,
+            "shift_id": sid,
+            "product": product,
+            "start": _iso(plan.start),
+            "end": _iso(plan.end),
+            "planned_seconds": str(planned_seconds),
+            "ideal_cycle_s": f"{ideal:g}",
+            "active_cavities": str(cav),
+            "target_good": str(base["target_good"]),
+        }
+    )
 
     # интервалы в минутах от начала смены: перерыв, остановки, пропуск связи
     busy: list[tuple[float, float]] = []
@@ -82,7 +99,14 @@ def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str
         b = (float(sch["break_offset_minutes"]), float(sch["break_offset_minutes"] + sch["break_minutes"]))
         busy.append(b)
         intervals.append((*b, "BREAK", None))
-        rows["planned_breaks"].append({"machine_id": machine_id, "shift_id": sid, "start": _iso(plan.start + timedelta(minutes=b[0])), "end": _iso(plan.start + timedelta(minutes=b[1]))})
+        rows["planned_breaks"].append(
+            {
+                "machine_id": machine_id,
+                "shift_id": sid,
+                "start": _iso(plan.start + timedelta(minutes=b[0])),
+                "end": _iso(plan.start + timedelta(minutes=b[1])),
+            }
+        )
     causes = []
     for _ in range(rng.choice([1, 1, 2])):
         causes.append(rng.choices(["failure", "changeover", "other"], weights=[35, 35, 30])[0])
@@ -144,7 +168,16 @@ def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str
             rid = f"{sid}-B"
         else:
             rid = f"{sid}-G"
-        rows["states"].append({"machine_id": machine_id, "shift_id": sid, "record_id": rid, "start": _iso(seg_start), "end": _iso(seg_end), "state": kind})
+        rows["states"].append(
+            {
+                "machine_id": machine_id,
+                "shift_id": sid,
+                "record_id": rid,
+                "start": _iso(seg_start),
+                "end": _iso(seg_end),
+                "state": kind,
+            }
+        )
         if kind == "RUN":
             cur = seg_start
             while True:
@@ -154,19 +187,53 @@ def day_rows(spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str
                     break
                 cycle_no += 1
                 produced += cav
-                rows["cycles"].append({"machine_id": machine_id, "shift_id": sid, "cycle_no": str(cycle_no), "end": _iso(nxt), "duration_s": f"{d:g}", "produced": str(cav)})
+                rows["cycles"].append(
+                    {
+                        "machine_id": machine_id,
+                        "shift_id": sid,
+                        "cycle_no": str(cycle_no),
+                        "end": _iso(nxt),
+                        "duration_s": f"{d:g}",
+                        "produced": str(cav),
+                    }
+                )
                 cur = nxt
         elif kind == "STOP":
             msg, note = rng.choice(CAUSE_TEXTS[cause])
             a = counters["A"]
             counters["A"] += 1
-            rows["messages"].append({"machine_id": machine_id, "shift_id": sid, "record_id": f"{sid}-A{a}", "time": _iso(seg_start + timedelta(seconds=7)), "message": msg})
+            rows["messages"].append(
+                {
+                    "machine_id": machine_id,
+                    "shift_id": sid,
+                    "record_id": f"{sid}-A{a}",
+                    "time": _iso(seg_start + timedelta(seconds=7)),
+                    "message": msg,
+                }
+            )
             if rng.random() < 0.85:  # мастер записывает не всегда
                 n = counters["N"]
                 counters["N"] += 1
-                rows["notes"].append({"machine_id": machine_id, "shift_id": sid, "record_id": f"{sid}-N{n}", "start": _iso(seg_start + timedelta(minutes=1)), "end": _iso(seg_end), "comment": note})
+                rows["notes"].append(
+                    {
+                        "machine_id": machine_id,
+                        "shift_id": sid,
+                        "record_id": f"{sid}-N{n}",
+                        "start": _iso(seg_start + timedelta(minutes=1)),
+                        "end": _iso(seg_end),
+                        "comment": note,
+                    }
+                )
 
     noise = min(2.0, max(0.3, 1 + rng.gauss(0, 0.2)))
     rejected = min(produced, int(round(produced * eff["reject_rate"] * noise)))
-    rows["quality"].append({"machine_id": machine_id, "shift_id": sid, "scope": "observed_cycles_only" if gap else "whole_shift", "produced": str(produced), "rejected": str(rejected)})
+    rows["quality"].append(
+        {
+            "machine_id": machine_id,
+            "shift_id": sid,
+            "scope": "observed_cycles_only" if gap else "whole_shift",
+            "produced": str(produced),
+            "rejected": str(rejected),
+        }
+    )
     return rows

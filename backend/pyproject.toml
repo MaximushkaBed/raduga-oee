@@ -1,0 +1,21 @@
+# Настройки инструментов backend. Зависимости приложения — в requirements.txt.
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["migrations/versions"]  # миграции сгенерированы Alembic и не правятся руками
+
+[tool.ruff.lint]
+# E/W — стиль PEP 8, F — ошибки (неиспользуемые имена и т. п.), I — порядок импортов,
+# B — частые ловушки (изменяемые аргументы по умолчанию и т. п.), UP — современный синтаксис.
+select = ["E", "W", "F", "I", "B", "UP"]
+ignore = [
+    "E501",  # длину строки выравнивает форматтер; длинные строки-тексты для пользователя не рвём
+    "B008",  # Depends(...) в аргументах — штатный приём FastAPI
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

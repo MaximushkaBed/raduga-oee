@@ -1,6 +1,10 @@
 export interface Me {
   user: { username: string; display_name: string }
-  organizations: { slug: string; title: string; assignments: { role: string; role_title: string; scope_type: string; scope_ids: string[] }[] }[]
+  organizations: {
+    slug: string
+    title: string
+    assignments: { role: string; role_title: string; scope_type: string; scope_ids: string[] }[]
+  }[]
 }
 
 export interface Capabilities {
@@ -69,7 +73,13 @@ export interface Metrics {
   fulfillment: number | null
   shortfall: number | null
   overrun: number | null
-  losses: { max_units: number; stops_units: number; slowdown_units: number; scrap_units: number; total_units: number } | null
+  losses: {
+    max_units: number
+    stops_units: number
+    slowdown_units: number
+    scrap_units: number
+    total_units: number
+  } | null
 }
 
 export interface Episode {
@@ -87,7 +97,13 @@ export interface Episode {
   evidence_ids: string[]
 }
 
-export interface StateRow { record_id: string; start: string; end: string; state: string; open?: boolean }
+export interface StateRow {
+  record_id: string
+  start: string
+  end: string
+  state: string
+  open?: boolean
+}
 
 export interface Assessment {
   id: string
@@ -156,7 +172,19 @@ export interface EventDetail extends EventRow {
 }
 
 export interface Analysis {
-  context: { organization: string; source: string; source_title: string; machine: string; shift: string; shift_id: string; product: string; date: string; start: string; end: string; timezone: string }
+  context: {
+    organization: string
+    source: string
+    source_title: string
+    machine: string
+    shift: string
+    shift_id: string
+    product: string
+    date: string
+    start: string
+    end: string
+    timezone: string
+  }
   as_of: string
   status: 'completed' | 'open'
   metrics: Metrics
@@ -170,7 +198,14 @@ export interface Analysis {
   permissions: { decide: boolean; ask_ai: boolean; raw_read: boolean }
 }
 
-export interface RawRecord { schema: string; record_key: string; filename: string; row: number; payload: Record<string, string>; batch_id: string }
+export interface RawRecord {
+  schema: string
+  record_key: string
+  filename: string
+  row: number
+  payload: Record<string, string>
+  batch_id: string
+}
 
 export interface RunInfo {
   id: string
@@ -210,7 +245,13 @@ export interface ScenarioSpec {
   machine_id: string
   duration_days: number
   timezone: string
-  schedule: { shifts_per_day: number; start_local: string; duration_minutes: number; break_offset_minutes: number; break_minutes: number }
+  schedule: {
+    shifts_per_day: number
+    start_local: string
+    duration_minutes: number
+    break_offset_minutes: number
+    break_minutes: number
+  }
   baseline: { ideal_cycle_s: number; active_cavities: number; target_good: number }
   effects: { cycle_multiplier_end: number; reject_rate: number; raw_material_delays: boolean; signal_gaps: boolean }
 }
@@ -236,7 +277,11 @@ export interface Draft {
   id: string
   description: string
   spec: ScenarioSpec
-  validation: { ok: boolean; errors: { field: string; message: string }[]; warnings: { field: string; message: string }[] }
+  validation: {
+    ok: boolean
+    errors: { field: string; message: string }[]
+    warnings: { field: string; message: string }[]
+  }
   effects_origin: 'manual' | 'ai'
   ai_explanation: string | null
   ai_error: string | null
@@ -269,16 +314,37 @@ export interface ForecastInfo {
   range_low: number
   range_high: number
   n_observations: number
-  basis: { method: string; inputs: string[]; slope_per_shift: number; residual_sd: number; excluded_incomplete: string[] }
+  basis: {
+    method: string
+    inputs: string[]
+    slope_per_shift: number
+    residual_sd: number
+    excluded_incomplete: string[]
+  }
   evaluation: ForecastEval | null
 }
 
 export interface ForecastView {
   as_of: string
-  observations: { shift: string; shift_id: string; date: string; good: number | null; complete: boolean; target_good: number; incomplete_reasons: string[] }[]
+  observations: {
+    shift: string
+    shift_id: string
+    date: string
+    good: number | null
+    complete: boolean
+    target_good: number
+    incomplete_reasons: string[]
+  }[]
   forecasts: ForecastInfo[]
   current: ForecastInfo | null
-  summary: { issued: number; evaluated: number; in_range: number; deferred: number; pending: number; mean_abs_error: number | null }
+  summary: {
+    issued: number
+    evaluated: number
+    in_range: number
+    deferred: number
+    pending: number
+    mean_abs_error: number | null
+  }
   history_needed: number
   min_history: number
   model_version: string

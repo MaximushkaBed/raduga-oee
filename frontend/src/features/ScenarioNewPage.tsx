@@ -35,18 +35,29 @@ export function ScenarioNewPage() {
   const [name, setName] = useState(search.get('name') ?? 'Постепенное замедление')
   const [machine, setMachine] = useState(search.get('machine') ?? machines[0] ?? 'TPA-01')
   const [days, setDays] = useState(21)
-  const [description, setDescription] = useState(search.get('description') ?? 'Постепенное увеличение времени цикла. Периодические задержки сырья и пропуски связи.')
+  const [description, setDescription] = useState(
+    search.get('description') ?? 'Постепенное увеличение времени цикла. Периодические задержки сырья и пропуски связи.',
+  )
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const baseline = useAsync(() => api.get<Baseline>(orgUrl(org!, `/machines/${machine}/baseline`)), [org, machine])
-  const draft = useAsync(() => (draftId ? api.get<Draft>(orgUrl(org!, `/scenario-drafts/${draftId}`)) : Promise.resolve(null)), [org, draftId])
+  const draft = useAsync(
+    () => (draftId ? api.get<Draft>(orgUrl(org!, `/scenario-drafts/${draftId}`)) : Promise.resolve(null)),
+    [org, draftId],
+  )
 
   async function form() {
     setBusy('form')
     setError(null)
     try {
-      const d = await api.post<Draft>(orgUrl(org!, '/scenario-drafts'), { name, machine_id: machine, duration_days: days, schedule: 'day', description })
+      const d = await api.post<Draft>(orgUrl(org!, '/scenario-drafts'), {
+        name,
+        machine_id: machine,
+        duration_days: days,
+        schedule: 'day',
+        description,
+      })
       const g = await api.post<Draft>(orgUrl(org!, `/scenario-drafts/${d.id}/generate`))
       draft.setData(g)
       setSearch({ draft: d.id }, { replace: true })
@@ -58,7 +69,12 @@ export function ScenarioNewPage() {
   }
 
   const b = baseline.data
-  const crumbs = [<Link key="s" to="/scenarios">Сценарии</Link>, 'Новый сценарий']
+  const crumbs = [
+    <Link key="s" to="/scenarios">
+      Сценарии
+    </Link>,
+    'Новый сценарий',
+  ]
 
   return (
     <Shell crumbs={crumbs}>
@@ -69,7 +85,13 @@ export function ScenarioNewPage() {
       <div className="scen-layout">
         <div>
           {draft.data ? (
-            <DraftEditor d={draft.data} org={org!} onChange={(d) => draft.setData(d)} onStarted={(r) => navigate(`/scenarios/runs/${r.id}`)} onReset={() => setSearch({}, { replace: true })} />
+            <DraftEditor
+              d={draft.data}
+              org={org!}
+              onChange={(d) => draft.setData(d)}
+              onStarted={(r) => navigate(`/scenarios/runs/${r.id}`)}
+              onReset={() => setSearch({}, { replace: true })}
+            />
           ) : (
             <section className="panel">
               <h2>Основные параметры</h2>
@@ -115,13 +137,22 @@ export function ScenarioNewPage() {
                     </div>
                   </>
                 ) : (
-                  <div className="muted small">{baseline.loading ? 'Загрузка…' : 'У станка нет норматива — сначала импортируйте его смены.'}</div>
+                  <div className="muted small">
+                    {baseline.loading ? 'Загрузка…' : 'У станка нет норматива — сначала импортируйте его смены.'}
+                  </div>
                 )}
               </div>
               <h2 className="mt">Что моделируем?</h2>
-              <textarea className="big-text" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
+              <textarea
+                className="big-text"
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={2000}
+              />
               <div className="muted small ai-hint">
-                <IconSpark width={16} height={16} /> ИИ подготовит условия по этому описанию; если модель недоступна, вы зададите их вручную.
+                <IconSpark width={16} height={16} /> ИИ подготовит условия по этому описанию; если модель недоступна, вы
+                зададите их вручную.
               </div>
               {error && <div className="alert alert-error">{error}</div>}
               <div className="actions">
@@ -137,7 +168,9 @@ export function ScenarioNewPage() {
         </div>
         <aside className="steps-card">
           <h2>После формирования</h2>
-          <p className="muted">Сначала проверьте условия, затем запустите симуляцию. Прогноз можно будет сравнить с результатом.</p>
+          <p className="muted">
+            Сначала проверьте условия, затем запустите симуляцию. Прогноз можно будет сравнить с результатом.
+          </p>
           <ol className="steps">
             <li>
               <b>Проверить условия</b>
@@ -145,7 +178,9 @@ export function ScenarioNewPage() {
             </li>
             <li>
               <b>Запустить</b>
-              <span>Начать симуляцию: события пойдут по виртуальным часам, после каждой смены выйдет прогноз на следующую.</span>
+              <span>
+                Начать симуляцию: события пойдут по виртуальным часам, после каждой смены выйдет прогноз на следующую.
+              </span>
             </li>
             <li>
               <b>Сравнить прогноз с результатом</b>
@@ -186,11 +221,19 @@ function DraftEditor({
     setDesc(d.description)
   }, [d])
 
-  const dirty = JSON.stringify(eff) !== JSON.stringify(d.spec.effects) || target !== d.spec.baseline.target_good || desc !== d.description
+  const dirty =
+    JSON.stringify(eff) !== JSON.stringify(d.spec.effects) ||
+    target !== d.spec.baseline.target_good ||
+    desc !== d.description
 
   async function save(): Promise<Draft | null> {
     try {
-      const nd = await api.patch<Draft>(orgUrl(org, `/scenario-drafts/${d.id}`), { expected_revision: d.revision, effects: eff, baseline: { target_good: target }, description: desc })
+      const nd = await api.patch<Draft>(orgUrl(org, `/scenario-drafts/${d.id}`), {
+        expected_revision: d.revision,
+        effects: eff,
+        baseline: { target_good: target },
+        description: desc,
+      })
       onChange(nd)
       return nd
     } catch (err) {
@@ -224,7 +267,10 @@ function DraftEditor({
         return
       }
       const v = await api.post<{ version_id: string }>(orgUrl(org, `/scenario-drafts/${d.id}/publish`))
-      const run = await api.post<RunInfo>(orgUrl(org, `/scenarios/${v.version_id}/runs`), { speed: 5000, seed: seed ? Number(seed) : null })
+      const run = await api.post<RunInfo>(orgUrl(org, `/scenarios/${v.version_id}/runs`), {
+        speed: 5000,
+        seed: seed ? Number(seed) : null,
+      })
       onStarted(run)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Не удалось запустить.')
@@ -244,32 +290,58 @@ function DraftEditor({
         )}
       </div>
       <div className="muted">
-        {d.spec.machine_id} · {d.spec.duration_days} дней · 1 смена в день {d.spec.schedule.start_local}, {d.spec.schedule.duration_minutes / 60} ч · цикл {d.spec.baseline.ideal_cycle_s} с × {d.spec.baseline.active_cavities}
+        {d.spec.machine_id} · {d.spec.duration_days} дней · 1 смена в день {d.spec.schedule.start_local},{' '}
+        {d.spec.schedule.duration_minutes / 60} ч · цикл {d.spec.baseline.ideal_cycle_s} с ×{' '}
+        {d.spec.baseline.active_cavities}
       </div>
       {d.ai_error && (
         <div className="alert alert-warn">
           ИИ не сформировал условия: {d.ai_error} Задайте их ниже — это ручные условия, а не ответ модели.
         </div>
       )}
-      {d.ai_explanation && d.effects_origin === 'ai' && <div className="alert alert-info">ИИ понял описание так: {d.ai_explanation}</div>}
+      {d.ai_explanation && d.effects_origin === 'ai' && (
+        <div className="alert alert-info">ИИ понял описание так: {d.ai_explanation}</div>
+      )}
 
       <label className="field">
         Что моделируем
-        <textarea className="big-text" rows={2} value={desc} onChange={(ev) => setDesc(ev.target.value)} maxLength={2000} />
+        <textarea
+          className="big-text"
+          rows={2}
+          value={desc}
+          onChange={(ev) => setDesc(ev.target.value)}
+          maxLength={2000}
+        />
       </label>
 
       <h3>Условия сценария</h3>
       <div className="cond-grid">
         <label className="field">
           Рост цикла к последнему дню, ×
-          <input type="number" step={0.05} min={1} max={4} value={eff.cycle_multiplier_end} onChange={(ev) => setEff({ ...eff, cycle_multiplier_end: Number(ev.target.value) })} />
+          <input
+            type="number"
+            step={0.05}
+            min={1}
+            max={4}
+            value={eff.cycle_multiplier_end}
+            onChange={(ev) => setEff({ ...eff, cycle_multiplier_end: Number(ev.target.value) })}
+          />
           <span className="muted small">
-            {eff.cycle_multiplier_end > 1 ? `цикл ${d.spec.baseline.ideal_cycle_s} → ${(d.spec.baseline.ideal_cycle_s * eff.cycle_multiplier_end).toFixed(1)} с` : 'без постепенного замедления'}
+            {eff.cycle_multiplier_end > 1
+              ? `цикл ${d.spec.baseline.ideal_cycle_s} → ${(d.spec.baseline.ideal_cycle_s * eff.cycle_multiplier_end).toFixed(1)} с`
+              : 'без постепенного замедления'}
           </span>
         </label>
         <label className="field">
           Доля брака
-          <input type="number" step={0.01} min={0} max={1} value={eff.reject_rate} onChange={(ev) => setEff({ ...eff, reject_rate: Number(ev.target.value) })} />
+          <input
+            type="number"
+            step={0.01}
+            min={0}
+            max={1}
+            value={eff.reject_rate}
+            onChange={(ev) => setEff({ ...eff, reject_rate: Number(ev.target.value) })}
+          />
           <span className="muted small">{(eff.reject_rate * 100).toFixed(1)}% выпуска</span>
         </label>
         <label className="field">
@@ -279,10 +351,20 @@ function DraftEditor({
         <div className="field">
           События
           <label className="check">
-            <input type="checkbox" checked={eff.raw_material_delays} onChange={(ev) => setEff({ ...eff, raw_material_delays: ev.target.checked })} /> Задержки сырья
+            <input
+              type="checkbox"
+              checked={eff.raw_material_delays}
+              onChange={(ev) => setEff({ ...eff, raw_material_delays: ev.target.checked })}
+            />{' '}
+            Задержки сырья
           </label>
           <label className="check">
-            <input type="checkbox" checked={eff.signal_gaps} onChange={(ev) => setEff({ ...eff, signal_gaps: ev.target.checked })} /> Пропуски связи
+            <input
+              type="checkbox"
+              checked={eff.signal_gaps}
+              onChange={(ev) => setEff({ ...eff, signal_gaps: ev.target.checked })}
+            />{' '}
+            Пропуски связи
           </label>
         </div>
       </div>
@@ -291,7 +373,11 @@ function DraftEditor({
         <summary>Дополнительные параметры</summary>
         <label className="field narrow">
           Seed (воспроизводимость; пусто — случайный, будет сохранён)
-          <input value={seed} onChange={(ev) => setSeed(ev.target.value.replace(/\D/g, ''))} placeholder="например 42" />
+          <input
+            value={seed}
+            onChange={(ev) => setSeed(ev.target.value.replace(/\D/g, ''))}
+            placeholder="например 42"
+          />
         </label>
         <p className="muted small">Один и тот же seed и версия условий дают одинаковые события при любой скорости.</p>
       </details>

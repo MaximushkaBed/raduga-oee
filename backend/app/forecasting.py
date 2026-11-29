@@ -32,7 +32,9 @@ def history(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
     from .services import shift_input  # локальный импорт: services импортирует этот модуль косвенно через emulator
 
     out = []
-    for sh in db.scalars(select(m.Shift).where(m.Shift.source_id == source_id, m.Shift.end <= cutoff).order_by(m.Shift.start)):
+    for sh in db.scalars(
+        select(m.Shift).where(m.Shift.source_id == source_id, m.Shift.end <= cutoff).order_by(m.Shift.start)
+    ):
         c = metrics.compute(shift_input(db, sh, with_cycles=False))
         out.append(
             {
@@ -60,10 +62,10 @@ def predict(hist: list[dict], target_ordinal: int) -> dict | None:
     n = len(xs)
     mx, my = sum(xs) / n, sum(ys) / n
     sxx = sum((x - mx) ** 2 for x in xs)
-    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else 0.0
+    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=False)) / sxx if sxx else 0.0
     intercept = my - slope * mx
     pred = intercept + slope * target_ordinal
-    resid = [y - (intercept + slope * x) for x, y in zip(xs, ys)]
+    resid = [y - (intercept + slope * x) for x, y in zip(xs, ys, strict=False)]
     sd = math.sqrt(sum(r * r for r in resid) / (n - 2)) if n > 2 else 0.0
     spread = sd * math.sqrt(1 + 1 / n + ((target_ordinal - mx) ** 2 / sxx if sxx else 0))
     half = max(1.645 * spread, 0.02 * max(pred, 0), 10)
@@ -106,11 +108,26 @@ def evaluate_due(db: Session, run: m.SimulationRun, at: datetime) -> None:
         c = metrics.compute(shift_input(db, sh, with_cycles=False))
         if c["complete"]:
             err = abs(c["good"] - f.predicted_good)
-            db.add(m.ForecastEvaluation(forecast_id=f.id, status="evaluated", actual_good=c["good"], abs_error=err,
-                                        in_range=f.range_low <= c["good"] <= f.range_high, evaluated_at=at))
+            db.add(
+                m.ForecastEvaluation(
+                    forecast_id=f.id,
+                    status="evaluated",
+                    actual_good=c["good"],
+                    abs_error=err,
+                    in_range=f.range_low <= c["good"] <= f.range_high,
+                    evaluated_at=at,
+                )
+            )
         else:
             # неполный факт не оценивается как полный: проверка откладывается, ошибка не выдумывается
-            db.add(m.ForecastEvaluation(forecast_id=f.id, status="deferred", reason=",".join(c["incomplete_reasons"]) or "incomplete", evaluated_at=at))
+            db.add(
+                m.ForecastEvaluation(
+                    forecast_id=f.id,
+                    status="deferred",
+                    reason=",".join(c["incomplete_reasons"]) or "incomplete",
+                    evaluated_at=at,
+                )
+            )
     db.flush()
 
 
@@ -119,7 +136,9 @@ def issue_next(db: Session, run: m.SimulationRun, at: datetime) -> m.Forecast | 
     target = next((p for p in _plans(db, run) if p.start >= at), None)
     if target is None:
         return None
-    exists = db.scalar(select(m.Forecast).where(m.Forecast.run_id == run.id, m.Forecast.target_shift == target.shift_id))
+    exists = db.scalar(
+        select(m.Forecast).where(m.Forecast.run_id == run.id, m.Forecast.target_shift == target.shift_id)
+    )
     if exists is not None:
         return exists
     version = db.get(m.ScenarioVersion, run.scenario_version_id)
@@ -127,9 +146,16 @@ def issue_next(db: Session, run: m.SimulationRun, at: datetime) -> m.Forecast | 
     if p is None:
         return None  # мало истории: прогноз не выпускается
     f = m.Forecast(
-        organization_id=run.organization_id, run_id=run.id, issued_at=at, cutoff=at, target_shift=target.shift_id,
-        target_start=target.start, target_end=target.end, target_good=int(version.spec["baseline"]["target_good"]),
-        model_version=MODEL_VERSION, **p,
+        organization_id=run.organization_id,
+        run_id=run.id,
+        issued_at=at,
+        cutoff=at,
+        target_shift=target.shift_id,
+        target_start=target.start,
+        target_end=target.end,
+        target_good=int(version.spec["baseline"]["target_good"]),
+        model_version=MODEL_VERSION,
+        **p,
     )
     db.add(f)
     db.flush()
@@ -148,25 +174,43 @@ def factors(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
     out = []
     if len(comp) >= 4:
         ids = [h["shift_id"] for h in comp]
-        avg = dict(db.execute(select(m.Cycle.shift_id, func.avg(m.Cycle.duration_s)).where(m.Cycle.shift_id.in_(ids)).group_by(m.Cycle.shift_id)).all())
+        avg = dict(
+            db.execute(
+                select(m.Cycle.shift_id, func.avg(m.Cycle.duration_s))
+                .where(m.Cycle.shift_id.in_(ids))
+                .group_by(m.Cycle.shift_id)
+            ).all()
+        )
         k = min(3, len(comp) // 2)
         first = [avg[h["shift_id"]] for h in comp[:k] if h["shift_id"] in avg]
         last = [avg[h["shift_id"]] for h in comp[-k:] if h["shift_id"] in avg]
         if first and last:
             a, b = sum(first) / len(first), sum(last) / len(last)
             if b > a * 1.03:
-                out.append({"kind": "cycle_up", "text": f"Растёт длительность цикла: {b:.1f} с в последних сменах против {a:.1f} с в начале. Проверьте темп и причины остановок."})
+                out.append(
+                    {
+                        "kind": "cycle_up",
+                        "text": f"Растёт длительность цикла: {b:.1f} с в последних сменах против {a:.1f} с в начале. Проверьте темп и причины остановок.",
+                    }
+                )
             elif b < a * 0.97:
                 out.append({"kind": "cycle_down", "text": f"Цикл ускорился: {b:.1f} с против {a:.1f} с в начале."})
         s_first = sum(h["stop_seconds"] for h in comp[:k]) / k
         s_last = sum(h["stop_seconds"] for h in comp[-k:]) / k
         if s_last > s_first * 1.3 and s_last - s_first > 300:
-            out.append({"kind": "stops_up", "text": f"Растёт простой: {round(s_last / 60)} мин за смену против {round(s_first / 60)} мин в начале."})
+            out.append(
+                {
+                    "kind": "stops_up",
+                    "text": f"Растёт простой: {round(s_last / 60)} мин за смену против {round(s_first / 60)} мин в начале.",
+                }
+            )
         g_first = sum(h["good"] for h in comp[:k]) / k
         g_last = sum(h["good"] for h in comp[-k:]) / k
         if not out and abs(g_last - g_first) < 0.02 * max(g_first, 1):
             out.append({"kind": "stable", "text": "Выпуск стабилен: заметного тренда в наблюдениях нет."})
     incomplete = [h["shift"] for h in hist if not h["complete"]]
     if incomplete:
-        out.append({"kind": "incomplete", "text": f"Смены с неполными данными исключены из прогноза: {', '.join(incomplete)}."})
+        out.append(
+            {"kind": "incomplete", "text": f"Смены с неполными данными исключены из прогноза: {', '.join(incomplete)}."}
+        )
     return out

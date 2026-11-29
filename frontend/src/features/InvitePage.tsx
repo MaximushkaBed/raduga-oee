@@ -18,7 +18,10 @@ export function InvitePage() {
   const { token } = useParams()
   const { me, refresh } = useSession()
   const navigate = useNavigate()
-  const info = useAsync(() => api.get<Lookup>(`/api/v1/invitations/lookup?token=${encodeURIComponent(token ?? '')}`), [token])
+  const info = useAsync(
+    () => api.get<Lookup>(`/api/v1/invitations/lookup?token=${encodeURIComponent(token ?? '')}`),
+    [token],
+  )
   const [form, setForm] = useState({ display_name: '', username: '', password: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -92,21 +95,44 @@ export function InvitePage() {
                 <p className="muted">Создайте личную учётную запись сотрудника.</p>
                 <label>
                   Имя и фамилия
-                  <input value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} required maxLength={128} autoComplete="name" />
+                  <input
+                    value={form.display_name}
+                    onChange={(e) => setForm({ ...form, display_name: e.target.value })}
+                    required
+                    maxLength={128}
+                    autoComplete="name"
+                  />
                 </label>
                 <label>
                   Логин
-                  <input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required maxLength={64} autoComplete="username" />
+                  <input
+                    value={form.username}
+                    onChange={(e) => setForm({ ...form, username: e.target.value })}
+                    required
+                    maxLength={64}
+                    autoComplete="username"
+                  />
                 </label>
                 <label>
                   Пароль (не короче 8 символов)
-                  <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={8} autoComplete="new-password" />
+                  <input
+                    type="password"
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                  />
                 </label>
                 <button className="btn btn-primary" disabled={busy}>
                   {busy ? 'Создание…' : 'Создать учётную запись и войти'}
                 </button>
                 <p className="muted small">
-                  Уже есть учётная запись? <Link to="/login" state={{ from: `/invite/${token}` }}>Войдите</Link> и откройте ссылку снова.
+                  Уже есть учётная запись?{' '}
+                  <Link to="/login" state={{ from: `/invite/${token}` }}>
+                    Войдите
+                  </Link>{' '}
+                  и откройте ссылку снова.
                 </p>
               </form>
             )}

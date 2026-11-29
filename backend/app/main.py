@@ -36,12 +36,17 @@ async def lifespan(_: FastAPI):
     engine.stop()
 
 
-app = FastAPI(title="Радуга OEE", version="0.2.0", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
+app = FastAPI(
+    title="Радуга OEE", version="0.2.0", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan
+)
 app.include_router(router)
 
 
 def _error(status: int, code: str, message: str, details=None):
-    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "details": details or {}}, "request_id": uuid.uuid4().hex})
+    return JSONResponse(
+        status_code=status,
+        content={"error": {"code": code, "message": message, "details": details or {}}, "request_id": uuid.uuid4().hex},
+    )
 
 
 @app.exception_handler(HTTPException)
@@ -59,7 +64,12 @@ async def integrity_error(_: Request, exc: IntegrityError):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(_: Request, exc: RequestValidationError):
-    return _error(422, "validation_error", "Некорректный запрос.", {"fields": [".".join(map(str, e["loc"])) for e in exc.errors()]})
+    return _error(
+        422,
+        "validation_error",
+        "Некорректный запрос.",
+        {"fields": [".".join(map(str, e["loc"])) for e in exc.errors()]},
+    )
 
 
 @app.get("/api/health")

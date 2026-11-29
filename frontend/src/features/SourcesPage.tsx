@@ -11,7 +11,14 @@ interface SourceInfo {
   slug: string
   title: string
   kind: string
-  batches: { id: string; status: string; created_at: string; committed_at: string | null; files: string[]; new_records: number }[]
+  batches: {
+    id: string
+    status: string
+    created_at: string
+    committed_at: string | null
+    files: string[]
+    new_records: number
+  }[]
 }
 
 interface Report {
@@ -92,7 +99,8 @@ export function SourcesPage() {
         <section className="panel">
           <h2>Импорт файлов</h2>
           <p className="muted small">
-            Семь типов файлов: shifts, states, cycles, messages, notes, quality, planned_breaks (UTF-8, запятая, время с +05:00). Повтор тех же строк не удваивает данные.
+            Семь типов файлов: shifts, states, cycles, messages, notes, quality, planned_breaks (UTF-8, запятая, время с
+            +05:00). Повтор тех же строк не удваивает данные.
           </p>
           <div className="import-row">
             <label className="select">
@@ -107,9 +115,19 @@ export function SourcesPage() {
             </label>
             <label className="btn btn-ghost file-btn">
               <IconUpload width={16} height={16} /> Выбрать CSV
-              <input type="file" accept=".csv,text/csv" multiple onChange={(e) => { setFiles(Array.from(e.target.files ?? [])); setPreview(null) }} />
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                multiple
+                onChange={(e) => {
+                  setFiles(Array.from(e.target.files ?? []))
+                  setPreview(null)
+                }}
+              />
             </label>
-            <span className="muted small">{files.length ? files.map((f) => f.name).join(', ') : 'файлы не выбраны'}</span>
+            <span className="muted small">
+              {files.length ? files.map((f) => f.name).join(', ') : 'файлы не выбраны'}
+            </span>
             <button className="btn btn-primary" disabled={!files.length || busy} onClick={doPreview}>
               Проверить
             </button>
@@ -141,7 +159,12 @@ export function SourcesPage() {
                 </tbody>
               </table>
               {preview.report.shifts.length > 0 && (
-                <p className="small">Смены: {preview.report.shifts.map((s) => `${s.shift} (${s.machine}, ${s.status === 'new' ? 'новая' : 'дополнение'})`).join(', ')}</p>
+                <p className="small">
+                  Смены:{' '}
+                  {preview.report.shifts
+                    .map((s) => `${s.shift} (${s.machine}, ${s.status === 'new' ? 'новая' : 'дополнение'})`)
+                    .join(', ')}
+                </p>
               )}
               {preview.report.warnings.map((w, i) => (
                 <div key={i} className="alert alert-warn small">
@@ -156,7 +179,11 @@ export function SourcesPage() {
                 </div>
               ))}
               <div className="actions">
-                <button className="btn btn-primary" disabled={!preview.report.can_commit || busy || preview.report.new_records === 0} onClick={doCommit}>
+                <button
+                  className="btn btn-primary"
+                  disabled={!preview.report.can_commit || busy || preview.report.new_records === 0}
+                  onClick={doCommit}
+                >
                   Принять пакет ({preview.report.new_records} новых записей)
                 </button>
                 <button className="btn btn-ghost" onClick={() => setPreview(null)}>

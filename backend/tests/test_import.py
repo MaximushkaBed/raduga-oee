@@ -14,13 +14,22 @@ FIX = Path(__file__).resolve().parents[1] / "fixtures" / "participant"
 def _ctx():
     s = dbmod.session_factory()()
     org = s.scalar(select(m.Organization).where(m.Organization.slug == "raduga-demo"))
-    src = s.scalar(select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01"))
+    src = s.scalar(
+        select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01")
+    )
     return s, org, src
 
 
 def _count(s, model, org):
-    src = s.scalar(select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01"))
-    return s.scalar(select(func.count()).select_from(model).join(m.Shift, model.shift_id == m.Shift.id).where(m.Shift.source_id == src.id))
+    src = s.scalar(
+        select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01")
+    )
+    return s.scalar(
+        select(func.count())
+        .select_from(model)
+        .join(m.Shift, model.shift_id == m.Shift.id)
+        .where(m.Shift.source_id == src.id)
+    )
 
 
 def test_full_source_counts():
@@ -31,8 +40,18 @@ def test_full_source_counts():
     assert _count(s, m.StateObservation, org) == 70
     s01 = s.scalar(select(m.Shift).where(m.Shift.source_id == src.id, m.Shift.external_id == "S01"))
     assert s.scalar(select(func.count()).select_from(m.StopEvent).where(m.StopEvent.shift_id == s01.id)) == 2
-    assert s.scalar(select(func.count()).select_from(m.ControllerMessage).where(m.ControllerMessage.shift_id == s01.id)) == 2
-    assert s.scalar(select(func.count()).select_from(m.MasterNote).where(m.MasterNote.shift_id == s01.id, m.MasterNote.origin == "import")) == 2
+    assert (
+        s.scalar(select(func.count()).select_from(m.ControllerMessage).where(m.ControllerMessage.shift_id == s01.id))
+        == 2
+    )
+    assert (
+        s.scalar(
+            select(func.count())
+            .select_from(m.MasterNote)
+            .where(m.MasterNote.shift_id == s01.id, m.MasterNote.origin == "import")
+        )
+        == 2
+    )
     s.close()
 
 

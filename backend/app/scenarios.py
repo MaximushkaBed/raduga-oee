@@ -23,7 +23,13 @@ from .db import utcnow
 
 DEFAULT_EFFECTS = {"cycle_multiplier_end": 1.0, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": False}
 SCHEDULE_PRESETS = {
-    "day": {"shifts_per_day": 1, "start_local": "08:00", "duration_minutes": 480, "break_offset_minutes": 230, "break_minutes": 30},
+    "day": {
+        "shifts_per_day": 1,
+        "start_local": "08:00",
+        "duration_minutes": 480,
+        "break_offset_minutes": 230,
+        "break_minutes": 30,
+    },
 }
 
 
@@ -37,18 +43,35 @@ def schema() -> dict:
 
 def machine_baseline(db: Session, ctx: OrgContext, machine_ext: str) -> dict:
     """Действующий норматив станка — из его последней импортированной смены (снимок, не правка истории)."""
-    mc = db.scalar(select(m.Machine).where(m.Machine.organization_id == ctx.org.id, m.Machine.external_id == machine_ext))
+    mc = db.scalar(
+        select(m.Machine).where(m.Machine.organization_id == ctx.org.id, m.Machine.external_id == machine_ext)
+    )
     if mc is None or not ctx.can("scenarios.read", machine_ext):
         raise _err(404, "not_found", "Станок не найден.")
     sh = db.scalar(
-        select(m.Shift).join(m.DataSource, m.DataSource.id == m.Shift.source_id)
-        .where(m.Shift.machine_id == mc.id, m.DataSource.kind == "import").order_by(m.Shift.start.desc()).limit(1)
+        select(m.Shift)
+        .join(m.DataSource, m.DataSource.id == m.Shift.source_id)
+        .where(m.Shift.machine_id == mc.id, m.DataSource.kind == "import")
+        .order_by(m.Shift.start.desc())
+        .limit(1)
     )
     if sh is None:
-        return {"machine_id": machine_ext, "ideal_cycle_s": None, "active_cavities": None, "target_good": None, "product": None, "from_shift": None}
+        return {
+            "machine_id": machine_ext,
+            "ideal_cycle_s": None,
+            "active_cavities": None,
+            "target_good": None,
+            "product": None,
+            "from_shift": None,
+        }
     return {
-        "machine_id": machine_ext, "ideal_cycle_s": sh.ideal_cycle_s, "active_cavities": sh.active_cavities, "target_good": sh.target_good,
-        "product": sh.product, "from_shift": sh.external_id, "from_date": sh.start.date().isoformat(),
+        "machine_id": machine_ext,
+        "ideal_cycle_s": sh.ideal_cycle_s,
+        "active_cavities": sh.active_cavities,
+        "target_good": sh.target_good,
+        "product": sh.product,
+        "from_shift": sh.external_id,
+        "from_date": sh.start.date().isoformat(),
     }
 
 
@@ -125,7 +148,9 @@ def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
         if not (0 <= rr <= 1):
             err("effects.reject_rate", "Доля брака: от 0 до 1.")
         elif rr > 0.5:
-            warnings.append({"field": "effects.reject_rate", "message": "Брак больше 50% — проверьте, это ли имелось в виду."})
+            warnings.append(
+                {"field": "effects.reject_rate", "message": "Брак больше 50% — проверьте, это ли имелось в виду."}
+            )
         if not isinstance(eff["raw_material_delays"], bool) or not isinstance(eff["signal_gaps"], bool):
             err("effects", "Задержки сырья и пропуски связи — да/нет.")
     except (KeyError, ValueError, TypeError):
@@ -139,8 +164,15 @@ def validate(db: Session, ctx: OrgContext, spec: dict) -> dict:
         err("machine_id", "Нет права создавать сценарии для этого станка.")
     else:
         bl_ = machine_baseline(db, ctx, mx)
-        if bl_["ideal_cycle_s"] is not None and (base.get("ideal_cycle_s") != bl_["ideal_cycle_s"] or base.get("active_cavities") != bl_["active_cavities"]):
-            warnings.append({"field": "baseline", "message": f"Норматив отличается от станка {mx}: {bl_['ideal_cycle_s']:g} с, {bl_['active_cavities']} гнезда."})
+        if bl_["ideal_cycle_s"] is not None and (
+            base.get("ideal_cycle_s") != bl_["ideal_cycle_s"] or base.get("active_cavities") != bl_["active_cavities"]
+        ):
+            warnings.append(
+                {
+                    "field": "baseline",
+                    "message": f"Норматив отличается от станка {mx}: {bl_['ideal_cycle_s']:g} с, {bl_['active_cavities']} гнезда.",
+                }
+            )
     return {"ok": not errors, "errors": errors, "warnings": warnings}
 
 
@@ -155,15 +187,26 @@ def _draft(db: Session, ctx: OrgContext, draft_id: str, own: bool = True) -> m.S
 
 
 def draft_dict(db: Session, d: m.ScenarioDraft) -> dict:
-    versions = db.scalars(select(m.ScenarioVersion).where(m.ScenarioVersion.draft_id == d.id).order_by(m.ScenarioVersion.version)).all()
+    versions = db.scalars(
+        select(m.ScenarioVersion).where(m.ScenarioVersion.draft_id == d.id).order_by(m.ScenarioVersion.version)
+    ).all()
     return {
-        "id": d.id, "description": d.description, "spec": d.spec, "validation": d.validation, "effects_origin": d.effects_origin,
-        "ai_explanation": d.ai_explanation, "ai_error": d.ai_error, "ai_model": d.ai_model, "revision": d.revision,
+        "id": d.id,
+        "description": d.description,
+        "spec": d.spec,
+        "validation": d.validation,
+        "effects_origin": d.effects_origin,
+        "ai_explanation": d.ai_explanation,
+        "ai_error": d.ai_error,
+        "ai_model": d.ai_model,
+        "revision": d.revision,
         "versions": [{"id": v.id, "version": v.version, "created_at": v.created_at.isoformat()} for v in versions],
     }
 
 
-def create_draft(db: Session, ctx: OrgContext, name: str, machine_id: str, duration_days: int, schedule_preset: str, description: str) -> m.ScenarioDraft:
+def create_draft(
+    db: Session, ctx: OrgContext, name: str, machine_id: str, duration_days: int, schedule_preset: str, description: str
+) -> m.ScenarioDraft:
     if not ctx.can("scenarios.create", machine_id):
         raise _err(403, "forbidden", "Нет права создавать сценарии для этого станка.")
     base = machine_baseline(db, ctx, machine_id)
@@ -175,10 +218,20 @@ def create_draft(db: Session, ctx: OrgContext, name: str, machine_id: str, durat
         "duration_days": int(duration_days),
         "timezone": "Asia/Almaty",
         "schedule": dict(SCHEDULE_PRESETS.get(schedule_preset, SCHEDULE_PRESETS["day"])),
-        "baseline": {"ideal_cycle_s": base["ideal_cycle_s"], "active_cavities": base["active_cavities"], "target_good": base["target_good"]},
+        "baseline": {
+            "ideal_cycle_s": base["ideal_cycle_s"],
+            "active_cavities": base["active_cavities"],
+            "target_good": base["target_good"],
+        },
         "effects": dict(DEFAULT_EFFECTS),
     }
-    d = m.ScenarioDraft(organization_id=ctx.org.id, owner_id=ctx.user.id, description=description.strip(), spec=spec, effects_origin="manual")
+    d = m.ScenarioDraft(
+        organization_id=ctx.org.id,
+        owner_id=ctx.user.id,
+        description=description.strip(),
+        spec=spec,
+        effects_origin="manual",
+    )
     d.validation = validate(db, ctx, spec)
     db.add(d)
     db.commit()
@@ -242,17 +295,28 @@ def publish(db: Session, ctx: OrgContext, draft_id: str) -> m.ScenarioVersion:
         db.commit()
         raise _err(422, "scenario_invalid", "Запуск заблокирован: исправьте условия.", {"errors": v["errors"]})
     last = db.scalar(select(func.max(m.ScenarioVersion.version)).where(m.ScenarioVersion.draft_id == d.id)) or 0
-    prev = db.scalar(select(m.ScenarioVersion).where(m.ScenarioVersion.draft_id == d.id, m.ScenarioVersion.version == last))
+    prev = db.scalar(
+        select(m.ScenarioVersion).where(m.ScenarioVersion.draft_id == d.id, m.ScenarioVersion.version == last)
+    )
     if prev is not None and prev.spec == d.spec:
         return prev  # те же условия — та же версия
-    ver = m.ScenarioVersion(organization_id=ctx.org.id, draft_id=d.id, version=last + 1, spec=d.spec, description=d.description,
-                            effects_origin=d.effects_origin, created_by=ctx.user.id)
+    ver = m.ScenarioVersion(
+        organization_id=ctx.org.id,
+        draft_id=d.id,
+        version=last + 1,
+        spec=d.spec,
+        description=d.description,
+        effects_origin=d.effects_origin,
+        created_by=ctx.user.id,
+    )
     db.add(ver)
     db.commit()
     return ver
 
 
-def start_run(db: Session, ctx: OrgContext, version_id: str, speed: float, seed: int | None, start_date: str | None) -> m.SimulationRun:
+def start_run(
+    db: Session, ctx: OrgContext, version_id: str, speed: float, seed: int | None, start_date: str | None
+) -> m.SimulationRun:
     ver = db.get(m.ScenarioVersion, version_id)
     if ver is None or ver.organization_id != ctx.org.id or not ctx.can("scenarios.read", ver.spec["machine_id"]):
         raise _err(404, "not_found", "Сценарий не найден.")
@@ -268,15 +332,33 @@ def start_run(db: Session, ctx: OrgContext, version_id: str, speed: float, seed:
 
 def list_scenarios(db: Session, ctx: OrgContext) -> list[dict]:
     out = []
-    for ver in db.scalars(select(m.ScenarioVersion).where(m.ScenarioVersion.organization_id == ctx.org.id).order_by(m.ScenarioVersion.created_at.desc())):
+    for ver in db.scalars(
+        select(m.ScenarioVersion)
+        .where(m.ScenarioVersion.organization_id == ctx.org.id)
+        .order_by(m.ScenarioVersion.created_at.desc())
+    ):
         if not ctx.can("scenarios.read", ver.spec["machine_id"]):
             continue
         author = db.get(m.User, ver.created_by)
-        runs = db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.scenario_version_id == ver.id))
-        out.append({"id": ver.id, "draft_id": ver.draft_id, "version": ver.version, "name": ver.spec["name"], "machine_id": ver.spec["machine_id"],
-                    "duration_days": ver.spec["duration_days"], "effects": ver.spec["effects"], "effects_origin": ver.effects_origin,
-                    "author": author.display_name, "created_at": ver.created_at.isoformat(), "runs": runs,
-                    "own_draft": db.get(m.ScenarioDraft, ver.draft_id).owner_id == ctx.user.id})
+        runs = db.scalar(
+            select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.scenario_version_id == ver.id)
+        )
+        out.append(
+            {
+                "id": ver.id,
+                "draft_id": ver.draft_id,
+                "version": ver.version,
+                "name": ver.spec["name"],
+                "machine_id": ver.spec["machine_id"],
+                "duration_days": ver.spec["duration_days"],
+                "effects": ver.spec["effects"],
+                "effects_origin": ver.effects_origin,
+                "author": author.display_name,
+                "created_at": ver.created_at.isoformat(),
+                "runs": runs,
+                "own_draft": db.get(m.ScenarioDraft, ver.draft_id).owner_id == ctx.user.id,
+            }
+        )
     return out
 
 
@@ -308,16 +390,34 @@ def comparison(db: Session, ctx: OrgContext, shift: m.Shift, target_cycle_s: flo
     good_new = produced_new - rejected_new
     t = ideal / cav
     new = {
-        "produced": produced_new, "rejected": rejected_new, "good": good_new,
+        "produced": produced_new,
+        "rejected": rejected_new,
+        "good": good_new,
         "fulfillment": good_new / shift.target_good if shift.target_good else None,
-        "oee": good_new * t / c["planned_seconds"], "stop_seconds": c["stop_seconds"], "reject_rate": reject_rate,
+        "oee": good_new * t / c["planned_seconds"],
+        "stop_seconds": c["stop_seconds"],
+        "reject_rate": reject_rate,
     }
-    old = {k: c[k] for k in ("produced", "rejected", "good", "fulfillment", "oee", "stop_seconds")} | {"reject_rate": reject_rate}
+    old = {k: c[k] for k in ("produced", "rejected", "good", "fulfillment", "oee", "stop_seconds")} | {
+        "reject_rate": reject_rate
+    }
     return {
-        "shift": {"id": shift.id, "external_id": shift.external_id, "machine": shift.machine.external_id, "product": shift.product,
-                  "source": db.get(m.DataSource, shift.source_id).slug, "target_good": shift.target_good},
+        "shift": {
+            "id": shift.id,
+            "external_id": shift.external_id,
+            "machine": shift.machine.external_id,
+            "product": shift.product,
+            "source": db.get(m.DataSource, shift.source_id).slug,
+            "target_good": shift.target_good,
+        },
         "condition": {"slow_cycle_s": slow_avg, "target_cycle_s": target, "ideal_cycle_s": ideal, "episodes": len(eps)},
-        "kept": {"planned_seconds": c["planned_seconds"], "run_seconds": c["run_seconds"], "ideal_cycle_s": ideal, "active_cavities": cav, "reject_rate": reject_rate},
+        "kept": {
+            "planned_seconds": c["planned_seconds"],
+            "run_seconds": c["run_seconds"],
+            "ideal_cycle_s": ideal,
+            "active_cavities": cav,
+            "reject_rate": reject_rate,
+        },
         "original": old,
         "scenario": new,
         "delta_good": good_new - c["good"],

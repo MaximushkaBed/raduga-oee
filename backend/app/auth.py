@@ -59,7 +59,13 @@ def _token_hash(token: str) -> str:
 
 def create_session(db: Session, user: m.User) -> str:
     token = secrets.token_urlsafe(32)
-    db.add(m.AuthSession(token_hash=_token_hash(token), user_id=user.id, expires_at=utcnow() + timedelta(days=get_settings().session_days)))
+    db.add(
+        m.AuthSession(
+            token_hash=_token_hash(token),
+            user_id=user.id,
+            expires_at=utcnow() + timedelta(days=get_settings().session_days),
+        )
+    )
     db.commit()
     return token
 
@@ -139,12 +145,17 @@ def org_context(org_slug: str, user: m.User = Depends(current_user), db: Session
     membership = None
     if org is not None:
         membership = db.scalar(
-            select(m.Membership).where(m.Membership.user_id == user.id, m.Membership.organization_id == org.id, m.Membership.status == "active")
+            select(m.Membership).where(
+                m.Membership.user_id == user.id, m.Membership.organization_id == org.id, m.Membership.status == "active"
+            )
         )
     if org is None or membership is None:
         # Одинаковый ответ для чужой и несуществующей организации: не раскрываем факт существования.
         raise HTTPException(404, {"code": "not_found", "message": "Организация не найдена."})
     areas = {a.id: a.slug for a in db.scalars(select(m.Area).where(m.Area.organization_id == org.id))}
-    machine_area = {mc.external_id: areas[mc.area_id] for mc in db.scalars(select(m.Machine).where(m.Machine.organization_id == org.id))}
+    machine_area = {
+        mc.external_id: areas[mc.area_id]
+        for mc in db.scalars(select(m.Machine).where(m.Machine.organization_id == org.id))
+    }
     grants = [Grant(a.role, a.scope_type, list(a.scope_ids or [])) for a in membership.assignments]
     return OrgContext(user=user, org=org, grants=grants, machine_area=machine_area)

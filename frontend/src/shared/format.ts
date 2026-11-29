@@ -4,8 +4,19 @@ const intFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const pct1 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const dateFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ })
 const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: TZ })
-const timeSecFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: TZ })
-const dateTimeFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: TZ })
+const timeSecFmt = new Intl.DateTimeFormat('ru-RU', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZone: TZ,
+})
+const dateTimeFmt = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: TZ,
+})
 
 export const int = (n: number | null | undefined) => (n == null ? '—' : intFmt.format(n))
 
@@ -17,7 +28,8 @@ export function pct(x: number | null | undefined, digits: 'auto' | 1 = 'auto') {
   return `${pct1.format(v)}%`
 }
 
-export const minutes = (sec: number | null | undefined) => (sec == null ? '—' : `${intFmt.format(Math.round(sec / 60))} мин`)
+export const minutes = (sec: number | null | undefined) =>
+  sec == null ? '—' : `${intFmt.format(Math.round(sec / 60))} мин`
 export const date = (iso: string) => dateFmt.format(new Date(iso.length === 10 ? `${iso}T12:00:00+05:00` : iso))
 export const time = (iso: string) => timeFmt.format(new Date(iso))
 export const timeSec = (iso: string) => timeSecFmt.format(new Date(iso))
@@ -33,4 +45,9 @@ export const CATEGORY_TITLES: Record<string, string> = {
 }
 export const CATEGORIES = ['failure', 'changeover', 'material_wait', 'other'] as const
 
-export const STATE_TITLES: Record<string, string> = { RUN: 'Работа', STOP: 'Остановка', BREAK: 'Перерыв', NO_SIGNAL: 'Нет связи' }
+export const STATE_TITLES: Record<string, string> = {
+  RUN: 'Работа',
+  STOP: 'Остановка',
+  BREAK: 'Перерыв',
+  NO_SIGNAL: 'Нет связи',
+}

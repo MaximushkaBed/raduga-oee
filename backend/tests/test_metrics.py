@@ -1,24 +1,28 @@
 """Арифметика смен против spec/contracts/expected_metrics.json и контрольных примеров (D02–D13)."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 
+from app import db as dbmod
 from app import metrics
 from app import models as m
-from app import db as dbmod
 from app.services import shift_input
 
-EXPECTED = json.loads((Path(__file__).resolve().parents[2] / "spec" / "contracts" / "expected_metrics.json").read_text(encoding="utf-8"))
+EXPECTED = json.loads(
+    (Path(__file__).resolve().parents[2] / "spec" / "contracts" / "expected_metrics.json").read_text(encoding="utf-8")
+)
 
 
 def _shift(external_id: str):
     s = dbmod.session_factory()()
     org = s.scalar(select(m.Organization).where(m.Organization.slug == "raduga-demo"))
-    src = s.scalar(select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01"))
+    src = s.scalar(
+        select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01")
+    )
     sh = s.scalar(select(m.Shift).where(m.Shift.source_id == src.id, m.Shift.external_id == external_id))
     return s, sh
 
@@ -29,7 +33,16 @@ def test_all_shifts_match_expected(exp):
     c = metrics.compute(shift_input(s, sh))
     s.close()
     assert sh.machine.external_id == exp["machine"]
-    for key in ("run_seconds", "stop_seconds", "no_signal_seconds", "good", "rejected", "produced", "planned_seconds", "coverage"):
+    for key in (
+        "run_seconds",
+        "stop_seconds",
+        "no_signal_seconds",
+        "good",
+        "rejected",
+        "produced",
+        "planned_seconds",
+        "coverage",
+    ):
         assert c[key] == pytest.approx(exp[key]), key
     assert c["quality_scope"] == exp["quality_scope"]
     for key in ("availability", "performance", "quality", "oee", "fulfillment"):
@@ -49,7 +62,9 @@ def test_s01_control_values():
     assert c["oee"] == pytest.approx(0.76)
     assert c["fulfillment"] == pytest.approx(0.912)
     L = c["losses"]
-    assert (L["max_units"], L["stops_units"], L["slowdown_units"], L["scrap_units"], L["total_units"]) == pytest.approx((1800, 200, 160, 72, 432))
+    assert (L["max_units"], L["stops_units"], L["slowdown_units"], L["scrap_units"], L["total_units"]) == pytest.approx(
+        (1800, 200, 160, 72, 432)
+    )
     assert len(inp.cycles) == 720
 
 
@@ -94,10 +109,17 @@ def test_tpa02_ideal_time_per_unit():
 
 
 def test_zero_denominators_are_undefined_not_zero():
-    t0 = datetime(2026, 11, 1, 3, tzinfo=timezone.utc)
+    t0 = datetime(2026, 11, 1, 3, tzinfo=UTC)
     shift = metrics.ShiftIn(
-        start=t0, end=t0 + timedelta(hours=1), planned_seconds=3600, ideal_cycle_s=30, active_cavities=2, target_good=0,
-        states=[metrics.StateIn("X", t0, t0 + timedelta(hours=1), "STOP")], breaks=[], quality=metrics.QualityIn("whole_shift", 0, 0),
+        start=t0,
+        end=t0 + timedelta(hours=1),
+        planned_seconds=3600,
+        ideal_cycle_s=30,
+        active_cavities=2,
+        target_good=0,
+        states=[metrics.StateIn("X", t0, t0 + timedelta(hours=1), "STOP")],
+        breaks=[],
+        quality=metrics.QualityIn("whole_shift", 0, 0),
     )
     c = metrics.compute(shift)
     assert c["performance"] is None and c["quality"] is None

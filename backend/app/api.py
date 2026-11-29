@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Response, UploadFile, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -10,7 +21,16 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from . import emulator, ingestion, members, scenarios, services, streaming
 from . import models as m
-from .auth import COOKIE, OrgContext, create_session, current_user, drop_session, org_context, role_titles, verify_password
+from .auth import (
+    COOKIE,
+    OrgContext,
+    create_session,
+    current_user,
+    drop_session,
+    org_context,
+    role_titles,
+    verify_password,
+)
 from .config import get_settings
 from .db import get_db
 
@@ -28,7 +48,14 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
     if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, {"code": "invalid_credentials", "message": "Неверный логин или пароль."})
     token = create_session(db, user)
-    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=get_settings().cookie_secure, max_age=get_settings().session_days * 86400)
+    response.set_cookie(
+        COOKIE,
+        token,
+        httponly=True,
+        samesite="lax",
+        secure=get_settings().cookie_secure,
+        max_age=get_settings().session_days * 86400,
+    )
     return {"ok": True}
 
 
@@ -49,7 +76,15 @@ def me(user: m.User = Depends(current_user), db: Session = Depends(get_db)):
             {
                 "slug": org.slug,
                 "title": org.title,
-                "assignments": [{"role": a.role, "role_title": titles.get(a.role, a.role), "scope_type": a.scope_type, "scope_ids": a.scope_ids} for a in ms.assignments],
+                "assignments": [
+                    {
+                        "role": a.role,
+                        "role_title": titles.get(a.role, a.role),
+                        "scope_type": a.scope_type,
+                        "scope_ids": a.scope_ids,
+                    }
+                    for a in ms.assignments
+                ],
             }
         )
     return {"user": {"username": user.username, "display_name": user.display_name}, "organizations": orgs}
@@ -57,20 +92,45 @@ def me(user: m.User = Depends(current_user), db: Session = Depends(get_db)):
 
 @router.get("/organizations/{org_slug}/capabilities")
 def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    perms = ["production.read", "evidence.read", "ai.ask", "decisions.confirm", "decisions.propose", "notes.create", "sources.import", "sources.raw.read",
-             "sources.metadata.read", "scenarios.read", "scenarios.create", "runs.control_own", "org.members.read", "org.members.invite"]
+    perms = [
+        "production.read",
+        "evidence.read",
+        "ai.ask",
+        "decisions.confirm",
+        "decisions.propose",
+        "notes.create",
+        "sources.import",
+        "sources.raw.read",
+        "sources.metadata.read",
+        "scenarios.read",
+        "scenarios.create",
+        "runs.control_own",
+        "org.members.read",
+        "org.members.invite",
+    ]
     order = {"import": 0, "stream": 1, "replay": 2}
-    sources = sorted(db.scalars(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id)).all(), key=lambda s: (order.get(s.kind, 9), s.slug))
+    sources = sorted(
+        db.scalars(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id)).all(),
+        key=lambda s: (order.get(s.kind, 9), s.slug),
+    )
     return {
         "organization": {"slug": ctx.org.slug, "title": ctx.org.title},
         "roles": sorted(ctx.roles),
         "permissions": {p: {"any": ctx.can_any(p), "machines": sorted(ctx.machines_with(p))} for p in perms},
-        "sources": [{"slug": s.slug, "title": s.title, "kind": s.kind} for s in sources] if ctx.can_any("sources.metadata.read") else [],
+        "sources": [{"slug": s.slug, "title": s.title, "kind": s.kind} for s in sources]
+        if ctx.can_any("sources.metadata.read")
+        else [],
     }
 
 
 @router.get("/organizations/{org_slug}/shifts")
-def shifts(source: str, machine: str | None = None, until: datetime | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def shifts(
+    source: str,
+    machine: str | None = None,
+    until: datetime | None = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
     if not ctx.can_any("production.read"):
         raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к производственным данным."})
     src = services.get_source(db, ctx, source)
@@ -84,7 +144,13 @@ def analysis(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session 
 
 
 @router.get("/organizations/{org_slug}/events")
-def events(source: str, shift: str | None = None, status: str | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def events(
+    source: str,
+    shift: str | None = None,
+    status: str | None = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
     src = services.get_source(db, ctx, source)
     if shift:
         services.get_shift(db, ctx, shift)
@@ -100,11 +166,17 @@ def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = D
 
 
 @router.post("/organizations/{org_slug}/events/{event_id}/assessments", status_code=202)
-def assess(event_id: str, background: BackgroundTasks, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def assess(
+    event_id: str, background: BackgroundTasks, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+):
     e = services.get_event(db, ctx, event_id, permission="production.read")
     a = services.start_assessment(db, ctx, e)
     background.add_task(services.execute_assessment, a.id)
-    return {"assessment_id": a.id, "status": a.status, "links": {"event": f"/api/v1/organizations/{ctx.org.slug}/events/{e.id}"}}
+    return {
+        "assessment_id": a.id,
+        "status": a.status,
+        "links": {"event": f"/api/v1/organizations/{ctx.org.slug}/events/{e.id}"},
+    }
 
 
 class DecisionIn(BaseModel):
@@ -131,7 +203,9 @@ def sources(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db
         raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к источникам."})
     out = []
     for s in db.scalars(select(m.DataSource).where(m.DataSource.organization_id == ctx.org.id)):
-        batches = db.scalars(select(m.ImportBatch).where(m.ImportBatch.source_id == s.id).order_by(m.ImportBatch.created_at.desc())).all()
+        batches = db.scalars(
+            select(m.ImportBatch).where(m.ImportBatch.source_id == s.id).order_by(m.ImportBatch.created_at.desc())
+        ).all()
         out.append(
             {
                 "slug": s.slug,
@@ -154,16 +228,30 @@ def sources(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db
 
 
 @router.get("/organizations/{org_slug}/sources/{source}/records")
-def raw_records(source: str, schema: str, record_key: str | None = None, record_id: str | None = None, shift: str | None = None,
-                ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def raw_records(
+    source: str,
+    schema: str,
+    record_key: str | None = None,
+    record_id: str | None = None,
+    shift: str | None = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
     src = services.get_source(db, ctx, source)
-    q = select(m.RawRecord).where(m.RawRecord.organization_id == ctx.org.id, m.RawRecord.source_id == src.id, m.RawRecord.schema == schema)
+    q = select(m.RawRecord).where(
+        m.RawRecord.organization_id == ctx.org.id, m.RawRecord.source_id == src.id, m.RawRecord.schema == schema
+    )
     esc = lambda v: v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # noqa: E731
     if record_key:
         q = q.where(m.RawRecord.record_key == record_key)
     # ключ записи — «станок|смена|…»: сужаем выборку в SQL, точная проверка полей — ниже
     if shift:
-        q = q.where(or_(m.RawRecord.record_key.like(f"%|{esc(shift)}|%", escape="\\"), m.RawRecord.record_key.like(f"%|{esc(shift)}", escape="\\")))
+        q = q.where(
+            or_(
+                m.RawRecord.record_key.like(f"%|{esc(shift)}|%", escape="\\"),
+                m.RawRecord.record_key.like(f"%|{esc(shift)}", escape="\\"),
+            )
+        )
     if record_id:
         q = q.where(m.RawRecord.record_key.like(f"%|{esc(record_id)}", escape="\\"))
     rows = []
@@ -174,7 +262,16 @@ def raw_records(source: str, schema: str, record_key: str | None = None, record_
             continue
         if not ctx.can("sources.raw.read", r.payload.get("machine_id")):
             continue
-        rows.append({"schema": r.schema, "record_key": r.record_key, "filename": r.filename, "row": r.row_number, "payload": r.payload, "batch_id": r.batch_id})
+        rows.append(
+            {
+                "schema": r.schema,
+                "record_key": r.record_key,
+                "filename": r.filename,
+                "row": r.row_number,
+                "payload": r.payload,
+                "batch_id": r.batch_id,
+            }
+        )
     if (record_id or record_key) and not rows:
         raise services.not_found("Исходная запись не найдена.")
     return {"data": rows}
@@ -186,7 +283,12 @@ def _require_import(ctx: OrgContext):
 
 
 @router.post("/organizations/{org_slug}/imports/preview")
-async def import_preview(source: str = Form(...), files: list[UploadFile] = File(...), ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+async def import_preview(
+    source: str = Form(...),
+    files: list[UploadFile] = File(...),
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
     _require_import(ctx)
     src = services.get_source(db, ctx, source)
     payload = [(f.filename or "upload.csv", await f.read()) for f in files]
@@ -198,7 +300,9 @@ async def import_preview(source: str = Form(...), files: list[UploadFile] = File
 def _check_import_scope(ctx: OrgContext, batch: m.ImportBatch):
     for sh in batch.report.get("shifts", []):
         if not ctx.can("sources.import", sh["machine"]):
-            batch.report.setdefault("errors", []).append({"filename": None, "row": None, "field": "machine_id", "code": "machine_outside_scope"})
+            batch.report.setdefault("errors", []).append(
+                {"filename": None, "row": None, "field": "machine_id", "code": "machine_outside_scope"}
+            )
             batch.report["can_commit"] = False
 
 
@@ -214,7 +318,10 @@ def import_commit(batch_id: str, ctx: OrgContext = Depends(org_context), db: Ses
     try:
         report = ingestion.commit_batch(db, ctx.org, src, batch)
     except ingestion.ImportError_ as e:
-        raise HTTPException(409, {"code": "import_rejected", "message": "Пакет не принят: есть ошибки или конфликты.", "details": str(e)}) from None
+        raise HTTPException(
+            409,
+            {"code": "import_rejected", "message": "Пакет не принят: есть ошибки или конфликты.", "details": str(e)},
+        ) from None
     return {"batch_id": batch.id, "status": "committed", "report": report}
 
 
@@ -244,7 +351,11 @@ def list_runs(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_
     if not ctx.can_any("scenarios.read"):
         raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к сценариям."})
     out = []
-    for run in db.scalars(select(m.SimulationRun).where(m.SimulationRun.organization_id == ctx.org.id).order_by(m.SimulationRun.created_at.desc())):
+    for run in db.scalars(
+        select(m.SimulationRun)
+        .where(m.SimulationRun.organization_id == ctx.org.id)
+        .order_by(m.SimulationRun.created_at.desc())
+    ):
         if ctx.can("scenarios.read", services.run_machine(db, run)):
             out.append(services.run_dict(db, ctx, run, with_feed=False))
     return {"data": out}
@@ -264,7 +375,9 @@ def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_cont
         emulator.command(db, run, body.action, body.speed)
     except StaleDataError:
         db.rollback()
-        raise HTTPException(409, {"code": "version_conflict", "message": "Прогон изменился. Повторите команду."}) from None
+        raise HTTPException(
+            409, {"code": "version_conflict", "message": "Прогон изменился. Повторите команду."}
+        ) from None
     return services.run_dict(db, ctx, db.get(m.SimulationRun, run_id))
 
 
@@ -286,7 +399,9 @@ def stream_events(source: str, body: StreamIn, ctx: OrgContext = Depends(org_con
         db.commit()
     except streaming.StreamError as e:
         db.rollback()
-        raise HTTPException(422, {"code": "event_rejected", "message": "Событие отклонено.", "details": e.as_dict()}) from None
+        raise HTTPException(
+            422, {"code": "event_rejected", "message": "Событие отклонено.", "details": e.as_dict()}
+        ) from None
     return stats
 
 
@@ -320,12 +435,19 @@ def create_note(body: NoteIn, ctx: OrgContext = Depends(org_context), db: Sessio
 
 
 @router.post("/organizations/{org_slug}/notes/{note_id}/revisions", status_code=201)
-def revise_note(note_id: str, body: NoteRevisionIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def revise_note(
+    note_id: str, body: NoteRevisionIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+):
     return services.revise_note(db, ctx, note_id, body.comment, body.start, body.end, body.expected_revision)
 
 
 @router.get("/organizations/{org_slug}/overview")
-def overview(source: str = "training-01", date: str | None = None, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def overview(
+    source: str = "training-01",
+    date: str | None = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
     if not ctx.can_any("production.read"):
         raise HTTPException(403, {"code": "forbidden", "message": "Нет доступа к производственным данным."})
     src = services.get_source(db, ctx, source)
@@ -368,7 +490,9 @@ def members_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(g
 
 
 @router.put("/organizations/{org_slug}/members/{membership_id}/assignments")
-def members_assign(membership_id: str, body: AssignmentsIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def members_assign(
+    membership_id: str, body: AssignmentsIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+):
     members.set_assignments(db, ctx, membership_id, [a.model_dump() for a in body.assignments], body.expected_revision)
     return members.list_members(db, ctx)
 
@@ -399,7 +523,13 @@ def invitations_list(ctx: OrgContext = Depends(org_context), db: Session = Depen
 def invitations_create(body: InvitationIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     inv, token = members.create_invitation(db, ctx, [a.model_dump() for a in body.assignments], body.label)
     # Почтового адаптера нет: ссылку честно отдаём для копирования, токен показывается один раз.
-    return {"id": inv.id, "token": token, "path": f"/invite/{token}", "expires_at": services.iso(inv.expires_at), "delivery": "copy_link"}
+    return {
+        "id": inv.id,
+        "token": token,
+        "path": f"/invite/{token}",
+        "expires_at": services.iso(inv.expires_at),
+        "delivery": "copy_link",
+    }
 
 
 @router.post("/organizations/{org_slug}/invitations/{invitation_id}/revoke")
@@ -422,9 +552,15 @@ def invitation_accept(body: AcceptIn, user: m.User = Depends(current_user), db: 
 @router.post("/invitations/accept-new")
 def invitation_accept_new(body: AcceptNewIn, response: Response, db: Session = Depends(get_db)):
     user, token = members.accept_new_account(db, body.token, body.username, body.display_name, body.password)
-    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=get_settings().cookie_secure, max_age=get_settings().session_days * 86400)
+    response.set_cookie(
+        COOKIE,
+        token,
+        httponly=True,
+        samesite="lax",
+        secure=get_settings().cookie_secure,
+        max_age=get_settings().session_days * 86400,
+    )
     return {"username": user.username}
-
 
 
 # ---------------------------------------------------------------- сценарии, прогоны по сценарию, прогнозы
@@ -485,7 +621,9 @@ def draft_generate(draft_id: str, ctx: OrgContext = Depends(org_context), db: Se
 
 
 @router.patch("/organizations/{org_slug}/scenario-drafts/{draft_id}")
-def draft_patch(draft_id: str, body: DraftPatchIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def draft_patch(
+    draft_id: str, body: DraftPatchIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+):
     changes = body.model_dump(exclude_none=True, exclude={"expected_revision"})
     return _draft_out(db, scenarios.patch(db, ctx, draft_id, changes, body.expected_revision))
 
@@ -504,7 +642,9 @@ def scenario_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(
 
 
 @router.post("/organizations/{org_slug}/scenarios/{version_id}/runs", status_code=201)
-def scenario_run(version_id: str, body: ScenarioRunIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def scenario_run(
+    version_id: str, body: ScenarioRunIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+):
     run = scenarios.start_run(db, ctx, version_id, body.speed, body.seed, body.start_date)
     return services.run_dict(db, ctx, run)
 
@@ -528,7 +668,11 @@ def forecasts_list(ctx: OrgContext = Depends(org_context), db: Session = Depends
 def forecast_get(forecast_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     f = services.get_forecast(db, ctx, forecast_id)
     run = db.get(m.SimulationRun, f.run_id)
-    return {"forecast": services.forecast_dict(db, f), "run": services.run_dict(db, ctx, run, with_feed=False), "view": services.forecast_view(db, ctx, run)}
+    return {
+        "forecast": services.forecast_dict(db, f),
+        "run": services.run_dict(db, ctx, run, with_feed=False),
+        "view": services.forecast_view(db, ctx, run),
+    }
 
 
 @router.post("/organizations/{org_slug}/scenario-comparisons")

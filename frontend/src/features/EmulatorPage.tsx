@@ -11,13 +11,21 @@ import { CyclesChart, shiftChartProps, StateBar, StateLegend } from './charts'
 import { ErrorBox, Loading } from './common'
 import { ScenarioRunView } from './ScenarioRunView'
 
-const RUN_STATUS: Record<string, string> = { running: 'Идёт', paused: 'Пауза', completed: 'Смена завершена', failed: 'Ошибка' }
+const RUN_STATUS: Record<string, string> = {
+  running: 'Идёт',
+  paused: 'Пауза',
+  completed: 'Смена завершена',
+  failed: 'Ошибка',
+}
 
 /** /scenarios — запуск эмулятора ТПА и список прогонов. */
 export function ScenariosPage() {
   const { org, caps } = useSession()
   const navigate = useNavigate()
-  const shifts = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source: 'training-01' })}`)), [org])
+  const shifts = useAsync(
+    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source: 'training-01' })}`)),
+    [org],
+  )
   const runs = useAsync(() => api.get<{ data: RunInfo[] }>(orgUrl(org!, '/runs')), [org])
   const [template, setTemplate] = useState<string>('')
   const [speed, setSpeed] = useState(600)
@@ -45,16 +53,20 @@ export function ScenariosPage() {
       <div className="page-head">
         <div>
           <h1>Сценарии</h1>
-          <div className="subtitle">Эмулятор термопластавтомата: смена воспроизводится ускоренно, события поступают в систему по мере «работы» станка</div>
+          <div className="subtitle">
+            Эмулятор термопластавтомата: смена воспроизводится ускоренно, события поступают в систему по мере «работы»
+            станка
+          </div>
         </div>
       </div>
       <ScenarioList />
       <section className="panel emu-intro">
         <h2>Эмулятор ТПА</h2>
         <p className="muted">
-          Эмулятор берёт исходные строки выбранной смены и отдаёт их системе в том порядке и в тот момент, когда станок сообщил бы о них: задание — в
-          начале смены, смену состояния — в момент перехода, цикл — когда он закончился, запись мастера — по окончании её интервала, сводку брака — в
-          конце смены. Всё попадает в отдельный источник через обычный приём событий, учебные данные не меняются.
+          Эмулятор берёт исходные строки выбранной смены и отдаёт их системе в том порядке и в тот момент, когда станок
+          сообщил бы о них: задание — в начале смены, смену состояния — в момент перехода, цикл — когда он закончился,
+          запись мастера — по окончании её интервала, сводку брака — в конце смены. Всё попадает в отдельный источник
+          через обычный приём событий, учебные данные не меняются.
         </p>
         {canRun ? (
           <div className="import-row">
@@ -70,7 +82,13 @@ export function ScenariosPage() {
             </label>
             <div className="segmented" role="radiogroup" aria-label="Скорость">
               {[1, 60, 600, 5000].map((v) => (
-                <button key={v} role="radio" aria-checked={speed === v} className={speed === v ? 'active' : ''} onClick={() => setSpeed(v)}>
+                <button
+                  key={v}
+                  role="radio"
+                  aria-checked={speed === v}
+                  className={speed === v ? 'active' : ''}
+                  onClick={() => setSpeed(v)}
+                >
                   ×{v}
                 </button>
               ))}
@@ -110,7 +128,9 @@ export function ScenariosPage() {
                     <Link to={`/scenarios/runs/${r.id}`}>{r.source.title}</Link>
                   </td>
                   <td>
-                    {r.kind === 'scenario' ? `${r.scenario?.name} · ${r.machine}` : `${r.template?.shift} · ${r.machine}`}
+                    {r.kind === 'scenario'
+                      ? `${r.scenario?.name} · ${r.machine}`
+                      : `${r.template?.shift} · ${r.machine}`}
                   </td>
                   <td>{RUN_STATUS[r.status]}</td>
                   <td>
@@ -143,7 +163,10 @@ export function RunPage() {
   const navigate = useNavigate()
   const run = useAsync(() => api.get<RunInfo>(orgUrl(org!, `/runs/${runId}`)), [org, runId])
   const shiftId = run.data?.replay_shift_id
-  const analysis = useAsync(() => (shiftId ? api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)) : Promise.resolve(null)), [org, shiftId])
+  const analysis = useAsync(
+    () => (shiftId ? api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)) : Promise.resolve(null)),
+    [org, shiftId],
+  )
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const live = run.data?.status === 'running'
@@ -174,7 +197,10 @@ export function RunPage() {
     if (!run.data?.template) return
     setBusy(true)
     try {
-      const r = await api.post<RunInfo>(orgUrl(org!, '/runs'), { template_shift_id: run.data.template.shift_id, speed: run.data.speed })
+      const r = await api.post<RunInfo>(orgUrl(org!, '/runs'), {
+        template_shift_id: run.data.template.shift_id,
+        speed: run.data.speed,
+      })
       navigate(`/scenarios/runs/${r.id}`)
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Не удалось запустить.')
@@ -183,8 +209,18 @@ export function RunPage() {
     }
   }
 
-  if (run.error) return <Shell crumbs={['Сценарии']}><ErrorBox error={run.error} /></Shell>
-  if (!run.data) return <Shell crumbs={['Сценарии']}><Loading /></Shell>
+  if (run.error)
+    return (
+      <Shell crumbs={['Сценарии']}>
+        <ErrorBox error={run.error} />
+      </Shell>
+    )
+  if (!run.data)
+    return (
+      <Shell crumbs={['Сценарии']}>
+        <Loading />
+      </Shell>
+    )
   const r = run.data
   if (r.kind === 'scenario') return <ScenarioRunView r={r} org={org!} setRun={run.setData} />
   const a = analysis.data
@@ -193,7 +229,14 @@ export function RunPage() {
   const src = qs({ source: r.source.slug })
 
   return (
-    <Shell crumbs={[<Link key="s" to="/scenarios">Сценарии</Link>, r.source.title]}>
+    <Shell
+      crumbs={[
+        <Link key="s" to="/scenarios">
+          Сценарии
+        </Link>,
+        r.source.title,
+      ]}
+    >
       <div className="page-head">
         <div>
           <h1>Эмулятор {r.machine}</h1>
@@ -226,7 +269,14 @@ export function RunPage() {
             <>
               <div className="segmented" role="radiogroup" aria-label="Скорость">
                 {r.speeds.map((v) => (
-                  <button key={v} role="radio" aria-checked={r.speed === v} className={r.speed === v ? 'active' : ''} disabled={busy} onClick={() => cmd('speed', v)}>
+                  <button
+                    key={v}
+                    role="radio"
+                    aria-checked={r.speed === v}
+                    className={r.speed === v ? 'active' : ''}
+                    disabled={busy}
+                    onClick={() => cmd('speed', v)}
+                  >
                     ×{v}
                   </button>
                 ))}
@@ -270,17 +320,25 @@ export function RunPage() {
           <div className="kpi">
             <span className="kpi-label">Произведено (по циклам)</span>
             <b className="kpi-value">{int(lm ? lm.produced_cycles : mt.produced)}</b>
-            <span className="kpi-sub">{r.last_cycle ? `последний цикл №${r.last_cycle.no} · ${r.last_cycle.duration_s} с` : 'циклов ещё нет'}</span>
+            <span className="kpi-sub">
+              {r.last_cycle ? `последний цикл №${r.last_cycle.no} · ${r.last_cycle.duration_s} с` : 'циклов ещё нет'}
+            </span>
           </div>
           <div className="kpi">
             <span className="kpi-label">{lm ? 'Доступность на сейчас' : 'OEE'}</span>
             <b className="kpi-value">{lm ? pct(lm.availability, 1) : pct(mt.oee)}</b>
-            <span className="kpi-sub">{lm ? `работа ${minutes(mt.run_seconds)} из ${minutes(lm.planned_elapsed_seconds)}` : `${pct(mt.availability, 1)} × ${pct(mt.performance)} × ${pct(mt.quality)}`}</span>
+            <span className="kpi-sub">
+              {lm
+                ? `работа ${minutes(mt.run_seconds)} из ${minutes(lm.planned_elapsed_seconds)}`
+                : `${pct(mt.availability, 1)} × ${pct(mt.performance)} × ${pct(mt.quality)}`}
+            </span>
           </div>
           <div className="kpi">
             <span className="kpi-label">{lm ? 'Производительность' : 'Годные'}</span>
             <b className="kpi-value">{lm ? pct(lm.performance, 1) : int(mt.good)}</b>
-            <span className="kpi-sub">{lm ? 'брак станет известен в конце смены' : `брак ${int(mt.rejected)} · недовыпуск ${int(mt.shortfall)}`}</span>
+            <span className="kpi-sub">
+              {lm ? 'брак станет известен в конце смены' : `брак ${int(mt.rejected)} · недовыпуск ${int(mt.shortfall)}`}
+            </span>
           </div>
         </section>
       )}
@@ -308,7 +366,9 @@ export function RunPage() {
                 {a.events.length > 0 && (
                   <>
                     {' · '}
-                    <Link to={`/events${qs({ source: r.source.slug, shift: shiftId, status: 'all' })}`}>разобрать в «Событиях»</Link>
+                    <Link to={`/events${qs({ source: r.source.slug, shift: shiftId, status: 'all' })}`}>
+                      разобрать в «Событиях»
+                    </Link>
                   </>
                 )}
                 {' · '}эпизодов замедления: {a.episodes.length}
@@ -319,7 +379,13 @@ export function RunPage() {
             <div className="compare">
               <h3>
                 Итог прогона и исходная {r.template?.shift}{' '}
-                {r.comparison.identical ? <span className="status status-ok"><i /> совпадают</span> : <span className="text-stop">есть расхождения</span>}
+                {r.comparison.identical ? (
+                  <span className="status status-ok">
+                    <i /> совпадают
+                  </span>
+                ) : (
+                  <span className="text-stop">есть расхождения</span>
+                )}
               </h3>
               <table className="table compact">
                 <thead>
@@ -351,8 +417,8 @@ export function RunPage() {
         <aside className="panel side feed-panel">
           <h3>Поступившие события</h3>
           <div className="feed-counts small muted">
-            циклов {int(r.counts?.cycles ?? 0)} · состояний {int(r.counts?.state_changes ?? 0)} · сообщений {int(r.counts?.messages ?? 0)} · записей мастера{' '}
-            {int(r.counts?.notes ?? 0)}
+            циклов {int(r.counts?.cycles ?? 0)} · состояний {int(r.counts?.state_changes ?? 0)} · сообщений{' '}
+            {int(r.counts?.messages ?? 0)} · записей мастера {int(r.counts?.notes ?? 0)}
           </div>
           <ol className="feed">
             {r.feed?.map((f) => (
@@ -386,7 +452,6 @@ const COMPARE_ROWS: [string, string, (v: number | null) => string][] = [
   ['quality', 'Качество', p1],
   ['oee', 'OEE', p1],
 ]
-
 
 interface ScenarioRow {
   id: string
@@ -431,9 +496,14 @@ function ScenarioList() {
           </Link>
         )}
       </div>
-      <p className="muted small">Синтетические смены по проверенным условиям: виртуальные часы, прогноз на следующую смену и его проверка по факту.</p>
+      <p className="muted small">
+        Синтетические смены по проверенным условиям: виртуальные часы, прогноз на следующую смену и его проверка по
+        факту.
+      </p>
       {err && <div className="alert alert-error">{err}</div>}
-      {list.data && list.data.data.length === 0 && <p className="muted">{canCreate ? 'Создайте первый сценарий.' : 'Сценариев пока нет.'}</p>}
+      {list.data && list.data.data.length === 0 && (
+        <p className="muted">{canCreate ? 'Создайте первый сценарий.' : 'Сценариев пока нет.'}</p>
+      )}
       {list.data && list.data.data.length > 0 && (
         <table className="table">
           <thead>
@@ -451,7 +521,11 @@ function ScenarioList() {
             {list.data.data.map((x) => (
               <tr key={x.id}>
                 <td>
-                  <b>{x.name}</b> <span className="muted small">v{x.version}{x.effects_origin === 'ai' ? ' · с ИИ' : ''}</span>
+                  <b>{x.name}</b>{' '}
+                  <span className="muted small">
+                    v{x.version}
+                    {x.effects_origin === 'ai' ? ' · с ИИ' : ''}
+                  </span>
                 </td>
                 <td>{x.machine_id}</td>
                 <td>{x.duration_days}</td>

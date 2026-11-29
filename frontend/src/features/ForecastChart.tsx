@@ -60,7 +60,12 @@ export function ForecastChart({
       : ''
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="fchart" role="img" aria-label="Годные изделия по сменам: наблюдения и прогноз">
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="fchart"
+      role="img"
+      aria-label="Годные изделия по сменам: наблюдения и прогноз"
+    >
       {ticks.map((v) => (
         <g key={v}>
           <line x1={pad.l} x2={W - pad.r} y1={sy(v)} y2={sy(v)} className="grid" />
@@ -75,7 +80,14 @@ export function ForecastChart({
       </text>
       {fs.length > 1 && <polygon points={band} className="band" />}
       {fs.length === 1 && (
-        <rect x={sx(idx.get(fs[0].target_shift) ?? 0) - 8} y={sy(fs[0].range_high)} width={16} height={sy(fs[0].range_low) - sy(fs[0].range_high)} rx={4} className="band" />
+        <rect
+          x={sx(idx.get(fs[0].target_shift) ?? 0) - 8}
+          y={sy(fs[0].range_high)}
+          width={16}
+          height={sy(fs[0].range_low) - sy(fs[0].range_high)}
+          rx={4}
+          className="band"
+        />
       )}
       {nowIdx !== null && (
         <g>
@@ -89,7 +101,13 @@ export function ForecastChart({
       {complete.length > 1 && <polyline points={linePts} className="obs" />}
       {view.observations.map((o) =>
         o.good == null ? null : (
-          <circle key={o.shift} cx={sx(idx.get(o.shift) ?? 0)} cy={sy(o.good)} r={o.complete ? 3 : 4} className={o.complete ? 'obs-dot' : 'obs-partial'}>
+          <circle
+            key={o.shift}
+            cx={sx(idx.get(o.shift) ?? 0)}
+            cy={sy(o.good)}
+            r={o.complete ? 3 : 4}
+            className={o.complete ? 'obs-dot' : 'obs-partial'}
+          >
             <title>{`${o.shift}: ${int(o.good)} годных${o.complete ? '' : ' (только наблюдаемая часть — неполные данные)'}`}</title>
           </circle>
         ),

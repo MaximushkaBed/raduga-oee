@@ -68,7 +68,14 @@ export function EpisodePage() {
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const index = Number(search.get('episode') ?? '1')
-  const { data: d, error, reload } = useAsync(() => api.get<EpisodeDetail>(orgUrl(org!, `/shifts/${shiftId}/episodes/${index}`)), [org, shiftId, index])
+  const {
+    data: d,
+    error,
+    reload,
+  } = useAsync(
+    () => api.get<EpisodeDetail>(orgUrl(org!, `/shifts/${shiftId}/episodes/${index}`)),
+    [org, shiftId, index],
+  )
   const [showAll, setShowAll] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
 
@@ -78,10 +85,25 @@ export function EpisodePage() {
     navigate(`/shifts/${shiftId}/cycles${qs({ source, episode: String(i) })}`, { replace: true })
   }
   const overview = `/shifts/${shiftId}${qs({ source })}`
-  const crumbs = [<Link key="s" to={overview}>Смена {d?.context.shift ?? ''}</Link>, 'Циклы']
+  const crumbs = [
+    <Link key="s" to={overview}>
+      Смена {d?.context.shift ?? ''}
+    </Link>,
+    'Циклы',
+  ]
 
-  if (error) return <Shell crumbs={crumbs}><ErrorBox error={error} /></Shell>
-  if (!d) return <Shell crumbs={crumbs}><Loading /></Shell>
+  if (error)
+    return (
+      <Shell crumbs={crumbs}>
+        <ErrorBox error={error} />
+      </Shell>
+    )
+  if (!d)
+    return (
+      <Shell crumbs={crumbs}>
+        <Loading />
+      </Shell>
+    )
 
   const ep = d.episode
   const rows = showAll ? d.cycles : d.cycles.slice(0, SHOWN)
@@ -100,7 +122,10 @@ export function EpisodePage() {
             </span>
           </div>
           <div className="subtitle">
-            Интервал: <b className="ink">{hms(ep.start)}–{hms(ep.end)}</b>
+            Интервал:{' '}
+            <b className="ink">
+              {hms(ep.start)}–{hms(ep.end)}
+            </b>
           </div>
         </div>
         <div className="episode-head-right">
@@ -113,13 +138,23 @@ export function EpisodePage() {
             <span className="chip-ro">{date(d.context.date)}</span>
           </div>
           <div className="pager">
-            <button className="btn btn-ghost icon-btn" disabled={d.prev === null} onClick={() => d.prev && go(d.prev)} aria-label="Предыдущий эпизод">
+            <button
+              className="btn btn-ghost icon-btn"
+              disabled={d.prev === null}
+              onClick={() => d.prev && go(d.prev)}
+              aria-label="Предыдущий эпизод"
+            >
               <IconBack />
             </button>
             <span>
               {ep.index} из {d.total}
             </span>
-            <button className="btn btn-ghost icon-btn" disabled={d.next === null} onClick={() => d.next && go(d.next)} aria-label="Следующий эпизод">
+            <button
+              className="btn btn-ghost icon-btn"
+              disabled={d.next === null}
+              onClick={() => d.next && go(d.next)}
+              aria-label="Следующий эпизод"
+            >
               <IconChevron />
             </button>
           </div>
@@ -164,9 +199,7 @@ export function EpisodePage() {
             episodes={[{ index: ep.index, start: ep.start, end: ep.end, avg_duration_s: ep.avg_duration_s }]}
             label={`Циклы ${range(d.window.start, d.window.end)}`}
           />
-          <div className="muted small">
-            Показан эпизод и по 10 минут до и после него. {d.method}
-          </div>
+          <div className="muted small">Показан эпизод и по 10 минут до и после него. {d.method}</div>
 
           <div className="panel-head cycles-head">
             <h2>Циклы</h2>
@@ -211,10 +244,17 @@ export function EpisodePage() {
           ) : (
             <>
               <h2>Записи об интервале</h2>
-              <p className="muted small">Причина замедления не классифицируется автоматически — это наблюдения людей и сообщения станка.</p>
+              <p className="muted small">
+                Причина замедления не классифицируется автоматически — это наблюдения людей и сообщения станка.
+              </p>
               <ul className="evidence">
                 {d.evidence.map((r) => (
-                  <EvidenceItem key={`${r.record_id}-${r.revision ?? 0}`} r={r} org={org!} onSaved={() => reload(true)} />
+                  <EvidenceItem
+                    key={`${r.record_id}-${r.revision ?? 0}`}
+                    r={r}
+                    org={org!}
+                    onSaved={() => reload(true)}
+                  />
                 ))}
               </ul>
             </>
@@ -241,9 +281,14 @@ export function EpisodePage() {
               </button>
             )
           ) : (
-            <p className="muted small">Добавлять наблюдения могут мастер, оператор, технолог, наладчик и ОТК этого станка.</p>
+            <p className="muted small">
+              Добавлять наблюдения могут мастер, оператор, технолог, наладчик и ОТК этого станка.
+            </p>
           )}
-          <Link className="link all-episodes" to={`/shifts/${shiftId}${qs({ source, tab: 'cycles', episode: String(ep.index) })}`}>
+          <Link
+            className="link all-episodes"
+            to={`/shifts/${shiftId}${qs({ source, tab: 'cycles', episode: String(ep.index) })}`}
+          >
             Все эпизоды <IconArrow />
           </Link>
         </aside>
@@ -285,7 +330,12 @@ function NoteForm({
     setSaving(true)
     setError(null)
     try {
-      await api.post(orgUrl(org, '/notes'), { shift_id: shiftId, start: toIso(day, start), end: toIso(day, end), comment })
+      await api.post(orgUrl(org, '/notes'), {
+        shift_id: shiftId,
+        start: toIso(day, start),
+        end: toIso(day, end),
+        comment,
+      })
       await onSaved()
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Не удалось сохранить наблюдение.')
@@ -308,7 +358,14 @@ function NoteForm({
       </div>
       <label className="comment">
         Что наблюдали
-        <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} maxLength={1000} required placeholder="Например: форма перегрелась, цикл увеличили вручную" />
+        <textarea
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          rows={3}
+          maxLength={1000}
+          required
+          placeholder="Например: форма перегрелась, цикл увеличили вручную"
+        />
       </label>
       {error && (
         <div className="alert alert-error" role="alert">
@@ -348,7 +405,8 @@ function EvidenceItem({ r, org, onSaved }: { r: EpisodeEvidence; org: string; on
     }
   }
 
-  const who = r.kind === 'controller_message' ? 'Станок' : r.origin === 'user' ? (r.author ?? 'Сотрудник') : 'Мастер (журнал)'
+  const who =
+    r.kind === 'controller_message' ? 'Станок' : r.origin === 'user' ? (r.author ?? 'Сотрудник') : 'Мастер (журнал)'
   return (
     <li>
       <span className="ev-icon">{r.kind === 'controller_message' ? <IconMachine /> : <IconUser />}</span>
@@ -358,13 +416,25 @@ function EvidenceItem({ r, org, onSaved }: { r: EpisodeEvidence; org: string; on
         </b>
         {editing ? (
           <>
-            <textarea className="inline-edit" value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={1000} />
+            <textarea
+              className="inline-edit"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={3}
+              maxLength={1000}
+            />
             {error && <div className="alert alert-error small">{error}</div>}
             <div className="actions">
               <button className="btn btn-primary" onClick={save} disabled={saving || !text.trim() || text === r.text}>
                 Сохранить новую версию
               </button>
-              <button className="btn btn-ghost" onClick={() => { setEditing(false); setText(r.text) }}>
+              <button
+                className="btn btn-ghost"
+                onClick={() => {
+                  setEditing(false)
+                  setText(r.text)
+                }}
+              >
                 Отмена
               </button>
             </div>

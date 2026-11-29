@@ -5,9 +5,22 @@ import { useAsync } from '../shared/useAsync'
 import { useSession } from '../app/session'
 
 /** Выбор станка и даты выбирает существующую доступную смену; источник не переключается молча. */
-export function ShiftPicker({ org, source, current, onPick }: { org: string; source: string; current: Analysis['context']; onPick: (shiftId: string) => void }) {
+export function ShiftPicker({
+  org,
+  source,
+  current,
+  onPick,
+}: {
+  org: string
+  source: string
+  current: Analysis['context']
+  onPick: (shiftId: string) => void
+}) {
   const { caps } = useSession()
-  const { data } = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org, `/shifts${qs({ source })}`)), [org, source])
+  const { data } = useAsync(
+    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org, `/shifts${qs({ source })}`)),
+    [org, source],
+  )
   const shifts = data?.data ?? []
   const machines = Array.from(new Set(shifts.map((s) => s.machine))).sort()
   const dates = Array.from(new Set(shifts.filter((s) => s.machine === current.machine).map((s) => s.date))).sort()

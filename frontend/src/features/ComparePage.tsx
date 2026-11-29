@@ -11,7 +11,13 @@ import { ErrorBox, Loading } from './common'
 interface Cmp {
   shift: { id: string; external_id: string; machine: string; product: string; source: string; target_good: number }
   condition: { slow_cycle_s: number; target_cycle_s: number; ideal_cycle_s: number; episodes: number }
-  kept: { planned_seconds: number; run_seconds: number; ideal_cycle_s: number; active_cavities: number; reject_rate: number }
+  kept: {
+    planned_seconds: number
+    run_seconds: number
+    ideal_cycle_s: number
+    active_cavities: number
+    reject_rate: number
+  }
   original: Record<string, number | null>
   scenario: Record<string, number | null>
   delta_good: number
@@ -26,17 +32,32 @@ export function ComparePage() {
   const shiftId = search.get('shift')
   const target = search.get('target')
   const { data: c, error } = useAsync(
-    () => api.post<Cmp>(orgUrl(org!, '/scenario-comparisons'), { shift_id: shiftId, target_cycle_s: target ? Number(target) : null }),
+    () =>
+      api.post<Cmp>(orgUrl(org!, '/scenario-comparisons'), {
+        shift_id: shiftId,
+        target_cycle_s: target ? Number(target) : null,
+      }),
     [org, shiftId, target],
   )
   const [edit, setEdit] = useState(false)
 
-  if (error) return <Shell crumbs={['Сценарии', 'Без замедлений']}><ErrorBox error={error} /></Shell>
-  if (!c) return <Shell crumbs={['Сценарии', 'Без замедлений']}><Loading /></Shell>
+  if (error)
+    return (
+      <Shell crumbs={['Сценарии', 'Без замедлений']}>
+        <ErrorBox error={error} />
+      </Shell>
+    )
+  if (!c)
+    return (
+      <Shell crumbs={['Сценарии', 'Без замедлений']}>
+        <Loading />
+      </Shell>
+    )
 
   const back = `/shifts/${c.shift.id}${qs({ source })}`
   const options: number[] = []
-  for (let v = c.condition.ideal_cycle_s; v <= c.condition.slow_cycle_s + 1e-9; v += 1) options.push(Math.round(v * 10) / 10)
+  for (let v = c.condition.ideal_cycle_s; v <= c.condition.slow_cycle_s + 1e-9; v += 1)
+    options.push(Math.round(v * 10) / 10)
   const setTarget = (v: number) => {
     const next = new URLSearchParams(search)
     next.set('target', String(v))
@@ -55,13 +76,23 @@ export function ComparePage() {
   ]
 
   return (
-    <Shell crumbs={[<Link key="s" to="/scenarios">Сценарии</Link>, 'Без замедлений']}>
+    <Shell
+      crumbs={[
+        <Link key="s" to="/scenarios">
+          Сценарии
+        </Link>,
+        'Без замедлений',
+      ]}
+    >
       <Link className="btn btn-ghost back-btn" to={back}>
         <IconBack /> К смене {c.shift.external_id}
       </Link>
       <h1>Что, если убрать замедления?</h1>
       <div className="subtitle">
-        Расчётный сценарий · {c.shift.external_id} · {c.shift.machine} · <span className="source-chip inline"><i /> {caps?.sources.find((x) => x.slug === c.shift.source)?.title ?? c.shift.source}</span>
+        Расчётный сценарий · {c.shift.external_id} · {c.shift.machine} ·{' '}
+        <span className="source-chip inline">
+          <i /> {caps?.sources.find((x) => x.slug === c.shift.source)?.title ?? c.shift.source}
+        </span>
       </div>
 
       <div className="cond-bar">
@@ -71,7 +102,11 @@ export function ComparePage() {
         <span>→</span>
         <label className="select">
           <span className="sr-only">Целевой цикл</span>
-          <select value={c.condition.target_cycle_s} onChange={(e) => setTarget(Number(e.target.value))} disabled={!edit}>
+          <select
+            value={c.condition.target_cycle_s}
+            onChange={(e) => setTarget(Number(e.target.value))}
+            disabled={!edit}
+          >
             {options.map((v) => (
               <option key={v} value={v}>
                 {v} с
@@ -121,7 +156,10 @@ export function ComparePage() {
             <button className="btn btn-dark" onClick={() => setEdit((v) => !v)}>
               ✎ {edit ? 'Готово' : 'Изменить условия'}
             </button>
-            <Link className="btn btn-ghost" to={`/scenarios/new${qs({ machine: c.shift.machine, name: 'Постепенное замедление', description: desc })}`}>
+            <Link
+              className="btn btn-ghost"
+              to={`/scenarios/new${qs({ machine: c.shift.machine, name: 'Постепенное замедление', description: desc })}`}
+            >
               Создать сценарий на 21 день →
             </Link>
             <Link className="link" to={back}>

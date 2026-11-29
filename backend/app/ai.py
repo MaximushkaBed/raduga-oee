@@ -92,7 +92,11 @@ def validate_output(data: Any, supplied_ids: set[str]) -> dict:
     """Проверка структуры ответа модели по контракту. Бросает AssessmentError('invalid_output')."""
 
     def bad(reason: str):
-        raise AssessmentError("invalid_output", f"Ответ модели не прошёл проверку: {reason}.", raw_output=json.dumps(data, ensure_ascii=False))
+        raise AssessmentError(
+            "invalid_output",
+            f"Ответ модели не прошёл проверку: {reason}.",
+            raw_output=json.dumps(data, ensure_ascii=False),
+        )
 
     if not isinstance(data, dict):
         bad("не объект")
@@ -119,7 +123,13 @@ def validate_output(data: Any, supplied_ids: set[str]) -> dict:
         bad("предложение без категории или свидетельств")
     if status == "insufficient_evidence" and category is not None:
         bad("при нехватке свидетельств категория должна отсутствовать")
-    return {"status": status, "category": category, "explanation": explanation.strip(), "evidence_ids": ids, "conflict": conflict}
+    return {
+        "status": status,
+        "category": category,
+        "explanation": explanation.strip(),
+        "evidence_ids": ids,
+        "conflict": conflict,
+    }
 
 
 class ModelClient(Protocol):
@@ -166,7 +176,9 @@ class AnthropicClient:
         except TypeError as e:
             # SDK сообщает об отсутствии ключа как TypeError «Could not resolve authentication method».
             if "authentication" in str(e).lower():
-                raise AssessmentError("not_configured", "Ключ модели не задан: укажите ANTHROPIC_API_KEY в .env на сервере.") from e
+                raise AssessmentError(
+                    "not_configured", "Ключ модели не задан: укажите ANTHROPIC_API_KEY в .env на сервере."
+                ) from e
             raise
 
         request_id = getattr(response, "_request_id", None)
@@ -180,7 +192,9 @@ class AnthropicClient:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as e:
-            raise AssessmentError("invalid_output", "Ответ модели не является JSON.", raw_output=text, request_id=request_id) from e
+            raise AssessmentError(
+                "invalid_output", "Ответ модели не является JSON.", raw_output=text, request_id=request_id
+            ) from e
         return data, text, response.model, request_id
 
 
@@ -269,8 +283,16 @@ def generate_scenario_effects(description: str, spec: dict) -> dict:
     elif settings.ai_provider != "anthropic":
         raise AssessmentError("not_configured", "Подключение модели не настроено: задайте условия вручную.")
     else:
-        user_text = json.dumps({"description": description, "machine_id": spec["machine_id"], "duration_days": spec["duration_days"],
-                                "current_effects": spec["effects"], "baseline": spec["baseline"]}, ensure_ascii=False)
+        user_text = json.dumps(
+            {
+                "description": description,
+                "machine_id": spec["machine_id"],
+                "duration_days": spec["duration_days"],
+                "current_effects": spec["effects"],
+                "baseline": spec["baseline"],
+            },
+            ensure_ascii=False,
+        )
         try:
             client = anthropic.Anthropic()
             response = client.beta.messages.create(
@@ -278,14 +300,19 @@ def generate_scenario_effects(description: str, spec: dict) -> dict:
                 max_tokens=2000,
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
-                output_config={"effort": settings.ai_effort, "format": {"type": "json_schema", "schema": SCENARIO_SCHEMA}},
+                output_config={
+                    "effort": settings.ai_effort,
+                    "format": {"type": "json_schema", "schema": SCENARIO_SCHEMA},
+                },
                 system=SCENARIO_SYSTEM,
                 messages=[{"role": "user", "content": user_text}],
             )
         except anthropic.AuthenticationError as e:
             raise AssessmentError("auth_failed", "Ключ модели не принят провайдером: задайте условия вручную.") from e
         except anthropic.RateLimitError as e:
-            raise AssessmentError("rate_limited", "Превышен лимит запросов к модели. Повторите позже или задайте условия вручную.") from e
+            raise AssessmentError(
+                "rate_limited", "Превышен лимит запросов к модели. Повторите позже или задайте условия вручную."
+            ) from e
         except anthropic.APIStatusError as e:
             raise AssessmentError("provider_error", f"Ошибка провайдера модели ({e.status_code}).") from e
         except anthropic.APIConnectionError as e:
@@ -294,7 +321,9 @@ def generate_scenario_effects(description: str, spec: dict) -> dict:
             raise AssessmentError("not_configured", f"Модель не настроена: {e}") from e
         except TypeError as e:
             if "authentication" in str(e).lower():
-                raise AssessmentError("not_configured", "Ключ модели не задан (ANTHROPIC_API_KEY): задайте условия вручную.") from e
+                raise AssessmentError(
+                    "not_configured", "Ключ модели не задан (ANTHROPIC_API_KEY): задайте условия вручную."
+                ) from e
             raise
         if response.stop_reason != "end_turn" and response.stop_reason != "stop_sequence":
             raise AssessmentError("invalid_output", f"Модель не завершила ответ ({response.stop_reason}).")
@@ -315,4 +344,9 @@ def generate_scenario_effects(description: str, spec: dict) -> dict:
         }
     except (TypeError, ValueError) as e:
         raise AssessmentError("invalid_output", "Ответ модели содержит нечисловые значения.") from e
-    return {"effects": effects, "explanation": str(data["explanation"])[:700], "model": model, "prompt_version": SCENARIO_PROMPT_VERSION}
+    return {
+        "effects": effects,
+        "explanation": str(data["explanation"])[:700],
+        "model": model,
+        "prompt_version": SCENARIO_PROMPT_VERSION,
+    }

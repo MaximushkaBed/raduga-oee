@@ -62,9 +62,13 @@ class Membership(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     status: Mapped[str] = mapped_column(String(16), default="active")  # active / disabled
-    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # версия назначений для expected_revision
+    revision: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )  # версия назначений для expected_revision
     created_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utcnow, nullable=True)
-    assignments: Mapped[list[RoleAssignment]] = relationship(back_populates="membership", lazy="selectin", cascade="all, delete-orphan")
+    assignments: Mapped[list[RoleAssignment]] = relationship(
+        back_populates="membership", lazy="selectin", cascade="all, delete-orphan"
+    )
 
 
 class RoleAssignment(Base):
@@ -135,7 +139,9 @@ class RawRecord(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
-    batch_id: Mapped[str | None] = mapped_column(ForeignKey("import_batches.id"), nullable=True)  # None — потоковое событие
+    batch_id: Mapped[str | None] = mapped_column(
+        ForeignKey("import_batches.id"), nullable=True
+    )  # None — потоковое событие
     schema: Mapped[str] = mapped_column(String(32))
     record_key: Mapped[str] = mapped_column(String(256))
     filename: Mapped[str] = mapped_column(String(256))
@@ -260,7 +266,9 @@ class CauseAssessment(Base):
     __table_args__ = (Index("ix_cause_assessments_event_created", "event_id", "created_at"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("stop_events.id"))
-    status: Mapped[str] = mapped_column(String(32))  # running / proposed / needs_clarification / insufficient_evidence / error
+    status: Mapped[str] = mapped_column(
+        String(32)
+    )  # running / proposed / needs_clarification / insufficient_evidence / error
     category: Mapped[str | None] = mapped_column(String(32))
     explanation: Mapped[str | None] = mapped_column(Text)
     evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
@@ -310,7 +318,9 @@ class SimulationRun(Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"), unique=True)
     template_shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id"), nullable=True)  # для replay
-    scenario_version_id: Mapped[str | None] = mapped_column(ForeignKey("scenario_versions.id"), nullable=True)  # для scenario
+    scenario_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("scenario_versions.id"), nullable=True
+    )  # для scenario
     seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)  # первый день сценария, YYYY-MM-DD
     kind: Mapped[str] = mapped_column(String(16), default="replay")  # replay / scenario
@@ -331,7 +341,6 @@ class SimulationRun(Base):
 
     # Оптимистическая блокировка: команда пользователя и фоновый тик не перетирают друг друга.
     __mapper_args__ = {"version_id_col": revision}
-
 
 
 # ---------------------------------------------------------------- участники и доступ (экран 17)
@@ -367,7 +376,6 @@ class AccessAudit(Base):
     before: Mapped[dict | list | None] = mapped_column(JSON)
     after: Mapped[dict | list | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-
 
 
 # ---------------------------------------------------------------- сценарии и прогноз (экраны 05, 06, 07)

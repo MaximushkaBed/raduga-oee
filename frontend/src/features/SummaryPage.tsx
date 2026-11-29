@@ -32,7 +32,14 @@ interface SummaryRow {
 
 interface Summary {
   context: { source: string; source_title: string; date: string | null; dates: string[] }
-  totals: { machines: number; shifts: number; below_target: number; incomplete: number; downtime_machine_seconds: number; products: string[] }
+  totals: {
+    machines: number
+    shifts: number
+    below_target: number
+    incomplete: number
+    downtime_machine_seconds: number
+    products: string[]
+  }
   machines: SummaryRow[]
   attention: { kind: string; machine: string; shift: string; shift_id: string; title: string; text: string }[]
   pending_events: { count: number; first_shift_id: string | null }
@@ -54,7 +61,10 @@ export function SummaryPage() {
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const day = search.get('date')
-  const { data: o, error } = useAsync(() => api.get<Summary>(orgUrl(org!, `/overview${qs({ source, date: day })}`)), [org, source, day])
+  const { data: o, error } = useAsync(
+    () => api.get<Summary>(orgUrl(org!, `/overview${qs({ source, date: day })}`)),
+    [org, source, day],
+  )
 
   const setDay = (d: string) => {
     const next = new URLSearchParams(search)
@@ -64,12 +74,25 @@ export function SummaryPage() {
     setSearch(next, { replace: true })
   }
 
-  if (error) return <Shell crumbs={['Обзор']}><ErrorBox error={error} /></Shell>
-  if (!o) return <Shell crumbs={['Обзор']}><Loading /></Shell>
+  if (error)
+    return (
+      <Shell crumbs={['Обзор']}>
+        <ErrorBox error={error} />
+      </Shell>
+    )
+  if (!o)
+    return (
+      <Shell crumbs={['Обзор']}>
+        <Loading />
+      </Shell>
+    )
   if (!o.context.date)
     return (
       <Shell crumbs={['Обзор']}>
-        <Empty title="Нет доступных смен" text="Импортируйте данные в разделе «Источники» или проверьте свою область доступа." />
+        <Empty
+          title="Нет доступных смен"
+          text="Импортируйте данные в разделе «Источники» или проверьте свою область доступа."
+        />
       </Shell>
     )
 
@@ -169,7 +192,8 @@ export function SummaryPage() {
             </tbody>
           </table>
           <div className="footnote">
-            Годные считаются в штуках своего изделия: {t.products.length > 1 ? 'изделия разные, поэтому общей суммы деталей нет; ' : ''}
+            Годные считаются в штуках своего изделия:{' '}
+            {t.products.length > 1 ? 'изделия разные, поэтому общей суммы деталей нет; ' : ''}
             выполнение — доля от задания своей смены.
             {t.incomplete > 0 && ' * Только по зарегистрированной части смены: полный OEE и выполнение неизвестны.'}
           </div>
@@ -202,7 +226,10 @@ export function SummaryPage() {
             <i /> {o.pending_events.count} {plural(o.pending_events.count, 'остановка', 'остановки', 'остановок')}
           </span>
           {o.pending_events.first_shift_id ? (
-            <Link className="link" to={`/events${qs({ source, shift: o.pending_events.first_shift_id, status: 'pending' })}`}>
+            <Link
+              className="link"
+              to={`/events${qs({ source, shift: o.pending_events.first_shift_id, status: 'pending' })}`}
+            >
               Открыть очередь <IconArrow />
             </Link>
           ) : (
@@ -211,7 +238,15 @@ export function SummaryPage() {
         </div>
       </section>
 
-      <Comparison key={o.context.date} o={o} org={org!} source={source} search={search} setSearch={setSearch} onOpen={(id) => navigate(open(id))} />
+      <Comparison
+        key={o.context.date}
+        o={o}
+        org={org!}
+        source={source}
+        search={search}
+        setSearch={setSearch}
+        onOpen={(id) => navigate(open(id))}
+      />
     </Shell>
   )
 }
@@ -242,7 +277,10 @@ function Comparison({
     setBusy(true)
     setErr(null)
     try {
-      const [x, y] = await Promise.all([api.get<Analysis>(orgUrl(org, `/shifts/${a}/analysis`)), api.get<Analysis>(orgUrl(org, `/shifts/${b}/analysis`))])
+      const [x, y] = await Promise.all([
+        api.get<Analysis>(orgUrl(org, `/shifts/${a}/analysis`)),
+        api.get<Analysis>(orgUrl(org, `/shifts/${b}/analysis`)),
+      ])
       setResult([x, y])
       const next = new URLSearchParams(search)
       next.set('a', a)
@@ -270,7 +308,13 @@ function Comparison({
           <label key={lbl as string} className="select select-icon">
             <span className="sr-only">{lbl as string}</span>
             <IconMachine width={18} height={18} />
-            <select value={val as string} onChange={(e) => { (set as (v: string) => void)(e.target.value); setResult(null) }}>
+            <select
+              value={val as string}
+              onChange={(e) => {
+                ;(set as (v: string) => void)(e.target.value)
+                setResult(null)
+              }}
+            >
               {options.map((s) => (
                 <option key={s.shift_id} value={s.shift_id}>
                   {label(s)}
@@ -289,7 +333,8 @@ function Comparison({
         <>
           {!sameProduct && (
             <div className="alert alert-info small">
-              Изделия разные ({result[0].context.product} и {result[1].context.product}): штуки и время цикла не сопоставимы напрямую, сравнивайте доли — выполнение, A, P, Q, OEE и минуты простоя.
+              Изделия разные ({result[0].context.product} и {result[1].context.product}): штуки и время цикла не
+              сопоставимы напрямую, сравнивайте доли — выполнение, A, P, Q, OEE и минуты простоя.
             </div>
           )}
           <table className="table compact compare-table">
@@ -328,8 +373,19 @@ function Comparison({
 const ROWS: [string, (a: Analysis) => string][] = [
   ['Дата', (a) => date(a.context.date)],
   ['Изделие', (a) => a.context.product],
-  ['Идеальный цикл × гнёзда', (a) => `${a.metrics.ideal_cycle_s} с × ${a.metrics.active_cavities} = ${a.metrics.ideal_seconds_per_unit} с/шт`],
-  ['Данные', (a) => (a.metrics.complete ? 'Полные' : a.metrics.open ? 'Смена идёт' : `Частичные, покрытие ${pct(a.metrics.coverage, 1)}`)],
+  [
+    'Идеальный цикл × гнёзда',
+    (a) => `${a.metrics.ideal_cycle_s} с × ${a.metrics.active_cavities} = ${a.metrics.ideal_seconds_per_unit} с/шт`,
+  ],
+  [
+    'Данные',
+    (a) =>
+      a.metrics.complete
+        ? 'Полные'
+        : a.metrics.open
+          ? 'Смена идёт'
+          : `Частичные, покрытие ${pct(a.metrics.coverage, 1)}`,
+  ],
   ['Плановое время', (a) => minutes(a.metrics.planned_seconds)],
   ['Работа', (a) => minutes(a.metrics.run_seconds)],
   ['Простой', (a) => minutes(a.metrics.stop_seconds)],

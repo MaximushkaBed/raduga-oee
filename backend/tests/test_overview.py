@@ -13,7 +13,10 @@ def _ov(c, date=None):
 
 
 def _pending_via_queue(c, shift_ids):
-    return sum(c.get(f"{ORG}/events", params={"source": "training-01", "shift": s, "status": "pending"}).json()["total"] for s in shift_ids)
+    return sum(
+        c.get(f"{ORG}/events", params={"source": "training-01", "shift": s, "status": "pending"}).json()["total"]
+        for s in shift_ids
+    )
 
 
 def test_manager_summary_for_first_day(as_user):
@@ -24,12 +27,22 @@ def test_manager_summary_for_first_day(as_user):
     assert t["downtime_machine_seconds"] == 6000  # 100 машинных минут: 50 + 50
     assert t["products"] == ["Корпус", "Крышка"]  # разные изделия — общей суммы деталей нет
     s01, s02 = o["machines"]
-    assert (s01["machine"], s01["product"], s01["shift"], s01["good"], s01["target_good"]) == ("TPA-01", "Корпус", "S01", 1368, 1500)
+    assert (s01["machine"], s01["product"], s01["shift"], s01["good"], s01["target_good"]) == (
+        "TPA-01",
+        "Корпус",
+        "S01",
+        1368,
+        1500,
+    )
     assert s01["fulfillment"] == pytest.approx(0.912) and s01["oee"] == pytest.approx(0.76)
     assert (s02["machine"], s02["shift"], s02["good"], s02["target_good"]) == ("TPA-02", "S02", 3535, 3650)
     assert s02["fulfillment"] == pytest.approx(3535 / 3650) and s02["oee"] == pytest.approx(0.7855555555)
     att = o["attention"][0]
-    assert att["title"] == "TPA-01: ниже выполнение задания" and att["shift"] == "S01" and "остановки и замедления" in att["text"]
+    assert (
+        att["title"] == "TPA-01: ниже выполнение задания"
+        and att["shift"] == "S01"
+        and "остановки и замедления" in att["text"]
+    )
     assert o["pending_events"]["count"] == _pending_via_queue(c, [s01["shift_id"], s02["shift_id"]])
     assert o["permissions"]["decide"] is False  # руководитель не подтверждает причины
 
@@ -38,11 +51,18 @@ def test_pending_count_follows_decisions(as_user):
     anna, master = as_user("anna"), as_user("sergey")
     before = _ov(anna, "2026-11-01").json()
     s02 = before["machines"][1]
-    events = master.get(f"{ORG}/events", params={"source": "training-01", "shift": s02["shift_id"], "status": "pending"}).json()["data"]
+    events = master.get(
+        f"{ORG}/events", params={"source": "training-01", "shift": s02["shift_id"], "status": "pending"}
+    ).json()["data"]
     assert events, "у S02 должны быть неподтверждённые остановки"
     e = events[0]
     v = master.get(f"{ORG}/events/{e['id']}").json()["version"]
-    assert master.put(f"{ORG}/events/{e['id']}/decision", json={"category": "changeover", "expected_version": v}).status_code == 200
+    assert (
+        master.put(
+            f"{ORG}/events/{e['id']}/decision", json={"category": "changeover", "expected_version": v}
+        ).status_code
+        == 200
+    )
     after = _ov(anna, "2026-11-01").json()
     assert after["pending_events"]["count"] == before["pending_events"]["count"] - 1
     assert after["totals"]["downtime_machine_seconds"] == 6000  # решение не меняет простой
@@ -62,7 +82,11 @@ def test_incomplete_shift_is_separate(as_user):
 def test_default_date_is_latest_and_unknown_date_404(as_user):
     c = as_user("anna")
     o = _ov(c).json()
-    assert o["context"]["date"] == "2026-11-05" and o["context"]["dates"][0] == "2026-11-01" and len(o["context"]["dates"]) == 5
+    assert (
+        o["context"]["date"] == "2026-11-05"
+        and o["context"]["dates"][0] == "2026-11-01"
+        and len(o["context"]["dates"]) == 5
+    )
     assert _ov(c, "2026-12-31").status_code == 404
 
 

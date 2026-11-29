@@ -45,7 +45,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh])
 
   return (
-    <Ctx.Provider value={{ me, org: me?.organizations[0]?.slug ?? null, caps, loading, refresh, logout }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ me, org: me?.organizations[0]?.slug ?? null, caps, loading, refresh, logout }}>
+      {children}
+    </Ctx.Provider>
   )
 }
 

@@ -53,7 +53,9 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
         key={n.to}
         to={n.to}
         end={n.to === '/shifts'}
-        className={({ isActive }) => `nav-item${isActive || (n.to === '/overview' && location.pathname.startsWith('/shifts/')) ? ' active' : ''}`}
+        className={({ isActive }) =>
+          `nav-item${isActive || (n.to === '/overview' && location.pathname.startsWith('/shifts/')) ? ' active' : ''}`
+        }
       >
         {n.icon}
         <span>{n.label}</span>
@@ -99,7 +101,13 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
                 {Array.from(new Set(me.organizations[0].assignments.map((a) => a.role_title))).join(' · ')}
               </span>
             ) : null}
-            <button className="avatar" onClick={() => setMenu((v) => !v)} aria-haspopup="menu" aria-expanded={menu} title={me?.user.display_name}>
+            <button
+              className="avatar"
+              onClick={() => setMenu((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              title={me?.user.display_name}
+            >
               {initials}
             </button>
             {menu && (
@@ -114,7 +122,9 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
                       {a.role_title}
                       <span className="muted">
                         {' · '}
-                        {a.scope_type === 'organization' ? 'вся организация' : `${a.scope_type === 'area' ? 'участок' : 'станок'} ${a.scope_ids.join(', ')}`}
+                        {a.scope_type === 'organization'
+                          ? 'вся организация'
+                          : `${a.scope_type === 'area' ? 'участок' : 'станок'} ${a.scope_ids.join(', ')}`}
                       </span>
                     </div>
                   ))}

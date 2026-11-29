@@ -13,7 +13,10 @@ export function ShiftsPage() {
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const until = search.get('until')
-  const { data, error } = useAsync(() => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source, until })}`)), [org, source, until])
+  const { data, error } = useAsync(
+    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source, until })}`)),
+    [org, source, until],
+  )
   const rows = data?.data ?? []
   const machines = new Set(rows.map((r) => r.machine))
   const incomplete = rows.filter((r) => !r.complete).length
@@ -24,7 +27,8 @@ export function ShiftsPage() {
         <div>
           <h1>Смены</h1>
           <div className="subtitle">
-            Производственные смены и их результаты{until ? ` · история с отсечкой ${until.slice(8, 10)}.${until.slice(5, 7)} ${until.slice(11, 16)}` : ''}
+            Производственные смены и их результаты
+            {until ? ` · история с отсечкой ${until.slice(8, 10)}.${until.slice(5, 7)} ${until.slice(11, 16)}` : ''}
           </div>
         </div>
       </div>
@@ -33,7 +37,8 @@ export function ShiftsPage() {
       {data && (
         <section className="panel">
           <div className="muted small summary-line">
-            {rows.length} смен · {machines.size} станк{machines.size === 1 ? '' : 'а'} · {incomplete} с неполными данными
+            {rows.length} смен · {machines.size} станк{machines.size === 1 ? '' : 'а'} · {incomplete} с неполными
+            данными
           </div>
           <table className="table clickable">
             <thead>
@@ -66,13 +71,29 @@ export function ShiftsPage() {
                   </td>
                   <td className="num">{pct(s.fulfillment, 1)}</td>
                   <td className="num">{pct(s.oee, 1)}</td>
-                  <td>{s.complete ? 'Полные' : <span className="text-warn">Частичные · {minutes(s.no_signal_seconds)} без связи</span>}</td>
-                  <td>{s.pending_events > 0 ? `${s.pending_events} на проверке` : <span className="muted">разобраны</span>}</td>
+                  <td>
+                    {s.complete ? (
+                      'Полные'
+                    ) : (
+                      <span className="text-warn">Частичные · {minutes(s.no_signal_seconds)} без связи</span>
+                    )}
+                  </td>
+                  <td>
+                    {s.pending_events > 0 ? (
+                      `${s.pending_events} на проверке`
+                    ) : (
+                      <span className="muted">разобраны</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {incomplete > 0 && <div className="footnote">* Годные только по зарегистрированной части смены; полный OEE и выполнение задания неизвестны.</div>}
+          {incomplete > 0 && (
+            <div className="footnote">
+              * Годные только по зарегистрированной части смены; полный OEE и выполнение задания неизвестны.
+            </div>
+          )}
         </section>
       )}
     </Shell>

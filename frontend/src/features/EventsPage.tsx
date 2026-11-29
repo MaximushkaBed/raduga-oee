@@ -32,12 +32,29 @@ export function EventsIndex() {
     }
     if (!shift) return { shift: null, events: [] as EventRow[] }
     const ev = await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift, status })}`))
-    const all = ev.data.length ? ev.data : (await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift, status: 'all' })}`))).data
+    const all = ev.data.length
+      ? ev.data
+      : (await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift, status: 'all' })}`))).data
     return { shift, events: all }
   }, [org, source, shiftParam, status])
-  if (error) return <Shell crumbs={['События']}><ErrorBox error={error} /></Shell>
-  if (!data) return <Shell crumbs={['События']}><Loading /></Shell>
-  if (!data.events.length) return <Shell crumbs={['События']}><Empty title="Событий нет" text="В выбранной смене нет остановок." /></Shell>
+  if (error)
+    return (
+      <Shell crumbs={['События']}>
+        <ErrorBox error={error} />
+      </Shell>
+    )
+  if (!data)
+    return (
+      <Shell crumbs={['События']}>
+        <Loading />
+      </Shell>
+    )
+  if (!data.events.length)
+    return (
+      <Shell crumbs={['События']}>
+        <Empty title="Событий нет" text="В выбранной смене нет остановок." />
+      </Shell>
+    )
   return <Navigate to={`/events/${data.events[0].id}${qs({ source, shift: data.shift, status })}`} replace />
 }
 
@@ -52,10 +69,16 @@ export function EventsPage() {
   const detail = useAsync(() => api.get<EventDetail>(orgUrl(org!, `/events/${eventId}`)), [org, eventId])
   const shiftId = search.get('shift') ?? detail.data?.shift_id ?? null
   const queue = useAsync(
-    () => (shiftId ? api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift: shiftId, status })}`)) : Promise.resolve({ data: [] })),
+    () =>
+      shiftId
+        ? api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift: shiftId, status })}`))
+        : Promise.resolve({ data: [] }),
     [org, source, shiftId, status],
   )
-  const shift = useAsync(() => (shiftId ? api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)) : Promise.resolve(null)), [org, shiftId])
+  const shift = useAsync(
+    () => (shiftId ? api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)) : Promise.resolve(null)),
+    [org, shiftId],
+  )
 
   // Пока анализ выполняется — опрашиваем событие.
   const running = detail.data?.assessment?.status === 'running'
@@ -84,7 +107,12 @@ export function EventsPage() {
   }
 
   const e = detail.data
-  const crumbs = [<Link key="s" to={shiftId ? `/shifts/${shiftId}${qs({ source })}` : '/overview'}>Смена {e?.shift ?? ''}</Link>, 'События']
+  const crumbs = [
+    <Link key="s" to={shiftId ? `/shifts/${shiftId}${qs({ source })}` : '/overview'}>
+      Смена {e?.shift ?? ''}
+    </Link>,
+    'События',
+  ]
   const mt = shift.data?.metrics
 
   return (
@@ -117,7 +145,12 @@ export function EventsPage() {
         <section className="queue" aria-label="Очередь остановок">
           <div className="chips" role="group" aria-label="Фильтр статуса">
             {FILTERS.map(([k, label]) => (
-              <button key={k} className={`chip${status === k ? ' active' : ''}`} onClick={() => setFilter(k)} aria-pressed={status === k}>
+              <button
+                key={k}
+                className={`chip${status === k ? ' active' : ''}`}
+                onClick={() => setFilter(k)}
+                aria-pressed={status === k}
+              >
                 {label}
               </button>
             ))}
@@ -127,15 +160,26 @@ export function EventsPage() {
           <ul>
             {queue.data?.data.map((q) => (
               <li key={q.id}>
-                <Link to={`/events/${q.id}${qs({ source, shift: shiftId, status })}`} className={`queue-item${q.id === eventId ? ' active' : ''}`}>
+                <Link
+                  to={`/events/${q.id}${qs({ source, shift: shiftId, status })}`}
+                  className={`queue-item${q.id === eventId ? ' active' : ''}`}
+                >
                   <IconSpark width={18} height={18} className="muted" />
                   <span className="qi-body">
                     <b>
                       {range(q.start, q.end)} · {minutes(q.duration_seconds)}
-                      {q.decision ? ` · ${q.decision.category_title}` : q.assessment?.category_title ? ` · ${q.assessment.category_title}` : ''}
+                      {q.decision
+                        ? ` · ${q.decision.category_title}`
+                        : q.assessment?.category_title
+                          ? ` · ${q.assessment.category_title}`
+                          : ''}
                     </b>
                     <span className="muted small">
-                      {q.decision ? `Решение мастера · ${q.decision.author}` : q.assessment ? aiStatusShort(q) : 'Анализ не выполнен'}
+                      {q.decision
+                        ? `Решение мастера · ${q.decision.author}`
+                        : q.assessment
+                          ? aiStatusShort(q)
+                          : 'Анализ не выполнен'}
                     </span>
                   </span>
                   <span className={`ring ring-${q.review_status}`} aria-label={reviewTitle(q.review_status)} />
@@ -148,7 +192,17 @@ export function EventsPage() {
         <section className="detail">
           {detail.error && <ErrorBox error={detail.error} />}
           {!e && !detail.error && <Loading />}
-          {e && <EventDetailView key={e.id} e={e} org={org!} source={source} onChanged={refreshAll} queue={queue.data?.data ?? []} onNext={(id) => navigate(`/events/${id}${qs({ source, shift: shiftId, status: 'pending' })}`)} />}
+          {e && (
+            <EventDetailView
+              key={e.id}
+              e={e}
+              org={org!}
+              source={source}
+              onChanged={refreshAll}
+              queue={queue.data?.data ?? []}
+              onNext={(id) => navigate(`/events/${id}${qs({ source, shift: shiftId, status: 'pending' })}`)}
+            />
+          )}
         </section>
       </div>
     </Shell>
@@ -157,11 +211,25 @@ export function EventsPage() {
 
 function aiStatusShort(q: EventRow) {
   const s = q.assessment?.status
-  return s === 'running' ? 'Анализ выполняется…' : s === 'error' ? 'Ошибка анализа' : s === 'insufficient_evidence' ? 'Недостаточно свидетельств' : s === 'needs_clarification' ? 'ИИ: нужно уточнить' : 'Предложение ИИ'
+  return s === 'running'
+    ? 'Анализ выполняется…'
+    : s === 'error'
+      ? 'Ошибка анализа'
+      : s === 'insufficient_evidence'
+        ? 'Недостаточно свидетельств'
+        : s === 'needs_clarification'
+          ? 'ИИ: нужно уточнить'
+          : 'Предложение ИИ'
 }
 
 function reviewTitle(s: string) {
-  return s === 'confirmed' ? 'Подтверждено' : s === 'needs_clarification' ? 'Нужно уточнить' : s === 'needs_review' ? 'Нужен пересмотр' : 'На проверке'
+  return s === 'confirmed'
+    ? 'Подтверждено'
+    : s === 'needs_clarification'
+      ? 'Нужно уточнить'
+      : s === 'needs_review'
+        ? 'Нужен пересмотр'
+        : 'На проверке'
 }
 
 function EventDetailView({
@@ -189,7 +257,9 @@ function EventDetailView({
   async function openRaw(recordId: string, schema: string) {
     setRaw({ ev: recordId })
     try {
-      const r = await api.get<{ data: RawRecord[] }>(orgUrl(org, `/sources/${source}/records${qs({ schema, record_id: recordId, shift: e.shift })}`))
+      const r = await api.get<{ data: RawRecord[] }>(
+        orgUrl(org, `/sources/${source}/records${qs({ schema, record_id: recordId, shift: e.shift })}`),
+      )
       setRaw({ ev: recordId, data: r.data[0] })
     } catch (err) {
       setRaw({ ev: recordId, error: err instanceof ApiError ? err.message : 'Не удалось открыть запись.' })
@@ -215,7 +285,9 @@ function EventDetailView({
       <div className="detail-head">
         <h2>Остановка {range(e.start, e.end)}</h2>
         <div className="detail-meta">
-          <span className={`status status-${e.review_status === 'confirmed' ? 'ok' : e.review_status === 'needs_clarification' || e.review_status === 'needs_review' ? 'warn' : 'pending'} pill`}>
+          <span
+            className={`status status-${e.review_status === 'confirmed' ? 'ok' : e.review_status === 'needs_clarification' || e.review_status === 'needs_review' ? 'warn' : 'pending'} pill`}
+          >
             <i /> {reviewTitle(e.review_status)}
           </span>
           <span className="muted">Длительность</span> <b>{minutes(e.duration_seconds)}</b>
@@ -224,14 +296,21 @@ function EventDetailView({
       <StateBar states={e.states} start={windowStart} end={windowEnd} highlight={e.record_id} showTimes />
 
       <h3>Доказательства</h3>
-      {e.evidence.length === 0 && <p className="muted">Нет сообщений станка и записей мастера, связанных с этой остановкой.</p>}
+      {e.evidence.length === 0 && (
+        <p className="muted">Нет сообщений станка и записей мастера, связанных с этой остановкой.</p>
+      )}
       <ul className="evidence">
         {e.evidence.map((r) => (
           <li key={r.record_id}>
             <span className="ev-icon">{r.kind === 'controller_message' ? <IconMachine /> : <IconUser />}</span>
             <div className="ev-body">
               <b>
-                {r.kind === 'controller_message' ? 'Станок' : r.origin === 'user' ? (r.author ?? 'Сотрудник') : 'Мастер'} · {r.time ? timeSec(r.time) : `${time(r.start!)}–${time(r.end!)}`}
+                {r.kind === 'controller_message'
+                  ? 'Станок'
+                  : r.origin === 'user'
+                    ? (r.author ?? 'Сотрудник')
+                    : 'Мастер'}{' '}
+                · {r.time ? timeSec(r.time) : `${time(r.start!)}–${time(r.end!)}`}
               </b>
               <span>{r.text}</span>
               <span className="muted small">{r.record_id}</span>
@@ -276,12 +355,29 @@ function EventDetailView({
 
       <AiBlock e={e} asking={asking} askError={askError} onAsk={ask} />
 
-      <DecisionBlock e={e} org={org} onSaved={onChanged} queue={queue} onNext={onNext} suggested={as && (as.status === 'proposed' || as.status === 'needs_clarification') ? as.category : null} />
+      <DecisionBlock
+        e={e}
+        org={org}
+        onSaved={onChanged}
+        queue={queue}
+        onNext={onNext}
+        suggested={as && (as.status === 'proposed' || as.status === 'needs_clarification') ? as.category : null}
+      />
     </>
   )
 }
 
-function AiBlock({ e, asking, askError, onAsk }: { e: EventDetail; asking: boolean; askError: string | null; onAsk: () => void }) {
+function AiBlock({
+  e,
+  asking,
+  askError,
+  onAsk,
+}: {
+  e: EventDetail
+  asking: boolean
+  askError: string | null
+  onAsk: () => void
+}) {
   const as = e.assessment
   const canAsk = e.permissions.ask_ai
   const button = (label: string) =>
@@ -296,7 +392,11 @@ function AiBlock({ e, asking, askError, onAsk }: { e: EventDetail; asking: boole
     body = (
       <>
         <div className="ai-title">Анализ ИИ ещё не выполнялся</div>
-        <p className="muted">Модель получит {e.evidence.length ? e.evidence.map((x) => x.record_id).join(' и ') : 'пустой список свидетельств'} и предложит категорию.</p>
+        <p className="muted">
+          Модель получит{' '}
+          {e.evidence.length ? e.evidence.map((x) => x.record_id).join(' и ') : 'пустой список свидетельств'} и
+          предложит категорию.
+        </p>
         {button('Запросить анализ ИИ')}
       </>
     )
@@ -313,13 +413,18 @@ function AiBlock({ e, asking, askError, onAsk }: { e: EventDetail; asking: boole
     )
   } else {
     const title =
-      as.status === 'insufficient_evidence' ? 'Недостаточно свидетельств' : as.status === 'needs_clarification' ? `Нужно уточнить${as.category_title ? ` · вероятно ${as.category_title}` : ''}` : `Предложение ИИ: ${as.category_title}`
+      as.status === 'insufficient_evidence'
+        ? 'Недостаточно свидетельств'
+        : as.status === 'needs_clarification'
+          ? `Нужно уточнить${as.category_title ? ` · вероятно ${as.category_title}` : ''}`
+          : `Предложение ИИ: ${as.category_title}`
     body = (
       <>
         <div className="ai-title">{title}</div>
         <p>{as.explanation}</p>
         <div className="muted small">
-          Опирается на {as.evidence_ids.join(', ') || '—'} · {as.served_model ?? as.model} · {as.prompt_version} · {dateTime(as.finished_at ?? as.created_at)}
+          Опирается на {as.evidence_ids.join(', ') || '—'} · {as.served_model ?? as.model} · {as.prompt_version} ·{' '}
+          {dateTime(as.finished_at ?? as.created_at)}
           {as.stale && ' · свидетельства изменились после анализа'}
         </div>
         {button('Повторить анализ')}
@@ -391,7 +496,11 @@ function DecisionBlock({
     setError(null)
     idemKey.current ??= crypto.randomUUID()
     try {
-      await api.put(orgUrl(org, `/events/${e.id}/decision`), { category: choice, comment: comment || null, expected_version: e.version }, { 'Idempotency-Key': idemKey.current })
+      await api.put(
+        orgUrl(org, `/events/${e.id}/decision`),
+        { category: choice, comment: comment || null, expected_version: e.version },
+        { 'Idempotency-Key': idemKey.current },
+      )
       idemKey.current = null
       setJustSaved(true)
       setEditing(false)
@@ -417,7 +526,8 @@ function DecisionBlock({
             </div>
           )}
           <p className="decision-current">
-            <b>{current.category_title}</b> · {current.author}, {dateTime(current.created_at)} · версия {current.revision}
+            <b>{current.category_title}</b> · {current.author}, {dateTime(current.created_at)} · версия{' '}
+            {current.revision}
             {current.comment && <> — «{current.comment}»</>}
           </p>
           <div className="actions">
@@ -437,7 +547,8 @@ function DecisionBlock({
       ) : (
         <>
           <div className="muted">
-            Причина остановки {current ? `(сохранена версия ${current.revision}: ${current.category_title})` : '(вердикт не сохранён)'}
+            Причина остановки{' '}
+            {current ? `(сохранена версия ${current.revision}: ${current.category_title})` : '(вердикт не сохранён)'}
           </div>
           <div className="radios" role="radiogroup" aria-label="Категория причины" ref={radios}>
             {CATEGORIES.map((c) => (
@@ -450,7 +561,13 @@ function DecisionBlock({
           {(differs || current) && (
             <label className="comment">
               Комментарий
-              <textarea value={comment} onChange={(ev) => setComment(ev.target.value)} maxLength={1000} rows={2} placeholder="Почему причина отличается от предложения" />
+              <textarea
+                value={comment}
+                onChange={(ev) => setComment(ev.target.value)}
+                maxLength={1000}
+                rows={2}
+                placeholder="Почему причина отличается от предложения"
+              />
             </label>
           )}
           {error && (
@@ -469,7 +586,10 @@ function DecisionBlock({
                 <button className="btn btn-primary" onClick={save} disabled={saving || !choice}>
                   {saving ? 'Сохранение…' : 'Подтвердить'}
                 </button>
-                <button className="btn btn-ghost" onClick={() => radios.current?.querySelector<HTMLInputElement>('input:not(:checked)')?.focus()}>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => radios.current?.querySelector<HTMLInputElement>('input:not(:checked)')?.focus()}
+                >
                   Изменить причину
                 </button>
               </>
@@ -503,7 +623,11 @@ function DecisionBlock({
               <ol>
                 {e.assessment_history.map((a) => (
                   <li key={a.id} className="small">
-                    {dateTime(a.created_at)} · {a.status === 'error' ? `ошибка: ${a.error?.code}` : `${a.status}${a.category_title ? `: ${a.category_title}` : ''}`} · {a.served_model ?? a.model}
+                    {dateTime(a.created_at)} ·{' '}
+                    {a.status === 'error'
+                      ? `ошибка: ${a.error?.code}`
+                      : `${a.status}${a.category_title ? `: ${a.category_title}` : ''}`}{' '}
+                    · {a.served_model ?? a.model}
                   </li>
                 ))}
               </ol>

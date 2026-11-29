@@ -15,9 +15,22 @@ const short = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`
 /** /forecasts — прогнозы всех доступных прогонов по сценарию. */
 export function ForecastsPage() {
   const { org } = useSession()
-  const { data, error } = useAsync(() => api.get<{ data: { run: RunInfo; forecasts: ForecastInfo[] }[] }>(orgUrl(org!, '/forecasts')), [org])
-  if (error) return <Shell crumbs={['Прогноз']}><ErrorBox error={error} /></Shell>
-  if (!data) return <Shell crumbs={['Прогноз']}><Loading /></Shell>
+  const { data, error } = useAsync(
+    () => api.get<{ data: { run: RunInfo; forecasts: ForecastInfo[] }[] }>(orgUrl(org!, '/forecasts')),
+    [org],
+  )
+  if (error)
+    return (
+      <Shell crumbs={['Прогноз']}>
+        <ErrorBox error={error} />
+      </Shell>
+    )
+  if (!data)
+    return (
+      <Shell crumbs={['Прогноз']}>
+        <Loading />
+      </Shell>
+    )
   return (
     <Shell crumbs={['Прогноз']}>
       <div className="page-head">
@@ -29,7 +42,12 @@ export function ForecastsPage() {
           + Новый сценарий
         </Link>
       </div>
-      {data.data.length === 0 && <Empty title="Прогнозов пока нет" text="Создайте сценарий и запустите прогон: после трёх полных смен начнут выпускаться прогнозы." />}
+      {data.data.length === 0 && (
+        <Empty
+          title="Прогнозов пока нет"
+          text="Создайте сценарий и запустите прогон: после трёх полных смен начнут выпускаться прогнозы."
+        />
+      )}
       {data.data.map(({ run, forecasts }) => (
         <section className="panel" key={run.id}>
           <div className="panel-head">
@@ -52,9 +70,23 @@ export function ForecastsPage() {
 }
 
 function statusCell(f: ForecastInfo) {
-  if (!f.evaluation) return <span className="status status-pending"><i /> Ожидается</span>
-  if (f.evaluation.status === 'deferred') return <span className="status status-warn"><i /> Отложен: данные неполные</span>
-  return <span className={`status ${f.evaluation.in_range ? 'status-ok' : 'status-warn'}`}><i /> Проверен{f.evaluation.in_range ? ', в диапазоне' : ', вне диапазона'}</span>
+  if (!f.evaluation)
+    return (
+      <span className="status status-pending">
+        <i /> Ожидается
+      </span>
+    )
+  if (f.evaluation.status === 'deferred')
+    return (
+      <span className="status status-warn">
+        <i /> Отложен: данные неполные
+      </span>
+    )
+  return (
+    <span className={`status ${f.evaluation.in_range ? 'status-ok' : 'status-warn'}`}>
+      <i /> Проверен{f.evaluation.in_range ? ', в диапазоне' : ', вне диапазона'}
+    </span>
+  )
 }
 
 function ForecastTable({ rows, selected }: { rows: ForecastInfo[]; selected?: string }) {
@@ -101,11 +133,22 @@ export function ForecastPage() {
   const { forecastId } = useParams()
   const { org } = useSession()
   const { data, error } = useAsync(
-    () => api.get<{ forecast: ForecastInfo; run: RunInfo; view: ForecastView }>(orgUrl(org!, `/forecasts/${forecastId}`)),
+    () =>
+      api.get<{ forecast: ForecastInfo; run: RunInfo; view: ForecastView }>(orgUrl(org!, `/forecasts/${forecastId}`)),
     [org, forecastId],
   )
-  if (error) return <Shell crumbs={['Прогноз']}><ErrorBox error={error} /></Shell>
-  if (!data) return <Shell crumbs={['Прогноз']}><Loading /></Shell>
+  if (error)
+    return (
+      <Shell crumbs={['Прогноз']}>
+        <ErrorBox error={error} />
+      </Shell>
+    )
+  if (!data)
+    return (
+      <Shell crumbs={['Прогноз']}>
+        <Loading />
+      </Shell>
+    )
   const { forecast: f, run: r, view: v } = data
   const s = r.scenario!
   const ev = f.evaluation
@@ -113,7 +156,14 @@ export function ForecastPage() {
   const waiting = v.forecasts.filter((x) => !x.evaluation).length
 
   return (
-    <Shell crumbs={[<Link key="f" to="/forecasts">Прогноз</Link>, f.target_shift]}>
+    <Shell
+      crumbs={[
+        <Link key="f" to="/forecasts">
+          Прогноз
+        </Link>,
+        f.target_shift,
+      ]}
+    >
       <div className="page-head">
         <div>
           <h1>Прогноз</h1>
@@ -129,7 +179,14 @@ export function ForecastPage() {
             День {s.day_now} из {s.days_total}
           </b>
           <span className={`run-status run-${r.status}`}>
-            <i /> {r.status === 'running' ? 'Идёт' : r.status === 'paused' ? 'Пауза' : r.status === 'completed' ? 'Завершён' : 'Ошибка'}
+            <i />{' '}
+            {r.status === 'running'
+              ? 'Идёт'
+              : r.status === 'paused'
+                ? 'Пауза'
+                : r.status === 'completed'
+                  ? 'Завершён'
+                  : 'Ошибка'}
           </span>
           <span className="muted">
             {date(r.virtual_now.slice(0, 10))} · {timeSec(r.virtual_now)}
@@ -146,7 +203,9 @@ export function ForecastPage() {
         <div className="kpi">
           <span className="kpi-label">Смена</span>
           <b className="kpi-value mid">{date(f.target_start.slice(0, 10))}</b>
-          <span className="kpi-sub">{f.target_shift}, задание {int(f.target_good)}</span>
+          <span className="kpi-sub">
+            {f.target_shift}, задание {int(f.target_good)}
+          </span>
         </div>
         <div className="kpi">
           <span className="kpi-label">Прогноз выпуска</span>
@@ -171,7 +230,9 @@ export function ForecastPage() {
           </div>
           <section className="panel">
             <h2>Прогнозы по сменам</h2>
-            <p className="muted small">Каждая строка — отдельный сохранённый прогноз на одну смену вперёд, выпущенный в конце предыдущей смены.</p>
+            <p className="muted small">
+              Каждая строка — отдельный сохранённый прогноз на одну смену вперёд, выпущенный в конце предыдущей смены.
+            </p>
             <ForecastTable rows={v.forecasts} selected={f.id} />
           </section>
         </div>
@@ -213,15 +274,20 @@ export function ForecastPage() {
             </div>
           </dl>
           <div className="check-progress">
-            <b>{checked} проверен{checked === 1 ? '' : 'о'}</b>
+            <b>
+              {checked} проверен{checked === 1 ? '' : 'о'}
+            </b>
             <span>{waiting} ожидают</span>
           </div>
           <div className="progress">
             <span style={{ width: `${v.forecasts.length ? (checked / v.forecasts.length) * 100 : 0}%` }} />
           </div>
           <div className="info-box small">
-            Прогноз не изменялся после поступления новых фактов. Основание: {f.basis.method.toLowerCase()} ({f.basis.inputs.join(', ')}).
-            {f.basis.excluded_incomplete.length > 0 && ` Исключены неполные: ${f.basis.excluded_incomplete.join(', ')}.`} Один проверенный результат — не точность модели.
+            Прогноз не изменялся после поступления новых фактов. Основание: {f.basis.method.toLowerCase()} (
+            {f.basis.inputs.join(', ')}).
+            {f.basis.excluded_incomplete.length > 0 &&
+              ` Исключены неполные: ${f.basis.excluded_incomplete.join(', ')}.`}{' '}
+            Один проверенный результат — не точность модели.
           </div>
           <h3>Действия</h3>
           <ul className="actions-list">

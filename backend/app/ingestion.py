@@ -21,7 +21,17 @@ from . import models as m
 from .db import utcnow
 
 SCHEMAS: dict[str, list[str]] = {
-    "shifts": ["machine_id", "shift_id", "product", "start", "end", "planned_seconds", "ideal_cycle_s", "active_cavities", "target_good"],
+    "shifts": [
+        "machine_id",
+        "shift_id",
+        "product",
+        "start",
+        "end",
+        "planned_seconds",
+        "ideal_cycle_s",
+        "active_cavities",
+        "target_good",
+    ],
     "states": ["machine_id", "shift_id", "record_id", "start", "end", "state"],
     "cycles": ["machine_id", "shift_id", "cycle_no", "end", "duration_s", "produced"],
     "messages": ["machine_id", "shift_id", "record_id", "time", "message"],
@@ -66,7 +76,9 @@ class Analysis:
     rows: list[Row] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
-    counts: dict = field(default_factory=lambda: defaultdict(lambda: {"rows": 0, "new": 0, "duplicate": 0, "conflict": 0}))
+    counts: dict = field(
+        default_factory=lambda: defaultdict(lambda: {"rows": 0, "new": 0, "duplicate": 0, "conflict": 0})
+    )
     new_rows: list[Row] = field(default_factory=list)
     shifts: list[dict] = field(default_factory=list)
 
@@ -118,7 +130,13 @@ def _parse_row(schema: str, raw: dict[str, str], an: Analysis, filename: str, rn
         try:
             val = conv(v)
         except (ValueError, TypeError):
-            _err(an, filename, rn, name, "invalid_datetime" if conv is _parse_dt else "invalid_number" if conv in (int, float) else code)
+            _err(
+                an,
+                filename,
+                rn,
+                name,
+                "invalid_datetime" if conv is _parse_dt else "invalid_number" if conv in (int, float) else code,
+            )
             ok = False
             return
         if check is not None and not check(val):
@@ -196,14 +214,22 @@ def parse_files(files: list[tuple[str, bytes]], an: Analysis) -> None:
         if schema is None:
             _err(an, filename, 1, None, "unknown_header")
             continue
-        an.files.append({"filename": filename, "schema": schema, "sha256": hashlib.sha256(data).hexdigest(), "rows": 0, "_text": text})
+        an.files.append(
+            {
+                "filename": filename,
+                "schema": schema,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "rows": 0,
+                "_text": text,
+            }
+        )
         for i, values in enumerate(reader, start=2):
             if not any(v.strip() for v in values):
                 continue
             if len(values) != len(header):
                 _err(an, filename, i, None, "column_count")
                 continue
-            raw = dict(zip(header, values))
+            raw = dict(zip(header, values, strict=False))
             parsed = _parse_row(schema, raw, an, filename, i)
             an.files[-1]["rows"] += 1
             an.counts[schema]["rows"] += 1
@@ -220,7 +246,9 @@ def analyze(db: Session, org: m.Organization, source: m.DataSource, files: list[
     machines = {mc.external_id: mc for mc in db.scalars(select(m.Machine).where(m.Machine.organization_id == org.id))}
     existing = {
         (r.schema, r.record_key): r.payload_hash
-        for r in db.scalars(select(m.RawRecord).where(m.RawRecord.organization_id == org.id, m.RawRecord.source_id == source.id))
+        for r in db.scalars(
+            select(m.RawRecord).where(m.RawRecord.organization_id == org.id, m.RawRecord.source_id == source.id)
+        )
     }
     existing_shifts = {
         (s.machine.external_id, s.external_id)
@@ -275,7 +303,7 @@ def analyze(db: Session, org: m.Organization, source: m.DataSource, files: list[
                 _err(an, shift_row.filename, shift_row.row_number, None, f"missing_{schema}")
         sh = shift_row.parsed
         states = sorted((r.parsed for r in groups.get("states", [])), key=lambda p: p["start"])
-        for a, b in zip(states, states[1:]):
+        for a, b in zip(states, states[1:], strict=False):
             if b["start"] < a["end"]:
                 _err(an, "states", None, "start", f"state_overlap:{sk[1]}")
         if any(p["state"] == "NO_SIGNAL" for p in states):
@@ -301,7 +329,14 @@ def analyze(db: Session, org: m.Organization, source: m.DataSource, files: list[
         )
     for sk, groups in by_shift.items():
         if sk not in batch_shifts:
-            an.shifts.append({"machine": sk[0], "shift": sk[1], "status": "existing", "records": {k: len(v) for k, v in groups.items()}})
+            an.shifts.append(
+                {
+                    "machine": sk[0],
+                    "shift": sk[1],
+                    "status": "existing",
+                    "records": {k: len(v) for k, v in groups.items()},
+                }
+            )
     an.shifts.sort(key=lambda s: (s["shift"], s["machine"]))
     return an
 
@@ -310,7 +345,9 @@ def batch_checksum(files: list[tuple[str, bytes]]) -> str:
     return sha256("\n".join(sorted(hashlib.sha256(d).hexdigest() for _, d in files)))
 
 
-def create_preview(db: Session, org: m.Organization, source: m.DataSource, files: list[tuple[str, bytes]], user_id: str | None) -> m.ImportBatch:
+def create_preview(
+    db: Session, org: m.Organization, source: m.DataSource, files: list[tuple[str, bytes]], user_id: str | None
+) -> m.ImportBatch:
     an = analyze(db, org, source, files)
     batch = m.ImportBatch(
         organization_id=org.id,
@@ -323,7 +360,11 @@ def create_preview(db: Session, org: m.Organization, source: m.DataSource, files
     db.add(batch)
     db.flush()
     for f in an.files:
-        db.add(m.SourceFile(batch_id=batch.id, filename=f["filename"], schema=f["schema"], sha256=f["sha256"], content=f["_text"]))
+        db.add(
+            m.SourceFile(
+                batch_id=batch.id, filename=f["filename"], schema=f["schema"], sha256=f["sha256"], content=f["_text"]
+            )
+        )
     for f in batch.report["files"]:
         f.pop("_text", None)
     db.commit()
@@ -385,7 +426,11 @@ def commit_batch(db: Session, org: m.Organization, source: m.DataSource, batch: 
                     continue
                 sid = shift_ids[sk]
                 if schema == "states":
-                    db.add(m.StateObservation(shift_id=sid, record_id=p["record_id"], start=p["start"], end=p["end"], state=p["state"]))
+                    db.add(
+                        m.StateObservation(
+                            shift_id=sid, record_id=p["record_id"], start=p["start"], end=p["end"], state=p["state"]
+                        )
+                    )
                     if p["state"] == "STOP":
                         db.add(
                             m.StopEvent(
@@ -398,13 +443,36 @@ def commit_batch(db: Session, org: m.Organization, source: m.DataSource, batch: 
                             )
                         )
                 elif schema == "cycles":
-                    db.add(m.Cycle(shift_id=sid, cycle_no=p["cycle_no"], end=p["end"], duration_s=p["duration_s"], produced=p["produced"]))
+                    db.add(
+                        m.Cycle(
+                            shift_id=sid,
+                            cycle_no=p["cycle_no"],
+                            end=p["end"],
+                            duration_s=p["duration_s"],
+                            produced=p["produced"],
+                        )
+                    )
                 elif schema == "messages":
-                    db.add(m.ControllerMessage(shift_id=sid, record_id=p["record_id"], time=p["time"], message=p["message"]))
+                    db.add(
+                        m.ControllerMessage(
+                            shift_id=sid, record_id=p["record_id"], time=p["time"], message=p["message"]
+                        )
+                    )
                 elif schema == "notes":
-                    db.add(m.MasterNote(shift_id=sid, record_id=p["record_id"], start=p["start"], end=p["end"], comment=p["comment"], origin="import"))
+                    db.add(
+                        m.MasterNote(
+                            shift_id=sid,
+                            record_id=p["record_id"],
+                            start=p["start"],
+                            end=p["end"],
+                            comment=p["comment"],
+                            origin="import",
+                        )
+                    )
                 elif schema == "quality":
-                    db.add(m.QualitySummary(shift_id=sid, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]))
+                    db.add(
+                        m.QualitySummary(shift_id=sid, scope=p["scope"], produced=p["produced"], rejected=p["rejected"])
+                    )
                 elif schema == "planned_breaks":
                     db.add(m.PlannedBreak(shift_id=sid, start=p["start"], end=p["end"]))
         batch.status = "committed"

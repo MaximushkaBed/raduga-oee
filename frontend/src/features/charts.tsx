@@ -46,7 +46,16 @@ export const shiftChartProps = (a: Analysis): CyclesChartProps => ({
 })
 
 /** Длительность циклов по времени их завершения. Линия рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL). */
-export function CyclesChart({ start, end, cycles, ideal, episodes, selected = null, onSelect, label }: CyclesChartProps) {
+export function CyclesChart({
+  start,
+  end,
+  cycles,
+  ideal,
+  episodes,
+  selected = null,
+  onSelect,
+  label,
+}: CyclesChartProps) {
   const H = 210
   const pad = { l: 44, r: 12, t: 12, b: 26 }
   const x0 = ms(start)
@@ -74,7 +83,9 @@ export function CyclesChart({ start, end, cycles, ideal, episodes, selected = nu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cycles, start, end, ideal])
 
-  const yTicks = Array.from(new Set([ideal, ...episodes.map((e) => Math.round(e.avg_duration_s))])).sort((p, q) => p - q)
+  const yTicks = Array.from(new Set([ideal, ...episodes.map((e) => Math.round(e.avg_duration_s))])).sort(
+    (p, q) => p - q,
+  )
   const xTicks = short ? windowTicks(x0, x1) : hourTicks(x0, x1)
 
   return (
@@ -107,7 +118,13 @@ export function CyclesChart({ start, end, cycles, ideal, episodes, selected = nu
       </text>
       <path d={path} className="cycle-line" />
       {xTicks.map((t, i) => (
-        <text key={t} x={sx(t)} y={H - 6} textAnchor={short && i === 0 ? 'start' : short && i === xTicks.length - 1 ? 'end' : 'middle'} className="tick">
+        <text
+          key={t}
+          x={sx(t)}
+          y={H - 6}
+          textAnchor={short && i === 0 ? 'start' : short && i === xTicks.length - 1 ? 'end' : 'middle'}
+          className="tick"
+        >
           {short ? timeSec(new Date(t).toISOString()) : time(new Date(t).toISOString())}
         </text>
       ))}
@@ -115,7 +132,12 @@ export function CyclesChart({ start, end, cycles, ideal, episodes, selected = nu
   )
 }
 
-const STATE_CLASS: Record<string, string> = { RUN: 'st-run', STOP: 'st-stop', BREAK: 'st-break', NO_SIGNAL: 'st-unknown' }
+const STATE_CLASS: Record<string, string> = {
+  RUN: 'st-run',
+  STOP: 'st-stop',
+  BREAK: 'st-break',
+  NO_SIGNAL: 'st-unknown',
+}
 
 /** Лента состояний. Неизвестность (нет связи) отличается штриховкой и подписью, а не только цветом. */
 export function StateBar({
@@ -169,7 +191,13 @@ export function StateBar({
         Array.from(new Set(visible.flatMap((s) => [s.start, s.end])))
           .filter((t) => ms(t) >= x0 && ms(t) <= x1)
           .map((t, i, arr) => (
-            <text key={t} x={sx(ms(t))} y={H - 3} className="tick" textAnchor={i === 0 ? 'start' : i === arr.length - 1 ? 'end' : 'middle'}>
+            <text
+              key={t}
+              x={sx(ms(t))}
+              y={H - 3}
+              className="tick"
+              textAnchor={i === 0 ? 'start' : i === arr.length - 1 ? 'end' : 'middle'}
+            >
               {time(t)}
             </text>
           ))}

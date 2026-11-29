@@ -80,11 +80,22 @@ def _parse(etype: str, row: dict[str, str], index: int) -> dict:
 
 def _stop_event(db: Session, org_id: str, source_id: str, st: m.StateObservation):
     if st.state == "STOP" and st.end is not None:
-        db.add(m.StopEvent(organization_id=org_id, source_id=source_id, shift_id=st.shift_id, state_record_id=st.record_id, start=st.start, end=st.end))
+        db.add(
+            m.StopEvent(
+                organization_id=org_id,
+                source_id=source_id,
+                shift_id=st.shift_id,
+                state_record_id=st.record_id,
+                start=st.start,
+                end=st.end,
+            )
+        )
 
 
 def _close_open_state(db: Session, org_id: str, source_id: str, shift_id: str, at: datetime, index: int):
-    open_state = db.scalar(select(m.StateObservation).where(m.StateObservation.shift_id == shift_id, m.StateObservation.end.is_(None)))
+    open_state = db.scalar(
+        select(m.StateObservation).where(m.StateObservation.shift_id == shift_id, m.StateObservation.end.is_(None))
+    )
     if open_state is None:
         return
     if at < open_state.start:
@@ -94,7 +105,13 @@ def _close_open_state(db: Session, org_id: str, source_id: str, shift_id: str, a
     _stop_event(db, org_id, source_id, open_state)
 
 
-def ingest_events(db: Session, org: m.Organization, source: m.DataSource, events: list[dict], available_at: list[datetime] | None = None) -> dict:
+def ingest_events(
+    db: Session,
+    org: m.Organization,
+    source: m.DataSource,
+    events: list[dict],
+    available_at: list[datetime] | None = None,
+) -> dict:
     """Принимает пачку событий атомарно (вызывающий делает commit). Возвращает счётчики."""
     machines = {mc.external_id: mc for mc in db.scalars(select(m.Machine).where(m.Machine.organization_id == org.id))}
     seq = db.scalar(select(func.max(m.RawRecord.seq)).where(m.RawRecord.source_id == source.id)) or 0
@@ -112,7 +129,10 @@ def ingest_events(db: Session, org: m.Organization, source: m.DataSource, events
         payload_hash = ingestion.sha256(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
         prev = db.scalar(
             select(m.RawRecord).where(
-                m.RawRecord.organization_id == org.id, m.RawRecord.source_id == source.id, m.RawRecord.schema == STREAM_TYPES[etype], m.RawRecord.record_key == key
+                m.RawRecord.organization_id == org.id,
+                m.RawRecord.source_id == source.id,
+                m.RawRecord.schema == STREAM_TYPES[etype],
+                m.RawRecord.record_key == key,
             )
         )
         if prev is not None:
@@ -123,16 +143,26 @@ def ingest_events(db: Session, org: m.Organization, source: m.DataSource, events
 
         shift = db.scalar(
             select(m.Shift).where(
-                m.Shift.source_id == source.id, m.Shift.machine_id == machines[p["machine_id"]].id, m.Shift.external_id == p["shift_id"]
+                m.Shift.source_id == source.id,
+                m.Shift.machine_id == machines[p["machine_id"]].id,
+                m.Shift.external_id == p["shift_id"],
             )
         )
         if etype == "shift":
             if shift is not None:
                 raise StreamError(i, "conflict_existing_key")
             shift = m.Shift(
-                organization_id=org.id, source_id=source.id, machine_id=machines[p["machine_id"]].id, external_id=p["shift_id"], product=p["product"],
-                start=p["start"], end=p["end"], planned_seconds=p["planned_seconds"], ideal_cycle_s=p["ideal_cycle_s"],
-                active_cavities=p["active_cavities"], target_good=p["target_good"],
+                organization_id=org.id,
+                source_id=source.id,
+                machine_id=machines[p["machine_id"]].id,
+                external_id=p["shift_id"],
+                product=p["product"],
+                start=p["start"],
+                end=p["end"],
+                planned_seconds=p["planned_seconds"],
+                ideal_cycle_s=p["ideal_cycle_s"],
+                active_cavities=p["active_cavities"],
+                target_good=p["target_good"],
             )
             db.add(shift)
             db.flush()
@@ -144,23 +174,58 @@ def ingest_events(db: Session, org: m.Organization, source: m.DataSource, events
             if not (shift.start <= p["start"] < shift.end):
                 raise StreamError(i, "outside_shift_window", "start")
             _close_open_state(db, org.id, source.id, shift.id, p["start"], i)
-            db.add(m.StateObservation(shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=None, state=p["state"]))
+            db.add(
+                m.StateObservation(
+                    shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=None, state=p["state"]
+                )
+            )
         elif etype == "cycle":
-            db.add(m.Cycle(shift_id=shift.id, cycle_no=p["cycle_no"], end=p["end"], duration_s=p["duration_s"], produced=p["produced"]))
+            db.add(
+                m.Cycle(
+                    shift_id=shift.id,
+                    cycle_no=p["cycle_no"],
+                    end=p["end"],
+                    duration_s=p["duration_s"],
+                    produced=p["produced"],
+                )
+            )
         elif etype == "message":
-            db.add(m.ControllerMessage(shift_id=shift.id, record_id=p["record_id"], time=p["time"], message=p["message"]))
+            db.add(
+                m.ControllerMessage(shift_id=shift.id, record_id=p["record_id"], time=p["time"], message=p["message"])
+            )
         elif etype == "note":
-            db.add(m.MasterNote(shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=p["end"], comment=p["comment"], origin="import"))
+            db.add(
+                m.MasterNote(
+                    shift_id=shift.id,
+                    record_id=p["record_id"],
+                    start=p["start"],
+                    end=p["end"],
+                    comment=p["comment"],
+                    origin="import",
+                )
+            )
         elif etype == "quality":
-            db.add(m.QualitySummary(shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]))
+            db.add(
+                m.QualitySummary(shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"])
+            )
         elif etype == "shift_end":
             _close_open_state(db, org.id, source.id, shift.id, p["end"], i)
 
         seq += 1
         db.add(
             m.RawRecord(
-                organization_id=org.id, source_id=source.id, batch_id=None, schema=STREAM_TYPES[etype], record_key=key, filename="stream",
-                row_number=seq, payload=row, payload_hash=payload_hash, available_at=(available_at[i] if available_at else now), ingested_at=now, seq=seq,
+                organization_id=org.id,
+                source_id=source.id,
+                batch_id=None,
+                schema=STREAM_TYPES[etype],
+                record_key=key,
+                filename="stream",
+                row_number=seq,
+                payload=row,
+                payload_hash=payload_hash,
+                available_at=(available_at[i] if available_at else now),
+                ingested_at=now,
+                seq=seq,
             )
         )
         db.flush()

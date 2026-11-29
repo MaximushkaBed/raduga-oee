@@ -9,3 +9,6 @@
 - Секреты только в `.env`, его не коммитить. Демо-пароль — `DEMO_PASSWORD`.
 - После изменений запускать `cd backend && .venv/Scripts/python -m pytest -q` и `cd frontend && npm run build`.
 - Схема БД меняется только миграцией Alembic: `alembic revision --autogenerate -m "..."`.
+- Стиль кода: Python — `cd backend && .venv/Scripts/ruff format app tests && .venv/Scripts/ruff check app tests`; фронтенд — `cd frontend && npm run format && npm run lint`.
+- Комментарии — на русском и объясняют «почему», а не пересказывают код: у модуля — docstring о назначении и границах, у публичной функции — что делает и какие правила предметной области соблюдает, внутри — только неочевидные решения (ссылка на ADR или пункт ТЗ, если есть).
+- Синхронизация с GitHub: `pwsh -File scripts/sync.ps1` (только fast-forward, локальные правки не трогает); регулярно — `pwsh -File scripts/install-sync-task.ps1`.

@@ -22,7 +22,11 @@ export function OverviewPage() {
   const tab = (search.get('tab') as Tab) || 'cycles'
   const [episode, setEpisode] = useState<number | null>(search.get('episode') ? Number(search.get('episode')) : null)
   const [showFormula, setShowFormula] = useState(false)
-  const { data: a, error, reload } = useAsync(() => api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)), [org, shiftId])
+  const {
+    data: a,
+    error,
+    reload,
+  } = useAsync(() => api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)), [org, shiftId])
   const isOpen = a?.status === 'open'
   useEffect(() => {
     // идущая смена (эмулятор или поток): обновляем по мере поступления событий
@@ -41,8 +45,18 @@ export function OverviewPage() {
   // выбор янтарного участка открывает экран 04
   const selectEpisode = (i: number) => navigate(`/shifts/${shiftId}/cycles${qs({ source, episode: String(i) })}`)
 
-  if (error) return <Shell crumbs={['Обзор']}><ErrorBox error={error} /></Shell>
-  if (!a) return <Shell crumbs={['Обзор']}><Loading /></Shell>
+  if (error)
+    return (
+      <Shell crumbs={['Обзор']}>
+        <ErrorBox error={error} />
+      </Shell>
+    )
+  if (!a)
+    return (
+      <Shell crumbs={['Обзор']}>
+        <Loading />
+      </Shell>
+    )
 
   const mt = a.metrics
   const cats = a.downtime_by_category_seconds
@@ -57,20 +71,32 @@ export function OverviewPage() {
             Смена {a.context.shift} · {a.status === 'completed' ? 'завершена' : 'идёт'} · {a.context.product}
           </div>
         </div>
-        <ShiftPicker org={org!} source={source} current={a.context} onPick={(id) => navigate(`/shifts/${id}${qs({ source })}`)} />
+        <ShiftPicker
+          org={org!}
+          source={source}
+          current={a.context}
+          onPick={(id) => navigate(`/shifts/${id}${qs({ source })}`)}
+        />
       </div>
 
       {mt.open && mt.live && (
         <div className="alert alert-info" role="status">
-          <strong>Смена идёт.</strong> Данные на {timeSec(mt.live.as_of)} ({a.context.source_title}); показатели за прошедшую часть: доступность{' '}
-          {pct(mt.live.availability, 1)}, производительность {pct(mt.live.performance, 1)}. Брак, OEE и выполнение задания станут известны в конце смены.
+          <strong>Смена идёт.</strong> Данные на {timeSec(mt.live.as_of)} ({a.context.source_title}); показатели за
+          прошедшую часть: доступность {pct(mt.live.availability, 1)}, производительность {pct(mt.live.performance, 1)}.
+          Брак, OEE и выполнение задания станут известны в конце смены.
         </div>
       )}
       {!mt.complete && !mt.open && (
         <div className="alert alert-warn" role="status">
           <strong>Неполные данные.</strong>{' '}
-          {mt.no_signal_seconds > 0 && <>Нет связи {minutes(mt.no_signal_seconds)}, покрытие {pct(mt.coverage, 1)}. </>}
-          {mt.quality_scope === 'observed_cycles_only' && <>Сводка качества относится только к зарегистрированным циклам. </>}
+          {mt.no_signal_seconds > 0 && (
+            <>
+              Нет связи {minutes(mt.no_signal_seconds)}, покрытие {pct(mt.coverage, 1)}.{' '}
+            </>
+          )}
+          {mt.quality_scope === 'observed_cycles_only' && (
+            <>Сводка качества относится только к зарегистрированным циклам. </>
+          )}
           Полный OEE и выполнение задания неизвестны; числа ниже относятся к наблюдаемой части.
         </div>
       )}
@@ -85,15 +111,26 @@ export function OverviewPage() {
           <span className="kpi-label">Годные изделия{!mt.complete && ' (наблюдаемые)'}</span>
           <b className="kpi-value">{int(mt.good)}</b>
           <span className="kpi-sub">
-            {mt.shortfall != null ? (mt.shortfall > 0 ? `Недовыпуск ${int(mt.shortfall)} шт` : `Перевыпуск ${int(mt.overrun)} шт`) : 'Недовыпуск не установлен'}
+            {mt.shortfall != null
+              ? mt.shortfall > 0
+                ? `Недовыпуск ${int(mt.shortfall)} шт`
+                : `Перевыпуск ${int(mt.overrun)} шт`
+              : 'Недовыпуск не установлен'}
           </span>
         </div>
         <div className="kpi">
-          <button className="kpi-button" onClick={() => setShowFormula((v) => !v)} aria-expanded={showFormula} disabled={!mt.complete}>
+          <button
+            className="kpi-button"
+            onClick={() => setShowFormula((v) => !v)}
+            aria-expanded={showFormula}
+            disabled={!mt.complete}
+          >
             <span className="kpi-label">OEE</span>
             <b className="kpi-value">{pct(mt.oee)}</b>
             <span className="kpi-sub">
-              {mt.complete ? `${pct(mt.availability, 1)} × ${pct(mt.performance)} × ${pct(mt.quality)}` : 'нет полного покрытия'}
+              {mt.complete
+                ? `${pct(mt.availability, 1)} × ${pct(mt.performance)} × ${pct(mt.quality)}`
+                : 'нет полного покрытия'}
             </span>
           </button>
         </div>
@@ -107,18 +144,23 @@ export function OverviewPage() {
       {showFormula && mt.complete && (
         <section className="formula" aria-label="Расчёт OEE">
           <div>
-            <b>Доступность A</b> = время работы / плановое время = {minutes(mt.run_seconds)} / {minutes(mt.planned_seconds)} = {pct(mt.availability, 1)}
+            <b>Доступность A</b> = время работы / плановое время = {minutes(mt.run_seconds)} /{' '}
+            {minutes(mt.planned_seconds)} = {pct(mt.availability, 1)}
           </div>
           <div>
-            <b>Производительность P</b> = произведено × идеальное время на изделие / время работы = {int(mt.produced)} шт × {mt.ideal_seconds_per_unit} с /{' '}
-            {int(mt.run_seconds)} с = {pct(mt.performance, 1)}
-            <span className="muted"> (цикл {mt.ideal_cycle_s} с, гнёзд {mt.active_cavities})</span>
+            <b>Производительность P</b> = произведено × идеальное время на изделие / время работы = {int(mt.produced)}{' '}
+            шт × {mt.ideal_seconds_per_unit} с / {int(mt.run_seconds)} с = {pct(mt.performance, 1)}
+            <span className="muted">
+              {' '}
+              (цикл {mt.ideal_cycle_s} с, гнёзд {mt.active_cavities})
+            </span>
           </div>
           <div>
             <b>Качество Q</b> = годные / произведено = {int(mt.good)} / {int(mt.produced)} = {pct(mt.quality, 1)}
           </div>
           <div>
-            <b>OEE</b> = A × P × Q = годные × {mt.ideal_seconds_per_unit} с / {int(mt.planned_seconds)} с = {pct(mt.oee, 1)}
+            <b>OEE</b> = A × P × Q = годные × {mt.ideal_seconds_per_unit} с / {int(mt.planned_seconds)} с ={' '}
+            {pct(mt.oee, 1)}
           </div>
         </section>
       )}
@@ -134,7 +176,13 @@ export function OverviewPage() {
                 ['output', 'Выпуск'],
               ] as [Tab, string][]
             ).map(([k, label]) => (
-              <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab active' : 'tab'} onClick={() => setTab(k)}>
+              <button
+                key={k}
+                role="tab"
+                aria-selected={tab === k}
+                className={tab === k ? 'tab active' : 'tab'}
+                onClick={() => setTab(k)}
+              >
                 {label}
               </button>
             ))}
@@ -143,7 +191,9 @@ export function OverviewPage() {
             <>
               <CyclesChart {...shiftChartProps(a)} selected={episode} onSelect={selectEpisode} />
               <div className="muted small">
-                {a.episodes.length > 0 ? `${a.episodes.length} участка замедления — выберите участок на графике` : 'Замедлений не найдено'}
+                {a.episodes.length > 0
+                  ? `${a.episodes.length} участка замедления — выберите участок на графике`
+                  : 'Замедлений не найдено'}
               </div>
             </>
           )}
@@ -163,7 +213,11 @@ export function OverviewPage() {
                   {a.states.map((s) => (
                     <tr key={s.record_id}>
                       <td>{range(s.start, s.end)}</td>
-                      <td>{s.state === 'NO_SIGNAL' ? 'Нет связи (неизвестно)' : { RUN: 'Работа', STOP: 'Остановка', BREAK: 'Перерыв' }[s.state]}</td>
+                      <td>
+                        {s.state === 'NO_SIGNAL'
+                          ? 'Нет связи (неизвестно)'
+                          : { RUN: 'Работа', STOP: 'Остановка', BREAK: 'Перерыв' }[s.state]}
+                      </td>
                       <td>{minutes((new Date(s.end).getTime() - new Date(s.start).getTime()) / 1000)}</td>
                       <td className="muted">{s.record_id}</td>
                     </tr>
@@ -176,8 +230,8 @@ export function OverviewPage() {
             <>
               <OutputChart a={a} />
               <div className="muted small">
-                Линия — произведено по сигналам циклов, включая брак. Брак известен только из сводки качества за {mt.quality_scope === 'whole_shift' ? 'смену' : 'наблюдаемые циклы'} и по
-                циклам не распределяется.
+                Линия — произведено по сигналам циклов, включая брак. Брак известен только из сводки качества за{' '}
+                {mt.quality_scope === 'whole_shift' ? 'смену' : 'наблюдаемые циклы'} и по циклам не распределяется.
               </div>
             </>
           )}
@@ -194,7 +248,8 @@ export function OverviewPage() {
               <h3>{a.status === 'completed' ? 'В смене было замедление' : 'Станок работает. Темп снижается.'}</h3>
               <p>
                 {Math.round(a.episodes[0].avg_duration_s)} с вместо {mt.ideal_cycle_s} с на{' '}
-                {a.episodes.length === 4 ? 'четырёх' : a.episodes.length} участк{a.episodes.length === 1 ? 'е' : 'ах'} смены, пока станок работал.
+                {a.episodes.length === 4 ? 'четырёх' : a.episodes.length} участк{a.episodes.length === 1 ? 'е' : 'ах'}{' '}
+                смены, пока станок работал.
               </p>
               <button className="link" onClick={() => selectEpisode(1)}>
                 Разобрать замедления <IconArrow />
@@ -239,7 +294,9 @@ export function OverviewPage() {
           ) : (
             <div className="losses">
               <h3>Структура потерь</h3>
-              <p className="muted">Не рассчитывается: в смене есть неизвестные интервалы или неполная сводка качества.</p>
+              <p className="muted">
+                Не рассчитывается: в смене есть неизвестные интервалы или неполная сводка качества.
+              </p>
             </div>
           )}
         </aside>
@@ -271,7 +328,9 @@ export function OverviewPage() {
               {a.events.map((e) => (
                 <tr key={e.id} onClick={() => navigate(`/events/${e.id}${qs({ source, shift: a.context.shift_id })}`)}>
                   <td>
-                    <Link to={`/events/${e.id}${qs({ source, shift: a.context.shift_id })}`}>{range(e.start, e.end)}</Link>
+                    <Link to={`/events/${e.id}${qs({ source, shift: a.context.shift_id })}`}>
+                      {range(e.start, e.end)}
+                    </Link>
                   </td>
                   <td>{minutes(e.duration_seconds)}</td>
                   <td>
@@ -314,7 +373,11 @@ export function OverviewPage() {
 function LossBar({ l }: { l: NonNullable<Analysis['metrics']['losses']> }) {
   const t = l.total_units || 1
   return (
-    <div className="lossbar" role="img" aria-label={`Остановки ${int(l.stops_units)}, замедления ${int(l.slowdown_units)}, брак ${int(l.scrap_units)} шт`}>
+    <div
+      className="lossbar"
+      role="img"
+      aria-label={`Остановки ${int(l.stops_units)}, замедления ${int(l.slowdown_units)}, брак ${int(l.scrap_units)} шт`}
+    >
       <span className="dot-stop" style={{ width: `${(l.stops_units / t) * 100}%` }} />
       <span className="dot-slow" style={{ width: `${(l.slowdown_units / t) * 100}%` }} />
       <span className="dot-scrap" style={{ width: `${(l.scrap_units / t) * 100}%` }} />

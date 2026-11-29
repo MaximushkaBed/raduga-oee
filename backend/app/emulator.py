@@ -33,7 +33,16 @@ TICK_SECONDS = 0.25
 MAX_WALL_STEP = 1.0  # после простоя сервера часы не прыгают больше чем на секунду реального времени
 
 # порядок событий в один и тот же момент
-_ORDER = {"shift": 0, "planned_break": 1, "shift_end": 2, "state_change": 3, "cycle": 4, "message": 5, "note": 6, "quality": 7}
+_ORDER = {
+    "shift": 0,
+    "planned_break": 1,
+    "shift_end": 2,
+    "state_change": 3,
+    "cycle": 4,
+    "message": 5,
+    "note": 6,
+    "quality": 7,
+}
 
 
 @dataclass(frozen=True)
@@ -50,12 +59,22 @@ def publish_rows(by_schema: dict[str, list[dict]]) -> list[TimedEvent]:
     out = [TimedEvent(start, "shift", srow)]
     out += [TimedEvent(start, "planned_break", r) for r in by_schema.get("planned_breaks", [])]
     for r in by_schema.get("states", []):
-        out.append(TimedEvent(ingestion._parse_dt(r["start"]), "state_change", {k: r[k] for k in ("machine_id", "shift_id", "record_id", "start", "state")}))
+        out.append(
+            TimedEvent(
+                ingestion._parse_dt(r["start"]),
+                "state_change",
+                {k: r[k] for k in ("machine_id", "shift_id", "record_id", "start", "state")},
+            )
+        )
     out += [TimedEvent(ingestion._parse_dt(r["end"]), "cycle", r) for r in by_schema.get("cycles", [])]
     out += [TimedEvent(ingestion._parse_dt(r["time"]), "message", r) for r in by_schema.get("messages", [])]
     out += [TimedEvent(ingestion._parse_dt(r["end"]), "note", r) for r in by_schema.get("notes", [])]
     out += [TimedEvent(end, "quality", r) for r in by_schema.get("quality", [])]
-    out.append(TimedEvent(end, "shift_end", {"machine_id": srow["machine_id"], "shift_id": srow["shift_id"], "end": srow["end"]}))
+    out.append(
+        TimedEvent(
+            end, "shift_end", {"machine_id": srow["machine_id"], "shift_id": srow["shift_id"], "end": srow["end"]}
+        )
+    )
     out.sort(key=lambda e: (e.available_at, _ORDER[e.type], int(e.row.get("cycle_no", 0) or 0)))
     return out
 
@@ -63,18 +82,32 @@ def publish_rows(by_schema: dict[str, list[dict]]) -> list[TimedEvent]:
 def template_events(db: Session, shift: m.Shift) -> list[TimedEvent]:
     """Строит поток событий из исходных строк CSV смены-шаблона (RawRecord), без изменения значений."""
     raws = db.scalars(select(m.RawRecord).where(m.RawRecord.source_id == shift.source_id)).all()
-    mine = [r for r in raws if r.payload.get("shift_id") == shift.external_id and r.payload.get("machine_id") == shift.machine.external_id]
+    mine = [
+        r
+        for r in raws
+        if r.payload.get("shift_id") == shift.external_id and r.payload.get("machine_id") == shift.machine.external_id
+    ]
     by_schema: dict[str, list[dict]] = {}
     for r in mine:
         by_schema.setdefault(r.schema, []).append(dict(r.payload))
     if not by_schema.get("shifts"):
-        raise HTTPException(422, {"code": "template_without_source_rows", "message": "У смены-шаблона нет исходных строк для воспроизведения."})
+        raise HTTPException(
+            422,
+            {
+                "code": "template_without_source_rows",
+                "message": "У смены-шаблона нет исходных строк для воспроизведения.",
+            },
+        )
     return publish_rows(by_schema)
 
 
 def scenario_product(db: Session, org_id: str, machine_ext: str) -> str:
     mc = db.scalar(select(m.Machine).where(m.Machine.organization_id == org_id, m.Machine.external_id == machine_ext))
-    sh = db.scalar(select(m.Shift).where(m.Shift.machine_id == mc.id).order_by(m.Shift.start.desc()).limit(1)) if mc else None
+    sh = (
+        db.scalar(select(m.Shift).where(m.Shift.machine_id == mc.id).order_by(m.Shift.start.desc()).limit(1))
+        if mc
+        else None
+    )
     return sh.product if sh else "Изделие"
 
 
@@ -97,22 +130,45 @@ _lock = threading.Lock()
 def events_for(db: Session, run: m.SimulationRun) -> list[TimedEvent]:
     with _lock:
         if run.id not in _cache:
-            _cache[run.id] = scenario_events(db, run) if run.kind == "scenario" else template_events(db, db.get(m.Shift, run.template_shift_id))
+            _cache[run.id] = (
+                scenario_events(db, run)
+                if run.kind == "scenario"
+                else template_events(db, db.get(m.Shift, run.template_shift_id))
+            )
         return _cache[run.id]
 
 
 def create_run(db: Session, org: m.Organization, template: m.Shift, speed: float, user_id: str) -> m.SimulationRun:
     if speed not in SPEEDS:
         raise HTTPException(422, {"code": "invalid_speed", "message": "Скорость: ×1, ×60, ×600 или ×5000."})
-    n = (db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org.id)) or 0) + 1
-    src = m.DataSource(organization_id=org.id, slug=f"replay-{n:03d}", title=f"Эмулятор {template.external_id} · прогон {n}", kind="replay")
+    n = (
+        db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org.id))
+        or 0
+    ) + 1
+    src = m.DataSource(
+        organization_id=org.id,
+        slug=f"replay-{n:03d}",
+        title=f"Эмулятор {template.external_id} · прогон {n}",
+        kind="replay",
+    )
     db.add(src)
     db.flush()
     evs = template_events(db, template)
     run = m.SimulationRun(
-        organization_id=org.id, source_id=src.id, template_shift_id=template.id, kind="replay", engine_version=ENGINE_VERSION,
-        status="running", speed=speed, virtual_start=evs[0].available_at, virtual_end=evs[-1].available_at,
-        virtual_now=evs[0].available_at, cursor=0, events_total=len(evs), last_wall=utcnow(), created_by=user_id,
+        organization_id=org.id,
+        source_id=src.id,
+        template_shift_id=template.id,
+        kind="replay",
+        engine_version=ENGINE_VERSION,
+        status="running",
+        speed=speed,
+        virtual_start=evs[0].available_at,
+        virtual_end=evs[-1].available_at,
+        virtual_now=evs[0].available_at,
+        cursor=0,
+        events_total=len(evs),
+        last_wall=utcnow(),
+        created_by=user_id,
     )
     db.add(run)
     db.flush()
@@ -123,17 +179,37 @@ def create_run(db: Session, org: m.Organization, template: m.Shift, speed: float
     return run
 
 
-def create_scenario_run(db: Session, org: m.Organization, version: m.ScenarioVersion, speed: float, seed: int, start_date: str, user_id: str) -> m.SimulationRun:
+def create_scenario_run(
+    db: Session, org: m.Organization, version: m.ScenarioVersion, speed: float, seed: int, start_date: str, user_id: str
+) -> m.SimulationRun:
     if speed not in SPEEDS:
         raise HTTPException(422, {"code": "invalid_speed", "message": "Скорость: ×1, ×60, ×600 или ×5000."})
-    n = (db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org.id)) or 0) + 1
-    src = m.DataSource(organization_id=org.id, slug=f"sim-{n:03d}", title=f"{version.spec['name']} · прогон {n}", kind="simulation")
+    n = (
+        db.scalar(select(func.count()).select_from(m.SimulationRun).where(m.SimulationRun.organization_id == org.id))
+        or 0
+    ) + 1
+    src = m.DataSource(
+        organization_id=org.id, slug=f"sim-{n:03d}", title=f"{version.spec['name']} · прогон {n}", kind="simulation"
+    )
     db.add(src)
     db.flush()
     run = m.SimulationRun(
-        organization_id=org.id, source_id=src.id, scenario_version_id=version.id, seed=seed, start_date=start_date, kind="scenario",
-        engine_version=ENGINE_VERSION, status="running", speed=speed, virtual_start=utcnow(), virtual_end=utcnow(), virtual_now=utcnow(),
-        cursor=0, events_total=0, last_wall=utcnow(), created_by=user_id,
+        organization_id=org.id,
+        source_id=src.id,
+        scenario_version_id=version.id,
+        seed=seed,
+        start_date=start_date,
+        kind="scenario",
+        engine_version=ENGINE_VERSION,
+        status="running",
+        speed=speed,
+        virtual_start=utcnow(),
+        virtual_end=utcnow(),
+        virtual_now=utcnow(),
+        cursor=0,
+        events_total=0,
+        last_wall=utcnow(),
+        created_by=user_id,
     )
     db.add(run)
     db.flush()
@@ -153,7 +229,9 @@ def _ingest(db: Session, run: m.SimulationRun, batch: list[TimedEvent]) -> None:
         return
     org = db.get(m.Organization, run.organization_id)
     src = db.get(m.DataSource, run.source_id)
-    streaming.ingest_events(db, org, src, [{"type": e.type, "row": e.row} for e in batch], [e.available_at for e in batch])
+    streaming.ingest_events(
+        db, org, src, [{"type": e.type, "row": e.row} for e in batch], [e.available_at for e in batch]
+    )
 
 
 def advance(db: Session, run: m.SimulationRun, target: datetime) -> int:
@@ -172,7 +250,9 @@ def advance(db: Session, run: m.SimulationRun, target: datetime) -> int:
         k = 0
         for i, e in enumerate(batch):
             last_at_time = i + 1 == len(batch) or batch[i + 1].available_at > e.available_at
-            if last_at_time and any(x.type == "shift_end" and x.available_at == e.available_at for x in batch[k : i + 1]):
+            if last_at_time and any(
+                x.type == "shift_end" and x.available_at == e.available_at for x in batch[k : i + 1]
+            ):
                 _ingest(db, run, batch[k : i + 1])
                 run.virtual_now = max(run.virtual_now, e.available_at)  # часы на момент закрытия смены, не дальше
                 forecasting.on_shift_closed(db, run, e.available_at)

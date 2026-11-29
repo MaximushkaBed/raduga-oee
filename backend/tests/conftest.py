@@ -52,8 +52,9 @@ def _seed_org_b():
     s.add(m.RoleAssignment(membership_id=ms.id, role="master", scope_type="organization", scope_ids=[]))
     s.commit()
     s.close()
-    from app import ingestion
     from sqlalchemy import select
+
+    from app import ingestion
 
     s = dbmod.session_factory()()
     org = s.scalar(select(m.Organization).where(m.Organization.slug == "org-b"))

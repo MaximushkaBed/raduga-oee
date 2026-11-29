@@ -8,7 +8,12 @@ import type { ForecastView, RunInfo } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { ForecastChart, ForecastLegend, type ChartDay } from './ForecastChart'
 
-const RUN_STATUS: Record<string, string> = { running: 'Идёт', paused: 'Пауза', completed: 'Сценарий завершён', failed: 'Ошибка' }
+const RUN_STATUS: Record<string, string> = {
+  running: 'Идёт',
+  paused: 'Пауза',
+  completed: 'Сценарий завершён',
+  failed: 'Ошибка',
+}
 
 export function scheduleDays(r: RunInfo): ChartDay[] {
   const s = r.scenario!
@@ -59,7 +64,11 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
   async function restart() {
     setBusy(true)
     try {
-      const nr = await api.post<RunInfo>(orgUrl(org, `/scenarios/${s.version_id}/runs`), { speed: r.speed, seed: s.seed, start_date: s.start_date })
+      const nr = await api.post<RunInfo>(orgUrl(org, `/scenarios/${s.version_id}/runs`), {
+        speed: r.speed,
+        seed: s.seed,
+        start_date: s.start_date,
+      })
       navigate(`/scenarios/runs/${nr.id}`)
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Не удалось запустить.')
@@ -73,7 +82,14 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
   const lastObs = v?.observations[v.observations.length - 1]
 
   return (
-    <Shell crumbs={[<Link key="s" to="/scenarios">Сценарии</Link>, s.name]}>
+    <Shell
+      crumbs={[
+        <Link key="s" to="/scenarios">
+          Сценарии
+        </Link>,
+        s.name,
+      ]}
+    >
       <div className="page-head">
         <div>
           <div className="title-row">
@@ -107,7 +123,9 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             {cur ? (
               <>
                 <h2 className="dark-title">
-                  {cur.predicted_good < cur.target_good ? `На смену ${cur.target_shift} ожидается недовыпуск` : `На смену ${cur.target_shift} ожидается выполнение задания`}
+                  {cur.predicted_good < cur.target_good
+                    ? `На смену ${cur.target_shift} ожидается недовыпуск`
+                    : `На смену ${cur.target_shift} ожидается выполнение задания`}
                 </h2>
                 <div className="dark-kpis">
                   <div>
@@ -128,10 +146,13 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
               </>
             ) : (
               <>
-                <h2 className="dark-title">{r.status === 'completed' ? 'Сценарий завершён: новых прогнозов нет' : 'Прогноз ещё не выпущен'}</h2>
+                <h2 className="dark-title">
+                  {r.status === 'completed' ? 'Сценарий завершён: новых прогнозов нет' : 'Прогноз ещё не выпущен'}
+                </h2>
                 {v && v.history_needed > 0 && (
                   <p className="dark-muted">
-                    Нужно минимум {v.min_history} полных смены истории, сейчас не хватает {v.history_needed}. Прогноз не выдаётся по недостаточным данным.
+                    Нужно минимум {v.min_history} полных смены истории, сейчас не хватает {v.history_needed}. Прогноз не
+                    выдаётся по недостаточным данным.
                   </p>
                 )}
               </>
@@ -173,7 +194,14 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
                 </button>
                 <div className="segmented" role="radiogroup" aria-label="Скорость">
                   {r.speeds.map((x) => (
-                    <button key={x} role="radio" aria-checked={r.speed === x} className={r.speed === x ? 'active lime' : ''} disabled={busy} onClick={() => cmd('speed', x)}>
+                    <button
+                      key={x}
+                      role="radio"
+                      aria-checked={r.speed === x}
+                      className={r.speed === x ? 'active lime' : ''}
+                      disabled={busy}
+                      onClick={() => cmd('speed', x)}
+                    >
                       ×{x}
                     </button>
                   ))}
@@ -187,7 +215,9 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
                 </button>
               </div>
             ) : (
-              <p className="muted small">Прогон запустил {r.owner}: управление доступно только ему, отчёт — в вашей области.</p>
+              <p className="muted small">
+                Прогон запустил {r.owner}: управление доступно только ему, отчёт — в вашей области.
+              </p>
             )}
             {err && <div className="alert alert-error">{err}</div>}
             {r.error && <div className="alert alert-error">{r.error}</div>}
@@ -219,13 +249,16 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             <div>
               <dt>Норматив</dt>
               <dd>
-                {spec.baseline.ideal_cycle_s} с × {spec.baseline.active_cavities}, задание {int(spec.baseline.target_good)}
+                {spec.baseline.ideal_cycle_s} с × {spec.baseline.active_cavities}, задание{' '}
+                {int(spec.baseline.target_good)}
               </dd>
             </div>
           </dl>
           <h3>Условия</h3>
           <div className="chips-ro">
-            {spec.effects.cycle_multiplier_end > 1 && <span>Замедление цикла до ×{spec.effects.cycle_multiplier_end}</span>}
+            {spec.effects.cycle_multiplier_end > 1 && (
+              <span>Замедление цикла до ×{spec.effects.cycle_multiplier_end}</span>
+            )}
             {spec.effects.raw_material_delays && <span>Перебои сырья</span>}
             {spec.effects.signal_gaps && <span>Пропуски связи</span>}
             <span>Брак {(spec.effects.reject_rate * 100).toFixed(0)}%</span>

@@ -66,7 +66,9 @@ class ShiftIn:
         if self.as_of is not None:
             return min(self.as_of, self.end)
         ends = [st.end for st in self.states if st.end is not None]
-        return self.end if not any(st.end is None for st in self.states) else max(ends + [st.start for st in self.states])
+        return (
+            self.end if not any(st.end is None for st in self.states) else max(ends + [st.start for st in self.states])
+        )
 
 
 def _clip(a: Interval, w: Interval) -> Interval | None:
@@ -276,7 +278,9 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
         run.clear()
 
     for c in sorted(shift.cycles, key=lambda x: x.cycle_no):
-        contiguous = prev_end is not None and abs((c.end - timedelta(seconds=c.duration_s) - prev_end).total_seconds()) < 1
+        contiguous = (
+            prev_end is not None and abs((c.end - timedelta(seconds=c.duration_s) - prev_end).total_seconds()) < 1
+        )
         if c.duration_s > limit:
             if run and not contiguous:
                 flush()

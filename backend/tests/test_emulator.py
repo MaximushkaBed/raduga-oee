@@ -13,7 +13,9 @@ ORG = "/api/v1/organizations/raduga-demo"
 
 
 def _s01_id(c):
-    return next(s for s in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if s["external_id"] == "S01")["id"]
+    return next(
+        s for s in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if s["external_id"] == "S01"
+    )["id"]
 
 
 def _start(c, speed=600):
@@ -69,7 +71,9 @@ def test_stop_appears_when_it_ends_and_final_equals_s01(as_user):
     run = _start(c)
     _advance_to(run["id"], "10:11")
     r = c.get(f"{ORG}/runs/{run['id']}").json()
-    events = c.get(f"{ORG}/events", params={"source": r["source"]["slug"], "shift": r["replay_shift_id"]}).json()["data"]
+    events = c.get(f"{ORG}/events", params={"source": r["source"]["slug"], "shift": r["replay_shift_id"]}).json()[
+        "data"
+    ]
     assert [e["record_id"] for e in events] == ["S01-D0"]
     detail = c.get(f"{ORG}/events/{events[0]['id']}").json()
     assert [x["record_id"] for x in detail["evidence"]] == ["S01-A0", "S01-N0"]
@@ -92,7 +96,9 @@ def test_same_result_regardless_of_tick_size(as_user):
     counts = []
     for rid in (one["id"], many["id"]):
         run = s.get(m.SimulationRun, rid)
-        counts.append(s.scalar(select(func.count()).select_from(m.RawRecord).where(m.RawRecord.source_id == run.source_id)))
+        counts.append(
+            s.scalar(select(func.count()).select_from(m.RawRecord).where(m.RawRecord.source_id == run.source_id))
+        )
         assert run.status == "completed"
     s.close()
     assert counts[0] == counts[1]
@@ -119,11 +125,36 @@ def test_commands_and_permissions(as_user):
 
 def test_stream_endpoint_rejects_conflicting_event(as_user):
     c = as_user("sergey")
-    row = {"machine_id": "TPA-02", "shift_id": "L1", "product": "Крышка", "start": "2026-11-10T08:00:00+05:00", "end": "2026-11-10T16:00:00+05:00",
-           "planned_seconds": "27000", "ideal_cycle_s": "24", "active_cavities": "4", "target_good": "3650"}
+    row = {
+        "machine_id": "TPA-02",
+        "shift_id": "L1",
+        "product": "Крышка",
+        "start": "2026-11-10T08:00:00+05:00",
+        "end": "2026-11-10T16:00:00+05:00",
+        "planned_seconds": "27000",
+        "ideal_cycle_s": "24",
+        "active_cavities": "4",
+        "target_good": "3650",
+    }
     url = f"{ORG}/streams/stream-01/events"
-    ok = c.post(url, json={"events": [{"type": "shift", "row": row},
-                                      {"type": "state_change", "row": {"machine_id": "TPA-02", "shift_id": "L1", "record_id": "L1-R0", "start": "2026-11-10T08:00:00+05:00", "state": "RUN"}}]})
+    ok = c.post(
+        url,
+        json={
+            "events": [
+                {"type": "shift", "row": row},
+                {
+                    "type": "state_change",
+                    "row": {
+                        "machine_id": "TPA-02",
+                        "shift_id": "L1",
+                        "record_id": "L1-R0",
+                        "start": "2026-11-10T08:00:00+05:00",
+                        "state": "RUN",
+                    },
+                },
+            ]
+        },
+    )
     assert ok.status_code == 200 and ok.json()["accepted"] == 2
     again = c.post(url, json={"events": [{"type": "shift", "row": row}]})
     assert again.json() == {"accepted": 0, "duplicate": 1}

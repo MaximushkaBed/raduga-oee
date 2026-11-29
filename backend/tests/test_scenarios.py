@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app import ai, emulator, generator
 from app import db as dbmod
@@ -13,7 +13,10 @@ ORG = "/api/v1/organizations/raduga-demo"
 
 
 def _draft(c, days=6, name="Тест замедления", description="Цикл растёт, бывают задержки сырья."):
-    r = c.post(f"{ORG}/scenario-drafts", json={"name": name, "machine_id": "TPA-01", "duration_days": days, "description": description})
+    r = c.post(
+        f"{ORG}/scenario-drafts",
+        json={"name": name, "machine_id": "TPA-01", "duration_days": days, "description": description},
+    )
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -62,14 +65,29 @@ def test_draft_without_model_is_honest_and_manual_edit_works(as_user):
 def test_llm_effects_and_invalid_conditions_block_launch(as_user):
     c = as_user("sergey")
     d = _draft(c)
-    ai.set_scenario_override(lambda desc, spec: {"cycle_multiplier_end": 1.2, "reject_rate": 0.05, "raw_material_delays": True, "signal_gaps": False,
-                                                 "explanation": "Цикл к концу вырастет на 20%, будут задержки сырья."})
+    ai.set_scenario_override(
+        lambda desc, spec: {
+            "cycle_multiplier_end": 1.2,
+            "reject_rate": 0.05,
+            "raw_material_delays": True,
+            "signal_gaps": False,
+            "explanation": "Цикл к концу вырастет на 20%, будут задержки сырья.",
+        }
+    )
     try:
         g = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
     finally:
         ai.set_scenario_override(None)
     assert g["effects_origin"] == "ai" and g["spec"]["effects"]["cycle_multiplier_end"] == 1.2 and g["ai_explanation"]
-    ai.set_scenario_override(lambda desc, spec: {"cycle_multiplier_end": 7, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": False, "explanation": "x"})
+    ai.set_scenario_override(
+        lambda desc, spec: {
+            "cycle_multiplier_end": 7,
+            "reject_rate": 0.05,
+            "raw_material_delays": False,
+            "signal_gaps": False,
+            "explanation": "x",
+        }
+    )
     try:
         bad = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
     finally:
@@ -77,7 +95,9 @@ def test_llm_effects_and_invalid_conditions_block_launch(as_user):
     assert not bad["validation"]["ok"] and bad["validation"]["errors"][0]["field"] == "effects.cycle_multiplier_end"
     pub = c.post(f"{ORG}/scenario-drafts/{d['id']}/publish")
     assert pub.status_code == 422 and pub.json()["error"]["code"] == "scenario_invalid"
-    assert c.get(f"{ORG}/scenario-drafts/{d['id']}").json()["spec"]["effects"]["cycle_multiplier_end"] == 7  # черновик сохранён
+    assert (
+        c.get(f"{ORG}/scenario-drafts/{d['id']}").json()["spec"]["effects"]["cycle_multiplier_end"] == 7
+    )  # черновик сохранён
 
 
 def test_capacity_and_schedule_validation(as_user):
@@ -104,9 +124,13 @@ def test_new_version_keeps_old_one(as_user):
 
 def test_same_seed_same_result_at_any_speed(as_user):
     c = as_user("sergey")
-    d = _patch(c, _draft(c, days=3), effects={"cycle_multiplier_end": 1.3, "raw_material_delays": True, "signal_gaps": True})
+    d = _patch(
+        c, _draft(c, days=3), effects={"cycle_multiplier_end": 1.3, "raw_material_delays": True, "signal_gaps": True}
+    )
     a = _publish_and_run(c, d, seed=7, speed=1)
-    b_ = c.post(f"{ORG}/scenarios/{c.get(f'{ORG}/scenarios').json()['data'][0]['id']}/runs", json={"speed": 5000, "seed": 7}).json()
+    b_ = c.post(
+        f"{ORG}/scenarios/{c.get(f'{ORG}/scenarios').json()['data'][0]['id']}/runs", json={"speed": 5000, "seed": 7}
+    ).json()
     _advance(a["id"], step=timedelta(minutes=13))
     _advance(b_["id"])
     s = dbmod.session_factory()()
@@ -114,7 +138,12 @@ def test_same_seed_same_result_at_any_speed(as_user):
     for rid in (a["id"], b_["id"]):
         run = s.get(m.SimulationRun, rid)
         assert run.status == "completed"
-        res.append(sorted((r.schema, r.record_key, r.payload_hash) for r in s.scalars(select(m.RawRecord).where(m.RawRecord.source_id == run.source_id))))
+        res.append(
+            sorted(
+                (r.schema, r.record_key, r.payload_hash)
+                for r in s.scalars(select(m.RawRecord).where(m.RawRecord.source_id == run.source_id))
+            )
+        )
     s.close()
     assert res[0] == res[1]
 
@@ -124,7 +153,9 @@ def test_next_shift_pauses_at_shift_end_and_completion(as_user):
     run = _publish_and_run(c, _draft(c, days=2))
     url = f"{ORG}/runs/{run['id']}/commands"
     r1 = c.post(url, json={"action": "next_shift"}).json()
-    assert r1["status"] == "paused" and r1["virtual_now"].endswith("16:00:00+05:00") and r1["scenario"]["days_done"] == 1
+    assert (
+        r1["status"] == "paused" and r1["virtual_now"].endswith("16:00:00+05:00") and r1["scenario"]["days_done"] == 1
+    )
     r2 = c.post(url, json={"action": "next_shift"}).json()
     assert r2["status"] == "completed" and r2["scenario"]["days_done"] == 2
     assert c.post(url, json={"action": "next_shift"}).status_code == 409  # после конца сценария смен не добавляется
@@ -151,17 +182,39 @@ def test_forecast_issued_at_cutoff_and_evaluated_later(as_user):
     for k in ("predicted_good", "range_low", "range_high", "issued_at", "cutoff", "n_observations"):
         assert after[k] == issued[k], k  # выпущенный прогноз неизменен
     ev = after["evaluation"]
-    assert ev["status"] == "evaluated" and ev["abs_error"] == abs(ev["actual_good"] - f["predicted_good"]) and after["target_shift_id"]
+    assert (
+        ev["status"] == "evaluated"
+        and ev["abs_error"] == abs(ev["actual_good"] - f["predicted_good"])
+        and after["target_shift_id"]
+    )
 
 
 def _seed_with_gap_on_day(day_index: int) -> int:
-    spec = {"name": "x", "machine_id": "TPA-01", "duration_days": 6, "timezone": "Asia/Almaty",
-            "schedule": {"shifts_per_day": 1, "start_local": "08:00", "duration_minutes": 480, "break_offset_minutes": 230, "break_minutes": 30},
-            "baseline": {"ideal_cycle_s": 30.0, "active_cavities": 2, "target_good": 1500},
-            "effects": {"cycle_multiplier_end": 1.0, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": True}}
+    spec = {
+        "name": "x",
+        "machine_id": "TPA-01",
+        "duration_days": 6,
+        "timezone": "Asia/Almaty",
+        "schedule": {
+            "shifts_per_day": 1,
+            "start_local": "08:00",
+            "duration_minutes": 480,
+            "break_offset_minutes": 230,
+            "break_minutes": 30,
+        },
+        "baseline": {"ideal_cycle_s": 30.0, "active_cavities": 2, "target_good": 1500},
+        "effects": {
+            "cycle_multiplier_end": 1.0,
+            "reject_rate": 0.05,
+            "raw_material_delays": False,
+            "signal_gaps": True,
+        },
+    }
     plans = generator.schedule(spec, "2026-11-01")
     for seed in range(1, 500):
-        scopes = [generator.day_rows(spec, seed, p, "TPA-01", "Корпус")["quality"][0]["scope"] for p in plans[: day_index + 1]]
+        scopes = [
+            generator.day_rows(spec, seed, p, "TPA-01", "Корпус")["quality"][0]["scope"] for p in plans[: day_index + 1]
+        ]
         if scopes[-1] == "observed_cycles_only" and all(s == "whole_shift" for s in scopes[:-1]):
             return seed
     raise AssertionError("seed not found")
@@ -177,7 +230,11 @@ def test_incomplete_target_defers_evaluation(as_user):
         c.post(url, json={"action": "next_shift"})
     v = c.get(f"{ORG}/runs/{run['id']}/forecast-view").json()
     d04 = next(f for f in v["forecasts"] if f["target_shift"] == "D04")
-    assert d04["evaluation"]["status"] == "deferred" and d04["evaluation"]["abs_error"] is None and d04["evaluation"]["actual_good"] is None
+    assert (
+        d04["evaluation"]["status"] == "deferred"
+        and d04["evaluation"]["abs_error"] is None
+        and d04["evaluation"]["actual_good"] is None
+    )
     assert v["summary"]["evaluated"] == 0 and v["summary"]["deferred"] == 1
 
 
@@ -206,11 +263,19 @@ def test_no_future_through_any_view(as_user):
 
 def test_without_slowdown_comparison(as_user):
     c = as_user("anna")
-    s01 = next(x for x in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if x["external_id"] == "S01")
+    s01 = next(
+        x for x in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if x["external_id"] == "S01"
+    )
     r = c.post(f"{ORG}/scenario-comparisons", json={"shift_id": s01["id"]}).json()
     n = r["scenario"]
-    assert n["produced"] == pytest.approx(1600) and n["rejected"] == pytest.approx(80) and n["good"] == pytest.approx(1520)
-    assert r["delta_good"] == pytest.approx(152) and n["oee"] == pytest.approx(0.844444, abs=1e-5) and n["fulfillment"] == pytest.approx(1520 / 1500)
+    assert (
+        n["produced"] == pytest.approx(1600) and n["rejected"] == pytest.approx(80) and n["good"] == pytest.approx(1520)
+    )
+    assert (
+        r["delta_good"] == pytest.approx(152)
+        and n["oee"] == pytest.approx(0.844444, abs=1e-5)
+        and n["fulfillment"] == pytest.approx(1520 / 1500)
+    )
     assert n["stop_seconds"] == 3000 and r["condition"]["slow_cycle_s"] == pytest.approx(40)
     half = c.post(f"{ORG}/scenario-comparisons", json={"shift_id": s01["id"], "target_cycle_s": 35}).json()
     assert 1368 < half["scenario"]["good"] < 1520
@@ -219,7 +284,9 @@ def test_without_slowdown_comparison(as_user):
 
 def test_scenario_permissions(as_user):
     op = as_user("dmitry")
-    r = op.post(f"{ORG}/scenario-drafts", json={"name": "x", "machine_id": "TPA-01", "duration_days": 3, "description": ""})
+    r = op.post(
+        f"{ORG}/scenario-drafts", json={"name": "x", "machine_id": "TPA-01", "duration_days": 3, "description": ""}
+    )
     assert r.status_code == 403
     viewer = as_user("viewer")
     lst = viewer.get(f"{ORG}/scenarios").json()["data"]

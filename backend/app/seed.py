@@ -13,7 +13,6 @@ import argparse
 import json
 import os
 import sys
-from pathlib import Path
 
 from sqlalchemy import select
 
@@ -39,22 +38,51 @@ def seed_demo(password: str) -> m.Organization:
     spec = json.loads((REPO_DIR / "spec" / "contracts" / "demo_accounts.example.json").read_text(encoding="utf-8"))
     db = session_factory()()
     try:
-        org = _get_or_create(db, m.Organization, slug=spec["organization"]["id"], defaults={"title": spec["organization"]["title"]})
-        area = _get_or_create(db, m.Area, organization_id=org.id, slug=spec["area"]["id"], defaults={"title": spec["area"]["title"]})
+        org = _get_or_create(
+            db, m.Organization, slug=spec["organization"]["id"], defaults={"title": spec["organization"]["title"]}
+        )
+        area = _get_or_create(
+            db, m.Area, organization_id=org.id, slug=spec["area"]["id"], defaults={"title": spec["area"]["title"]}
+        )
         for mx in spec["area"]["machines"]:
-            _get_or_create(db, m.Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx})
-        _get_or_create(db, m.DataSource, organization_id=org.id, slug="training-01", defaults={"title": "Учебный набор", "kind": "import"})
-        _get_or_create(db, m.DataSource, organization_id=org.id, slug="stream-01", defaults={"title": "Поток со станка (HTTP)", "kind": "stream"})
+            _get_or_create(
+                db, m.Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx}
+            )
+        _get_or_create(
+            db,
+            m.DataSource,
+            organization_id=org.id,
+            slug="training-01",
+            defaults={"title": "Учебный набор", "kind": "import"},
+        )
+        _get_or_create(
+            db,
+            m.DataSource,
+            organization_id=org.id,
+            slug="stream-01",
+            defaults={"title": "Поток со станка (HTTP)", "kind": "stream"},
+        )
         for acc in spec["accounts"]:
             user = db.scalar(select(m.User).where(m.User.username == acc["username"]))
             if user is None:
-                user = m.User(username=acc["username"], display_name=acc["display_name"], email=acc["email"], password_hash=hash_password(password))
+                user = m.User(
+                    username=acc["username"],
+                    display_name=acc["display_name"],
+                    email=acc["email"],
+                    password_hash=hash_password(password),
+                )
                 db.add(user)
                 db.flush()
-            ms = _get_or_create(db, m.Membership, user_id=user.id, organization_id=org.id, defaults={"status": "active"})
+            ms = _get_or_create(
+                db, m.Membership, user_id=user.id, organization_id=org.id, defaults={"status": "active"}
+            )
             if not ms.assignments:
                 for a in acc["assignments"]:
-                    db.add(m.RoleAssignment(membership_id=ms.id, role=a["role"], scope_type=a["scope_type"], scope_ids=a["scope_ids"]))
+                    db.add(
+                        m.RoleAssignment(
+                            membership_id=ms.id, role=a["role"], scope_type=a["scope_type"], scope_ids=a["scope_ids"]
+                        )
+                    )
         db.commit()
         return org
     finally:
@@ -66,7 +94,9 @@ def import_fixtures(org_slug: str = "raduga-demo", source_slug: str = "training-
     results = []
     try:
         org = db.scalar(select(m.Organization).where(m.Organization.slug == org_slug))
-        src = db.scalar(select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == source_slug))
+        src = db.scalar(
+            select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == source_slug)
+        )
         for folder in (FIXTURES / "basic" / "S01", FIXTURES / "advanced"):
             files = [(p.name, p.read_bytes()) for p in sorted(folder.glob("*.csv"))]
             batch = ingestion.create_preview(db, org, src, files, None)
@@ -92,7 +122,9 @@ def main(argv: list[str] | None = None) -> None:
         if len(password) < 8:
             sys.exit("Задайте DEMO_PASSWORD (не короче 8 символов) в .env или окружении.")
         org = seed_demo(password)
-        print(f"Организация {org.slug} готова. Логины: см. spec/contracts/demo_accounts.example.json, пароль — DEMO_PASSWORD.")
+        print(
+            f"Организация {org.slug} готова. Логины: см. spec/contracts/demo_accounts.example.json, пароль — DEMO_PASSWORD."
+        )
         if args.import_fixtures:
             for r in import_fixtures(org.slug):
                 print(f"Импорт {r['folder']}: новых записей {r['new_records']}")
