@@ -1,32 +1,44 @@
 /**
- * Исходные строки одного типа файлов источника (`GET /sources/{source}/records?schema=…`), по кнопке.
+ * Исходные строки одного принятого файла (`GET /sources/{source}/records?batch_id&schema&filename&limit`),
+ * по кнопке и страницами по курсору («Показать ещё»).
  *
- * Сервер отдаёт строки только по станкам, на которые у пользователя есть `sources.raw.read`, и не больше
- * `RAW_LIMIT` за раз, поэтому число строк подписывается честно: «не меньше 5 000», если упёрлись в лимит,
- * и «в вашей области», если строк нет. Показываем первые строки — этого хватает, чтобы сверить файл
- * с тем, что пришло со станка; колонки — поля строки как в CSV.
+ * Сервер отдаёт строки только по станкам, на которые у пользователя есть `sources.raw.read`; сколько их,
+ * уже известно из карточки (`readable_records`). Колонки — поля строки как в CSV: так файл легко сверить
+ * с тем, что пришло со станка.
  */
 import { useState } from 'react'
 import { api, ApiError, orgUrl, qs } from '../../shared/api'
+import { int } from '../../shared/format'
 import type { RawRecord } from '../../shared/types'
-import { rowsLabel } from './sourceFiles'
+import type { ImportedFile } from './sourceFiles'
 
-/** Сколько строк показываем в таблице. */
-const SHOWN = 20
+/** Строк на странице. */
+export const PAGE = 20
 
-export function RawRecordsPanel({ org, source, schema }: { org: string; source: string; schema: string }) {
+export function RawRecordsPanel({ org, source, file }: { org: string; source: string; file: ImportedFile }) {
   const [rows, setRows] = useState<RawRecord[] | null>(null)
+  const [cursor, setCursor] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const load = async () => {
+  const load = async (after: string | null) => {
     setBusy(true)
     setError(null)
     try {
-      const r = await api.get<{ data: RawRecord[] }>(
-        orgUrl(org, `/sources/${encodeURIComponent(source)}/records${qs({ schema })}`),
+      const r = await api.get<{ data: RawRecord[]; next_cursor: string | null }>(
+        orgUrl(
+          org,
+          `/sources/${encodeURIComponent(source)}/records${qs({
+            batch_id: file.batch_id,
+            schema: file.schema_type,
+            filename: file.filename,
+            limit: String(PAGE),
+            cursor: after,
+          })}`,
+        ),
       )
-      setRows(r.data)
+      setRows((prev) => [...(after ? (prev ?? []) : []), ...r.data])
+      setCursor(r.next_cursor)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Не удалось загрузить записи.')
     } finally {
@@ -34,45 +46,45 @@ export function RawRecordsPanel({ org, source, schema }: { org: string; source: 
     }
   }
 
+  const errorLine = error && (
+    <span className="text-stop small" role="alert">
+      {error}
+    </span>
+  )
+
   if (!rows)
     return (
       <div className="raw-open">
-        <button type="button" className="btn btn-ghost" onClick={() => void load()} disabled={busy}>
-          {busy ? 'Загрузка…' : 'Открыть записи'}
+        <button type="button" className="btn btn-ghost" onClick={() => void load(null)} disabled={busy}>
+          {busy ? 'Загрузка…' : `Открыть записи ${file.filename}`}
         </button>
-        {error && (
-          <span className="text-stop small" role="alert">
-            {error}
-          </span>
-        )}
+        {errorLine}
       </div>
     )
 
-  if (rows.length === 0) return <p className="muted small">В вашей области доступа строк этого типа нет.</p>
+  if (rows.length === 0) return <p className="muted small">В вашей области доступа строк этого файла нет.</p>
 
-  const columns = Array.from(new Set(rows.slice(0, SHOWN).flatMap((r) => Object.keys(r.payload))))
+  const columns = Array.from(new Set(rows.flatMap((r) => Object.keys(r.payload))))
   return (
     <div className="raw-table">
       <div className="muted small">
-        Строк в вашей области: {rowsLabel(rows.length)}
-        {rows.length > SHOWN && ` · показаны первые ${SHOWN}`}
+        {file.filename}: показано {int(rows.length)}
+        {file.readable_records != null && ` из ${int(file.readable_records)}`}
       </div>
       <div className="table-scroll">
         <table className="table compact">
           <thead>
             <tr>
-              <th>Файл · строка</th>
+              <th>Строка</th>
               {columns.map((c) => (
                 <th key={c}>{c}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {rows.slice(0, SHOWN).map((r) => (
+            {rows.map((r) => (
               <tr key={r.record_key + r.row}>
-                <td className="muted">
-                  {r.filename} · {r.row}
-                </td>
+                <td className="muted">{r.row}</td>
                 {columns.map((c) => (
                   <td key={c}>{r.payload[c] ?? ''}</td>
                 ))}
@@ -81,6 +93,12 @@ export function RawRecordsPanel({ org, source, schema }: { org: string; source: 
           </tbody>
         </table>
       </div>
+      {cursor && (
+        <button type="button" className="btn btn-ghost" onClick={() => void load(cursor)} disabled={busy}>
+          {busy ? 'Загрузка…' : 'Показать ещё'}
+        </button>
+      )}
+      {errorLine}
     </div>
   )
 }

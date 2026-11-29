@@ -1,11 +1,10 @@
 /**
- * Карточка источника (экран 08) — правила без JSX: типы файлов CSV и их группировка.
+ * Карточка источника (экран 08) — типы ответа `GET /sources/{source}` и правила без JSX.
  *
- * Участник присылает семь типов файлов (spec/docs/sources_and_decisions.md): смены, состояния, циклы,
- * сообщения станка, заметки мастера, сводка качества и плановые перерывы. Тип файла сервер определяет
- * по заголовку при проверке; в списке пакетов (`GET /sources`) остаются только имена файлов, поэтому
- * здесь тип берётся из имени (`cycles.csv` → cycles). Файл с непривычным именем не теряется —
- * он попадает в группу «Другие файлы».
+ * Состав, счётчики и предупреждения считает сервер в одном снимке и в пределах прав пользователя
+ * (docs/architecture/data-ingestion.md, «Карточка источника»): тип файла — по заголовку CSV
+ * (`schema_type`), число строк — только с `sources.raw.read`, смены и потеря связи — только
+ * с `production.read`. `null` в ответе значит «нет права», а не ноль — так и показываем.
  */
 import { int } from '../../shared/format'
 
@@ -20,46 +19,53 @@ export const SCHEMAS: { schema: string; title: string }[] = [
   { schema: 'planned_breaks', title: 'Плановые перерывы' },
 ]
 
-/** Сервер отдаёт не больше стольких исходных строк за раз (`RAW_RECORDS_LIMIT` в sources/routes.py). */
-export const RAW_LIMIT = 5000
+export interface ImportedFile {
+  batch_id: string
+  schema_type: string
+  filename: string
+  /** строк этого файла в вашей области; `null` — нет права читать строки */
+  readable_records: number | null
+}
 
-export interface SourceBatch {
-  id: string
-  status: string
-  created_at: string
-  committed_at: string | null
-  files: string[]
-  new_records: number | null
+export interface SignalWarning {
+  shift_id: string
+  shift: string
+  machine: string
+  no_signal_seconds: number
+  /** доля планового времени с известным состоянием; у идущей смены — `null` */
+  coverage: number | null
+  quality_scope: string | null
+  intervals: { start: string; end: string; open: boolean }[]
+}
+
+/** Ответ `GET /sources/{source}`. */
+export interface SourceDetail {
+  slug: string
+  title: string
+  kind: string
+  files: ImportedFile[]
+  /** повторы по отчётам принятых пакетов; `null` — общего проверенного числа показать нельзя */
+  duplicate_records: number | null
+  /** строки по типам в вашей области; `null` — нет права, `{}` — доступных строк нет */
+  records_by_schema: Record<string, number> | null
+  /** смены и потеря связи; `null` — нет права на производственные данные */
+  production: { shift_count: number; machine_count: number; signal_warnings: SignalWarning[] } | null
 }
 
 export interface FileGroup {
   schema: string | null
   title: string
-  files: { filename: string; batchId: string; committedAt: string }[]
+  files: ImportedFile[]
 }
 
-/** Тип схемы по имени файла: `S01/cycles.csv` → `cycles`; незнакомое имя — `null`. */
-export function schemaOf(filename: string): string | null {
-  const base = filename
-    .split(/[\\/]/)
-    .pop()!
-    .toLowerCase()
-    .replace(/\.csv$/, '')
-  return SCHEMAS.find((s) => s.schema === base)?.schema ?? null
-}
-
-/**
- * Файлы принятых пакетов, сгруппированные по типу схемы в порядке `SCHEMAS`. Непринятые пакеты
- * (предпросмотр, отклонённые) не считаются: их строки в данные не попали.
- */
-export function groupFiles(batches: SourceBatch[]): FileGroup[] {
+/** Файлы по типу схемы в порядке `SCHEMAS`; незнакомый тип не теряется — «Другие файлы». */
+export function groupFiles(files: ImportedFile[]): FileGroup[] {
   const groups = new Map<string | null, FileGroup>()
   for (const s of SCHEMAS) groups.set(s.schema, { schema: s.schema, title: s.title, files: [] })
   groups.set(null, { schema: null, title: 'Другие файлы', files: [] })
-  for (const b of batches) {
-    if (b.status !== 'committed' || !b.committed_at) continue
-    for (const filename of b.files)
-      groups.get(schemaOf(filename))!.files.push({ filename, batchId: b.id, committedAt: b.committed_at })
+  for (const f of files) {
+    const known = SCHEMAS.some((s) => s.schema === f.schema_type)
+    groups.get(known ? f.schema_type : null)!.files.push(f)
   }
   return Array.from(groups.values()).filter((g) => g.files.length > 0)
 }
@@ -75,7 +81,23 @@ export function kindTitle(kind: string): string {
         : kind
 }
 
-/** Число строк из ответа с лимитом: ровно лимит — значит, их может быть больше. */
-export function rowsLabel(n: number): string {
-  return n >= RAW_LIMIT ? `не меньше ${int(RAW_LIMIT)}` : int(n)
+/** «Повторные записи»: ноль — «не обнаружены», `null` — не показываем вовсе (числа нет). */
+export function duplicatesText(n: number | null): string | null {
+  if (n == null) return null
+  return n === 0 ? 'Повторные записи: не обнаружены' : `Повторные записи: ${int(n)} (не добавлены второй раз)`
+}
+
+/** Область сводки ОТК неполной смены человеческими словами. */
+export function qualityScopeText(scope: string | null): string | null {
+  if (!scope || scope === 'whole_shift') return null
+  return 'сводка качества — только по зарегистрированным циклам'
+}
+
+/** Форма слова «файл» после числа. */
+export function filesWord(n: number): string {
+  const d10 = n % 10
+  const d100 = n % 100
+  if (d10 === 1 && d100 !== 11) return 'файл'
+  if (d10 >= 2 && d10 <= 4 && (d100 < 12 || d100 > 14)) return 'файла'
+  return 'файлов'
 }
