@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext, org_context, refresh_org_context
-from app.api import API_PREFIX
+from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db
 from app.sources import queries, streaming

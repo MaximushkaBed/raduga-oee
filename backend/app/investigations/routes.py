@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext, org_context, refresh_org_context
-from app.api import API_PREFIX
+from app.core.config import API_PREFIX
 from app.db.session import get_db
 from app.investigations import assessments, decisions, notes
 from app.investigations import events as stop_events

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from sqlalchemy import URL, make_url
 
+API_PREFIX = "/api/v1"
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_DIR = BACKEND_DIR.parent
 CONTRACTS_DIR = REPO_DIR / "spec" / "contracts"

@@ -32,12 +32,12 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 
 | Каталог | Назначение |
 |---|---|
-| `backend/app/api/` | Сборка маршрутов для `app.main:app` |
+| `backend/app/main.py` | Подключение предметных роутеров, жизненный цикл API и раздача интерфейса |
 | `backend/app/accounts/`, `sources/` | Участники и права, источники данных, предпросмотр и подтверждение импорта |
 | `backend/app/shifts/`, `investigations/` | Расчёт смен, сводка, свидетельства остановки, оценка ИИ и решение мастера |
 | `backend/app/simulation/`, `forecasts/`, `demo/` | Эмулятор, сценарии, проверка прогноза и подготовка демонстрационных данных |
 | `backend/app/db/` | Движок и сессии, типы, регистрация метаданных, пакеты ORM в `models/` |
-| `backend/app/core/`, `observability/` | Настройки, общие типы и логирование |
+| `backend/app/core/`, `observability/` | Настройки, формат HTTP-ошибок и логирование |
 | `backend/migrations/versions/`, `backend/tools/` | Ревизии Alembic, проверка связности, отката и физической схемы |
 | `backend/tests/`, `frontend/src/` | Тесты сервера и исходники интерфейса |
 | `spec/`, `specs/backend/` | Исходное задание с CSV и макетами, проектные спецификации по модулям |

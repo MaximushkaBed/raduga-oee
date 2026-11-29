@@ -22,8 +22,8 @@ from app.accounts.auth import (
     set_session_cookie,
     verify_password,
 )
-from app.api import API_PREFIX
 from app.core import timezone
+from app.core.config import API_PREFIX
 from app.db.models.accounts import Membership, Organization, User
 from app.db.models.sources import DataSource
 from app.db.session import get_db

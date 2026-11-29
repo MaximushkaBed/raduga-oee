@@ -13,7 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.accounts.auth import COOKIE, create_session, set_session_cookie
-from app.api import API_PREFIX
+from app.core.config import API_PREFIX
 from app.db.session import session_factory
 from app.demo import role_switch
 

@@ -86,7 +86,7 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    api["api/router.py + */routes.py<br/>маршруты, схемы запросов,<br/>коды ошибок"]
+    api["main.py + */routes.py<br/>маршруты, схемы запросов,<br/>коды ошибок"]
     auth["auth.py<br/>сессии, роли, области,<br/>OrgContext.can()"]
     members["members.py<br/>участники, приглашения,<br/>аудит"]
     services["shifts и investigations<br/>прикладной слой: анализ смены,<br/>события, свидетельства, решения"]

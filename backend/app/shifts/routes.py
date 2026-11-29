@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext, org_context
-from app.api import API_PREFIX
+from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db
 from app.shifts import overview as shift_overview

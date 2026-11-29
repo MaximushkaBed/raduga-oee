@@ -3,29 +3,32 @@
 При старте анализы ИИ, оборванные прошлым процессом, помечаются прерванными, и запускается фоновый
 движок эмулятора (выключается REPLAY_ENGINE=off), см. specs/backend/modules/experiments.md.
 Frontend отдаётся тем же сервером: README.md.
-HTTP-маршруты собирает app.api.router, а расчёты производственных показателей выполняет app.shifts.metrics.
+Предметные модули определяют эндпоинты в routes.py. Здесь видны все подключённые роутеры.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.exc import IntegrityError
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.router import router
+from app.accounts.routes import router as accounts_router
 from app.core.config import get_settings
+from app.core.errors import EXCEPTION_HANDLERS, not_found
 from app.db.session import session_factory
+from app.demo.routes import router as demo_router
+from app.forecasts.routes import router as forecasts_router
+from app.investigations.routes import router as investigations_router
+from app.observability import RequestLoggingMiddleware, configure_logging, log_event
+from app.shifts.routes import router as shifts_router
 from app.simulation.emulator import engine
-
-from .observability import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging, log_event
+from app.simulation.routes import router as simulation_router
+from app.sources.routes import router as sources_router
+from app.sources.stream_routes import router as streams_router
 
 APP_VERSION = "0.2.0"
 
@@ -52,65 +55,23 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Радуга OEE", version=APP_VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan
+    title="Радуга OEE",
+    version=APP_VERSION,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+    lifespan=lifespan,
+    exception_handlers=EXCEPTION_HANDLERS,
 )
-app.include_router(router)
+app.include_router(accounts_router)
+app.include_router(shifts_router)
+app.include_router(investigations_router)
+app.include_router(sources_router)
+app.include_router(streams_router)
+app.include_router(simulation_router)
+app.include_router(forecasts_router)
+app.include_router(demo_router)
 # внутри ServerErrorMiddleware, снаружи обработчиков ошибок: видит итоговый статус каждого ответа
 app.add_middleware(RequestLoggingMiddleware)
-
-
-def _error(request: Request, status: int, code: str, message: str, details=None):
-    """Единый формат ошибки API: {"error": {code, message, details}, "request_id"}.
-
-    request_id — тот же, что в заголовке X-Request-ID и в событии http.request: по нему поддержка
-    находит запись в логах.
-    """
-    request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
-    return JSONResponse(
-        status_code=status,
-        content={"error": {"code": code, "message": message, "details": details or {}}, "request_id": request_id},
-        headers={REQUEST_ID_HEADER: request_id},
-    )
-
-
-@app.exception_handler(StarletteHTTPException)
-async def http_error(request: Request, exc: StarletteHTTPException):
-    """HTTPException из кода — в единый формат; detail-словарь несёт code и текст для пользователя."""
-    d = exc.detail if isinstance(exc.detail, dict) else {"code": "error", "message": str(exc.detail)}
-    response = _error(request, exc.status_code, d.get("code", "error"), d.get("message", ""), d.get("details"))
-    if exc.headers:
-        response.headers.update(exc.headers)
-    return response
-
-
-@app.exception_handler(IntegrityError)
-async def integrity_error(request: Request, exc: IntegrityError):
-    # гонка двух одновременных записей упирается в уникальное ограничение БД: это конфликт, а не сбой сервера.
-    # Текст exc.orig не пишем: в нём SQL и значения строки.
-    log_event(logging.getLogger("raduga"), logging.INFO, "db.integrity_conflict", error_type=type(exc.orig).__name__)
-    return _error(request, 409, "conflict", "Запись уже изменена другим запросом. Обновите данные и повторите.")
-
-
-@app.exception_handler(Exception)
-async def server_error(request: Request, _: Exception):
-    """Необработанное исключение — 500 в едином формате, без текста ошибки.
-
-    Starlette вызывает этот обработчик из ServerErrorMiddleware и затем пробрасывает исключение
-    серверу; тип и стек уже записаны событием http.request.
-    """
-    return _error(request, 500, "internal_error", "Внутренняя ошибка сервера. Сообщите request_id поддержке.")
-
-
-@app.exception_handler(RequestValidationError)
-async def validation_error(request: Request, exc: RequestValidationError):
-    """Ошибка валидации запроса: только пути полей, без присланных значений."""
-    return _error(
-        request,
-        422,
-        "validation_error",
-        "Некорректный запрос.",
-        {"fields": [".".join(map(str, e["loc"])) for e in exc.errors()]},
-    )
 
 
 @app.get("/api/health")
@@ -128,7 +89,7 @@ if (_dist / "index.html").exists():
     def spa(path: str):
         """Статический файл сборки, иначе index.html — маршрутизацию страниц делает клиент."""
         if path.startswith("api/"):  # неизвестный API-маршрут — честный 404, а не страница SPA
-            raise HTTPException(404, {"code": "not_found", "message": "Маршрут не найден."})
+            raise not_found("Маршрут не найден.")
         # resolve + is_relative_to: путь вида ../../.env не выведет за пределы каталога сборки.
         candidate = (_dist / path).resolve()
         if path and candidate.is_relative_to(_dist.resolve()) and candidate.is_file():

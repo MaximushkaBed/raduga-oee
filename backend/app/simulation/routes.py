@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.accounts.auth import OrgContext, org_context
-from app.api import API_PREFIX
+from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.models.simulation import SimulationRun
 from app.db.session import get_db
