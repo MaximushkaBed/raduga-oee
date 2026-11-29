@@ -5,7 +5,7 @@ description = "Импорт производственных фактов, ра�
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "alembic==1.20.1",
-    "anthropic==2.14.0",
+    "openai==3.60.0",
     "fastapi==0.165.0",
     "psycopg[binary]==3.3.9",
     "pydantic==2.14.4",

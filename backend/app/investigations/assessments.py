@@ -12,12 +12,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
+from app.core.config import get_settings
 from app.core.timezone import iso
 from app.db.models.investigations import CauseAssessment, StopEvent
 from app.db.session import session_factory
 from app.db.types import utcnow
 from app.investigations import ai
 from app.investigations.evidence import assessment_input
+from app.llm.port import ModelError
 
 # Закрытый список категорий причины остановки (тот же, что ai.CATEGORIES) и подписи для интерфейса.
 CATEGORY_TITLES = {
@@ -107,12 +109,12 @@ def start_assessment(db: Session, ctx: OrgContext, e: StopEvent) -> CauseAssessm
     if running is not None:
         return running
     inp = assessment_input(db, e)
-    provider, model = ai.provider_info()
+    settings = get_settings()
     assessment = CauseAssessment(
         event_id=e.id,
         status="running",
-        provider=provider,
-        model=model,
+        provider=settings.ai_provider,
+        model=settings.ai_model,
         prompt_version=ai.PROMPT_VERSION,
         input_hash=inp.input_hash(),
         input_record_ids=[rec["record_id"] for rec in inp.records],
@@ -151,7 +153,7 @@ def execute_assessment(assessment_id: str) -> None:
             assessment.raw_output = res.raw_output
             assessment.served_model = res.served_model
             assessment.request_id = res.request_id
-        except ai.AssessmentError as err:
+        except ModelError as err:
             assessment.status = "error"
             assessment.error_code = err.code
             assessment.error_message = err.message

@@ -139,22 +139,16 @@ def test_note_rules_and_permissions(as_user):
     )
 
 
-def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user):
-    from app.investigations import ai
-
-    class Fixed:
-        provider, model = "test", "fixture"
-
-        def assess(self, inp):
-            out = {
-                "status": "proposed",
-                "category": "material_wait",
-                "explanation": "Бункер пуст, гранулу подвезли поздно.",
-                "evidence_ids": [r["record_id"] for r in inp.records],
-                "conflict": False,
-            }
-            return out, "{}", "fixture", None
-
+def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake_model):
+    fake_model(
+        lambda payload: {
+            "status": "proposed",
+            "category": "material_wait",
+            "explanation": "Бункер пуст, гранулу подвезли поздно.",
+            "evidence_ids": [r["record_id"] for r in payload["records"]],
+            "conflict": False,
+        }
+    )
     c = as_user("sergey")
     sid = _shift(c)
     d2 = next(
@@ -162,11 +156,7 @@ def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user):
         for e in c.get(f"{ORG}/events", params={"source": "training-01", "shift": sid, "status": "all"}).json()["data"]
         if e["record_id"] == "S01-D2"
     )
-    ai.set_client_override(Fixed())
-    try:
-        c.post(f"{ORG}/events/{d2['id']}/assessments")
-    finally:
-        ai.set_client_override(None)
+    c.post(f"{ORG}/events/{d2['id']}/assessments")
     version = c.get(f"{ORG}/events/{d2['id']}").json()["version"]
     assert (
         c.put(

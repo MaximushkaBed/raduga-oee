@@ -41,7 +41,7 @@ flowchart LR
     system[["Радуга OEE<br/>веб-система анализа<br/>потерь выпуска"]]
 
     machine[(ТПА и его контроллер<br/>выгрузка CSV или<br/>поток событий)]
-    llm[(Модель ИИ<br/>Anthropic Claude)]
+    llm[(Модель ИИ<br/>OpenAI)]
     erp[(ERP завода<br/>будущая интеграция)]
 
     operator --> system
@@ -67,7 +67,7 @@ flowchart TB
         bg["Фоновые задачи анализа ИИ<br/>FastAPI BackgroundTasks"]
     end
     db[("База данных<br/>PostgreSQL 16<br/>сервис db в Compose")]
-    llm[("Anthropic API<br/>claude-opus-5-5")]
+    llm[("OpenAI Responses API")]
     device["Станок / внешний сборщик"]
 
     browser -- "HTTPS, JSON, cookie-сессия" --> api
@@ -97,7 +97,7 @@ flowchart TB
     generator["generator.py<br/>синтетические дни по seed"]
     forecasting["forecasting.py<br/>прогноз и проверка"]
     metrics["metrics.py<br/>чистые расчёты: A/P/Q/OEE,<br/>потери, эпизоды замедления"]
-    ai["ai.py<br/>промпт, вызов модели,<br/>проверка ответа"]
+    ai["llm/port.py → adapters/openai.py<br/>структурированный вызов модели"]
     models["db/models/ + migrations/<br/>28 таблиц"]
 
     api --> auth
@@ -109,6 +109,9 @@ flowchart TB
     api --> emulator
     services --> metrics
     services --> ai
+    explanation["forecasts/explanation.py<br/>пояснение выпущенного прогноза"]
+    api --> explanation
+    explanation --> ai
     scenarios --> ai
     scenarios --> emulator
     emulator --> streaming
@@ -127,7 +130,7 @@ flowchart TB
 | `streaming.py` | Приём событий по одному (`state_change`, `cycle`, …) тем же разбором строк, что и CSV | Не управляет временем |
 | `emulator.py` | Виртуальные часы прогона; какие события «уже наступили»; команды пауза/скорость/следующая смена | Не пишет строки в БД напрямую — только через `streaming` |
 | `shifts/service.py`, `investigations/` | Прикладные сценарии: анализ смены, очередь остановок, свидетельства, запуск анализа ИИ, сохранение решения | Не дублирует формулы — вызывает `metrics` |
-| `ai.py` | Формирование запроса, вызов модели, проверка ответа по контракту | Не сохраняет и не считает числа |
+| `llm/` | Контракт модели и адаптер OpenAI | Предметные модули формируют промпты и проверяют смысл ответа |
 | `auth.py`, `members.py` | Личность, членство, назначения роль + область; управление ими | — |
 
 ### 5.2. Компоненты frontend

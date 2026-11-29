@@ -165,6 +165,12 @@
       "purpose": "Доступные сохранённые прогнозы"
     },
     {
+      "method": "POST",
+      "path": "/organizations/{org}/forecasts/{forecast}/explanation",
+      "permission": "scenarios.read + ai.ask",
+      "purpose": "Пояснение к сохранённому прогнозу по сменам, известным на момент выпуска"
+    },
+    {
       "method": "GET",
       "path": "/organizations/{org}/forecasts/{forecast}",
       "permission": "scenarios.read",

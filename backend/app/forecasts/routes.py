@@ -10,7 +10,9 @@ from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.models.simulation import SimulationRun
 from app.db.session import get_db
+from app.forecasts import explanation
 from app.forecasts import queries as forecast_queries
+from app.llm.port import ModelError
 from app.simulation import runs as run_queries
 
 router = APIRouter(prefix=API_PREFIX)
@@ -43,3 +45,18 @@ def forecast_get(forecast_id: str, ctx: OrgContext = Depends(org_context), db: S
         "run": run_queries.run_dict(db, ctx, run, with_feed=False),
         "view": forecast_queries.forecast_view(db, ctx, run),
     }
+
+
+@router.post("/organizations/{org_slug}/forecasts/{forecast_id}/explanation")
+def explain_forecast(forecast_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Пояснить уже выпущенный прогноз. Для вызова модели требуется ai.ask на станок прогона."""
+    forecast = forecast_queries.get_forecast(db, ctx, forecast_id)
+    run = db.get(SimulationRun, forecast.run_id)
+    ctx.require("ai.ask", run_queries.run_machine(db, run))
+    snapshot = explanation.forecast_snapshot(forecast)
+    db.close()  # освобождаем соединение с PostgreSQL до сетевого запроса к модели
+    try:
+        return explanation.explain(snapshot)
+    except ModelError as exc:
+        status = 503 if exc.code in {"not_configured", "rate_limited", "connection_error"} else 502
+        raise HTTPException(status, {"code": exc.code, "message": exc.message}) from exc

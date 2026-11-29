@@ -35,10 +35,10 @@ from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioDraft, ScenarioVersion, SimulationRun
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
-from app.investigations import ai
+from app.llm.port import ModelError
 from app.shifts import metrics
 from app.shifts.queries import shift_input
-from app.simulation import emulator
+from app.simulation import ai, emulator
 
 DEFAULT_EFFECTS = {"cycle_multiplier_end": 1.0, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": False}
 SCHEDULE_PRESETS = {
@@ -318,7 +318,7 @@ def generate(db: Session, ctx: OrgContext, draft_id: str) -> ScenarioDraft:
         raise _err(422, "required", "Опишите, что моделируем.")
     try:
         res = ai.generate_scenario_effects(draft.description, draft.spec)
-    except ai.AssessmentError as e:
+    except ModelError as e:
         # прежние условия остаются, ошибка показывается рядом с кнопкой
         draft.ai_error = e.message
         draft.updated_at = utcnow()

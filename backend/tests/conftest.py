@@ -184,3 +184,25 @@ def login(app, username: str):
 @pytest.fixture
 def as_user(app_):
     return lambda username: login(app_, username)
+
+
+@pytest.fixture
+def fake_model(monkeypatch):
+    """Подмена порта модели с записью отправленных данных, общая для трёх предметных модулей."""
+    import json
+    from unittest.mock import Mock
+
+    from app.llm import provider
+    from app.llm.port import ModelReply
+
+    def install(output):
+        def generate(**request):
+            data = output(request["payload"]) if callable(output) else output
+            return ModelReply(data, json.dumps(data, ensure_ascii=False), "fixture", "fixture-request")
+
+        model = Mock()
+        model.generate.side_effect = generate
+        monkeypatch.setattr(provider, "get_model", lambda: model)
+        return model
+
+    return install

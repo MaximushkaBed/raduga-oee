@@ -8,7 +8,6 @@ from sqlalchemy import select
 from app.db import session as dbmod
 from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.models.sources import RawRecord
-from app.investigations import ai
 from app.simulation import emulator, generator
 
 ORG = "/api/v1/organizations/raduga-demo"
@@ -64,11 +63,11 @@ def test_draft_without_model_is_honest_and_manual_edit_works(as_user):
     assert d2["spec"]["effects"]["cycle_multiplier_end"] == 1.25 and d2["validation"]["ok"]
 
 
-def test_llm_effects_and_invalid_conditions_block_launch(as_user):
+def test_llm_effects_and_invalid_conditions_block_launch(as_user, fake_model):
     c = as_user("sergey")
     d = _draft(c)
-    ai.set_scenario_override(
-        lambda desc, spec: {
+    fake_model(
+        {
             "cycle_multiplier_end": 1.2,
             "reject_rate": 0.05,
             "raw_material_delays": True,
@@ -76,13 +75,10 @@ def test_llm_effects_and_invalid_conditions_block_launch(as_user):
             "explanation": "Цикл к концу вырастет на 20%, будут задержки сырья.",
         }
     )
-    try:
-        g = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
-    finally:
-        ai.set_scenario_override(None)
+    g = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
     assert g["effects_origin"] == "ai" and g["spec"]["effects"]["cycle_multiplier_end"] == 1.2 and g["ai_explanation"]
-    ai.set_scenario_override(
-        lambda desc, spec: {
+    fake_model(
+        {
             "cycle_multiplier_end": 7,
             "reject_rate": 0.05,
             "raw_material_delays": False,
@@ -90,10 +86,7 @@ def test_llm_effects_and_invalid_conditions_block_launch(as_user):
             "explanation": "x",
         }
     )
-    try:
-        bad = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
-    finally:
-        ai.set_scenario_override(None)
+    bad = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
     assert not bad["validation"]["ok"] and bad["validation"]["errors"][0]["field"] == "effects.cycle_multiplier_end"
     pub = c.post(f"{ORG}/scenario-drafts/{d['id']}/publish")
     assert pub.status_code == 422 and pub.json()["error"]["code"] == "scenario_invalid"
@@ -163,7 +156,7 @@ def test_next_shift_pauses_at_shift_end_and_completion(as_user):
     assert c.post(url, json={"action": "next_shift"}).status_code == 409  # после конца сценария смен не добавляется
 
 
-def test_forecast_issued_at_cutoff_and_evaluated_later(as_user):
+def test_forecast_issued_at_cutoff_and_evaluated_later(as_user, fake_model):
     c = as_user("sergey")
     d = _patch(c, _draft(c, days=6), effects={"cycle_multiplier_end": 1.25})
     run = _publish_and_run(c, d, seed=11)
@@ -189,6 +182,30 @@ def test_forecast_issued_at_cutoff_and_evaluated_later(as_user):
         and ev["abs_error"] == abs(ev["actual_good"] - f["predicted_good"])
         and after["target_shift_id"]
     )
+
+    explain_url = f"{ORG}/forecasts/{f['id']}/explanation"
+    disabled = c.post(explain_url)
+    assert disabled.status_code == 503 and disabled.json()["error"]["code"] == "not_configured"
+    model = fake_model({"explanation": "Оценка основана на тренде полных смен.", "source_shifts": f["basis"]["inputs"]})
+    assert c.post(explain_url.replace("raduga-demo", "other-org")).status_code == 404
+    model.generate.assert_not_called()
+    result = c.post(explain_url)
+    assert result.status_code == 200 and result.json()["source_shifts"] == f["basis"]["inputs"]
+    snapshot = model.generate.call_args.kwargs["payload"]
+    assert set(snapshot) == {
+        "predicted_good",
+        "target_good",
+        "range_low",
+        "range_high",
+        "n_observations",
+        "inputs",
+        "slope_per_shift",
+        "residual_sd",
+    }
+    assert snapshot["inputs"] == f["basis"]["inputs"] and snapshot["predicted_good"] == f["predicted_good"]
+    fake_model({"explanation": "Это будущее наблюдение.", "source_shifts": [f["target_shift"]]})
+    rejected = c.post(explain_url)
+    assert rejected.status_code == 502 and rejected.json()["error"]["code"] == "invalid_output"
 
 
 def _seed_with_gap_on_day(day_index: int) -> int:

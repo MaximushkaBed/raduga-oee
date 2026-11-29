@@ -41,4 +41,4 @@
 
 ## Где в коде
 
-`backend/app/simulation/generator.py`, `backend/app/simulation/scenarios.py` (`validate`, `create_draft`, `generate`, `patch`, `publish`, `start_run`), `backend/app/investigations/ai.py` (`generate_scenario_effects`), тесты `backend/tests/test_scenarios.py`.
+`backend/app/simulation/generator.py`, `backend/app/simulation/scenarios.py` (`validate`, `create_draft`, `generate`, `patch`, `publish`, `start_run`), `backend/app/simulation/ai.py` (`generate_scenario_effects`), тесты `backend/tests/test_scenarios.py`.

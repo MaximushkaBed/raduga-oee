@@ -1,36 +1,10 @@
 """Вертикальный путь S01 через API, ИИ на fixture-клиенте и права (A01–A09, R01–R08)."""
 
-import json
-
 import pytest
 
 from app.investigations import ai
 
 ORG = "/api/v1/organizations/raduga-demo"
-
-
-class FakeModel:
-    provider, model = "test", "fixture"
-
-    def __init__(self, output):
-        self.output = output
-        self.seen = None
-
-    def assess(self, inp):
-        self.seen = inp
-        out = self.output(inp) if callable(self.output) else self.output
-        return out, json.dumps(out, ensure_ascii=False), "fixture", None
-
-
-@pytest.fixture
-def fake_model():
-    def use(output):
-        fm = FakeModel(output)
-        ai.set_client_override(fm)
-        return fm
-
-    yield use
-    ai.set_client_override(None)
 
 
 def _s01(c, org=ORG):
@@ -105,7 +79,7 @@ def test_assessment_with_model_fixture(as_user, fake_model):
     e = c.get(f"{ORG}/events/{d0['id']}").json()
     assert e["assessment"]["status"] == "proposed" and e["assessment"]["category"] == "failure"
     assert e["assessment"]["prompt_version"] == ai.PROMPT_VERSION
-    assert {x["record_id"] for x in fm.seen.records} == {"S01-A0", "S01-N0"}
+    assert {x["record_id"] for x in fm.generate.call_args.kwargs["payload"]["records"]} == {"S01-A0", "S01-N0"}
 
 
 def test_unknown_evidence_id_is_rejected(as_user, fake_model):

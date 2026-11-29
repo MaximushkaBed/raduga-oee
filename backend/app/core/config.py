@@ -77,8 +77,8 @@ def get_settings() -> Settings:
     """Читает окружение заново при каждом вызове (тесты меняют его); пустое значение = значение по умолчанию."""
     return Settings(
         database_url=database_url(),
-        ai_provider=(os.environ.get("AI_PROVIDER") or "anthropic"),
-        ai_model=(os.environ.get("AI_MODEL") or "claude-opus-5-5"),
+        ai_provider=(os.environ.get("AI_PROVIDER") or "openai"),
+        ai_model=(os.environ.get("AI_MODEL") or "gpt-5-mini"),
         ai_effort=(os.environ.get("AI_EFFORT") or "low"),
         session_days=int(os.environ.get("SESSION_DAYS") or "7"),
         cookie_secure=(os.environ.get("COOKIE_SECURE") or "false").lower() == "true",
