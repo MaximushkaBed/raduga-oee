@@ -106,12 +106,10 @@ describe('ShiftsPage: таблица смен', () => {
   it('отсечка until: в запросе и в подзаголовке местным временем из ISO', async () => {
     const until = '2026-11-07T16:00:00+05:00'
     const { fetch } = renderShifts(`/shifts?source=training-01&until=${encodeURIComponent(until)}`)
-    // ждём итоговый текст, а не первое появление подписи: при полном параллельном прогоне подзаголовок
-    // мог отрисоваться раньше, чем пришёл ответ со сменами
-    await waitFor(() =>
-      expect(screen.getByText(/история с отсечкой/)).toHaveTextContent('история с отсечкой 07.11 16:00'),
-    )
-    expect(fetch.callsTo('GET', SHIFTS)[0].search.get('until')).toBe(until)
+    expect(await screen.findByText(/история с отсечкой/)).toHaveTextContent('история с отсечкой 07.11 16:00')
+    // подзаголовок берётся из адреса сразу, а запрос смен уходит позже, после загрузки сессии, — ждём сам
+    // запрос (без ожидания тест изредка падал при полном параллельном прогоне)
+    await waitFor(() => expect(fetch.callsTo('GET', SHIFTS)[0]?.search.get('until')).toBe(until))
   })
 
   it('клик по строке ведёт на обзор смены с тем же источником', async () => {
