@@ -1,6 +1,7 @@
 /**
- * Экран 03 «События и остановка» — `/events/:eventId?source=…&shift=…&status=pending|needs_clarification|confirmed|all`.
- * Данные: `GET /events/{id}` (остановка, доказательства, история), `GET /events?shift&status` (очередь слева),
+ * Экран 03 «События и остановка» — `/events/:eventId?source=…&(shift=…|date=…)&status=pending|needs_clarification|confirmed|all`.
+ * Данные: `GET /events/{id}` (остановка, доказательства, история), `GET /events?shift|date&status` (очередь слева:
+ * одна смена или все доступные смены дня, `events/scope.ts`),
  * `GET /shifts/{id}/analysis` (простой и OEE в шапке); действия — `POST /events/{id}/assessments`
  * (анализ ИИ), `PUT /events/{id}/decision` (решение мастера), `GET /sources/{s}/records` (исходная строка).
  *
@@ -18,7 +19,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
-import { minutes, pct } from '../shared/format'
+import { date as fmtDate, minutes, pct } from '../shared/format'
 import { IconBack } from '../shared/icons'
 import type { Analysis, EventDetail, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
@@ -27,6 +28,7 @@ import { Empty, ErrorBox, Loading } from './common'
 import { EventDetailView } from './events/EventDetailView'
 import { EventQueue } from './events/EventQueue'
 import { DEFAULT_FILTER } from './events/labels'
+import { queueScope, scopeParams } from './events/scope'
 
 /** Опрос события, пока выполняется анализ ИИ: мастер ждёт ответа на экране, поэтому интервал короткий. */
 const ASSESSMENT_POLL_MS = 1500
@@ -41,8 +43,17 @@ export function EventsIndex() {
   const [search] = useSearchParams()
   const source = useSourceParam(search)
   const shiftParam = search.get('shift')
+  const day = search.get('date')
   const status = search.get('status') ?? DEFAULT_FILTER
   const { data, error } = useAsync(async () => {
+    // очередь за день (из сводки руководителя): все доступные смены дня, смена не нужна
+    if (day) {
+      const ev = await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, date: day, status })}`))
+      const all = ev.data.length
+        ? ev.data
+        : (await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, date: day, status: 'all' })}`))).data
+      return { shift: null, events: all }
+    }
     let shift = shiftParam
     if (!shift) {
       const shifts = await api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source })}`))
@@ -54,7 +65,7 @@ export function EventsIndex() {
       ? ev.data
       : (await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift, status: 'all' })}`))).data
     return { shift, events: all }
-  }, [org, source, shiftParam, status])
+  }, [org, source, shiftParam, day, status])
   if (error)
     return (
       <Shell crumbs={['События']}>
@@ -70,10 +81,14 @@ export function EventsIndex() {
   if (!data.events.length)
     return (
       <Shell crumbs={['События']}>
-        <Empty title="Событий нет" text="В выбранной смене нет остановок." />
+        <Empty
+          title="Событий нет"
+          text={day ? 'В выбранный день нет остановок.' : 'В выбранной смене нет остановок.'}
+        />
       </Shell>
     )
-  return <Navigate to={`/events/${data.events[0].id}${qs({ source, shift: data.shift, status })}`} replace />
+  const scope = day ? { date: day } : { shift: data.shift }
+  return <Navigate to={`/events/${data.events[0].id}${qs({ source, ...scope, status })}`} replace />
 }
 
 /** Очередь остановок смены слева и разбор выбранной справа. */
@@ -86,14 +101,19 @@ export function EventsPage() {
   const status = search.get('status') ?? DEFAULT_FILTER
 
   const detail = useAsync(() => api.get<EventDetail>(orgUrl(org!, `/events/${eventId}`)), [org, eventId])
-  // смена из адреса, а при прямой ссылке на событие — из самого события
-  const shiftId = search.get('shift') ?? detail.data?.shift_id ?? null
+  // область очереди: день (из сводки) или смена из адреса, а при прямой ссылке — смена самого события
+  const scope = queueScope(search, detail.data?.shift_id ?? null)
+  const scopeQs = scopeParams(scope)
+  const scopeKey = JSON.stringify(scopeQs)
+  // смена для шапки и ссылок «к обзору» — всегда смена открытого события
+  const shiftId = scope.kind === 'shift' ? scope.shift : (detail.data?.shift_id ?? null)
   const queue = useAsync(
     () =>
-      shiftId
-        ? api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift: shiftId, status })}`))
+      scope.kind !== 'none'
+        ? api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, ...scopeQs, status })}`))
         : Promise.resolve({ data: [] }),
-    [org, source, shiftId, status],
+    // область сравниваем по значению (scopeKey): объект scopeQs новый на каждом рендере
+    [org, source, scopeKey, status],
   )
   const shift = useAsync(
     () => (shiftId ? api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)) : Promise.resolve(null)),
@@ -124,10 +144,16 @@ export function EventsPage() {
   }
 
   const e = detail.data
-  const overview = shiftId ? `/shifts/${shiftId}${qs({ source })}` : '/overview'
+  const isDay = scope.kind === 'day'
+  // из очереди дня возвращаемся в сводку этого дня, из очереди смены — в обзор смены
+  const back = isDay
+    ? `/overview${qs({ source, date: scope.date })}`
+    : shiftId
+      ? `/shifts/${shiftId}${qs({ source })}`
+      : '/overview'
   const crumbs = [
-    <Link key="s" to={overview}>
-      Смена {e?.shift ?? ''}
+    <Link key="s" to={back}>
+      {isDay ? `Сводка за ${fmtDate(scope.date)}` : `Смена ${e?.shift ?? ''}`}
     </Link>,
     'События',
   ]
@@ -135,17 +161,20 @@ export function EventsPage() {
 
   return (
     <Shell crumbs={crumbs}>
-      <Link className="back" to={overview}>
-        <IconBack /> К обзору смены
+      <Link className="back" to={back}>
+        <IconBack /> {isDay ? 'К сводке дня' : 'К обзору смены'}
       </Link>
       <div className="page-head">
         <div>
-          <h1>События смены {e?.shift ?? ''}</h1>
+          <h1>{isDay ? `События за ${fmtDate(scope.date)}` : `События смены ${e?.shift ?? ''}`}</h1>
           <div className="subtitle">
-            Остановки и их причины · {shift.data?.context.source_title ?? ''} · {e?.machine ?? ''}
+            {isDay
+              ? `Остановки всех доступных смен дня · ${shift.data?.context.source_title ?? ''}`
+              : `Остановки и их причины · ${shift.data?.context.source_title ?? ''} · ${e?.machine ?? ''}`}
           </div>
         </div>
-        {mt && (
+        {/* показатели одной смены; в очереди дня их не показываем — они относились бы только к открытому событию */}
+        {mt && !isDay && (
           <div className="head-kpis">
             {/* metrics.stop_seconds — длительность STOP из state_observations в плановом окне смены (shifts);
                 решение мастера переносит минуты между причинами, но общий простой и OEE не меняет (ADR-0006).
@@ -169,7 +198,8 @@ export function EventsPage() {
           rows={queue.data?.data ?? null}
           error={queue.error}
           source={source}
-          shiftId={shiftId}
+          scope={scopeQs}
+          showShift={isDay}
           eventId={eventId}
         />
 
@@ -184,7 +214,7 @@ export function EventsPage() {
               source={source}
               onChanged={refreshAll}
               queue={queue.data?.data ?? []}
-              onNext={(id) => navigate(`/events/${id}${qs({ source, shift: shiftId, status: 'pending' })}`)}
+              onNext={(id) => navigate(`/events/${id}${qs({ source, ...scopeQs, status: 'pending' })}`)}
             />
           )}
         </section>

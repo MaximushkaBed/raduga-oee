@@ -36,7 +36,12 @@ export interface Summary {
   }
   machines: SummaryRow[]
   attention: { kind: string; machine: string; shift: string; shift_id: string; title: string; text: string }[]
-  pending_events: { count: number; first_shift_id: string | null }
+  /** `filters` — область очереди всех доступных смен дня; без даты (старый ответ) — `null` */
+  pending_events: {
+    count: number
+    first_shift_id: string | null
+    filters?: { source: string; date: string; status: string } | null
+  }
   all_shifts: ShiftOption[]
 }
 

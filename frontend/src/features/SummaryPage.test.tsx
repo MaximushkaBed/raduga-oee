@@ -144,6 +144,24 @@ describe('SummaryPage: внимание и очередь', () => {
     )
   })
 
+  it('сервер прислал область дня — «Открыть очередь дня» ведёт в очередь всех доступных смен дня', async () => {
+    renderSummary(
+      undefined,
+      makeSummary({
+        pending_events: {
+          count: 3,
+          first_shift_id: 'shift-s01',
+          filters: { source: 'training-01', date: '2026-11-01', status: 'pending' },
+        },
+      }),
+    )
+    await loaded()
+    expect(screen.getByRole('link', { name: /Открыть очередь дня/ })).toHaveAttribute(
+      'href',
+      '/events?source=training-01&date=2026-11-01&status=pending',
+    )
+  })
+
   it('всё разобрано — без ссылки на очередь', async () => {
     renderSummary(undefined, makeSummary({ pending_events: { count: 0, first_shift_id: null } }))
     await loaded()

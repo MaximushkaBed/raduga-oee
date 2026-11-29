@@ -5,7 +5,11 @@ import { IconArrow } from '../../shared/icons'
 import { plural } from './plural'
 import type { Summary } from './types'
 
-/** Очередь открывается на первой смене с неразобранными остановками; источник передаётся дальше. */
+/**
+ * Очередь открывается сразу по всем доступным сменам дня (`filters` из сводки → `/events?date=`), чтобы
+ * руководитель видел все неразобранные остановки дня, а не одной смены. Если сервер даты не прислал —
+ * как раньше, первая смена с неразобранными остановками.
+ */
 export function PendingEventsPanel({ pending, source }: { pending: Summary['pending_events']; source: string }) {
   return (
     <section className="panel">
@@ -14,7 +18,11 @@ export function PendingEventsPanel({ pending, source }: { pending: Summary['pend
         <span className={`status ${pending.count ? 'status-pending' : 'status-ok'}`}>
           <i /> {pending.count} {plural(pending.count, 'остановка', 'остановки', 'остановок')}
         </span>
-        {pending.first_shift_id ? (
+        {pending.count > 0 && pending.filters ? (
+          <Link className="link" to={`/events${qs({ ...pending.filters })}`}>
+            Открыть очередь дня <IconArrow />
+          </Link>
+        ) : pending.first_shift_id ? (
           <Link className="link" to={`/events${qs({ source, shift: pending.first_shift_id, status: 'pending' })}`}>
             Открыть очередь <IconArrow />
           </Link>

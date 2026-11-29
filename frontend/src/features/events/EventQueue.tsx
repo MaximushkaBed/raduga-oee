@@ -1,6 +1,7 @@
 /**
- * Очередь остановок смены слева на экране 03: фильтр статуса и список строк. Ссылки на строки
- * сохраняют источник, смену и фильтр из адреса, чтобы переход между событиями их не терял.
+ * Очередь остановок слева на экране 03: фильтр статуса и список строк. Ссылки на строки сохраняют
+ * источник, область (смену или день, `scope.ts`) и фильтр из адреса, чтобы переход между событиями их
+ * не терял. В очереди дня у строки подписаны станок и смена — остановки в ней из разных смен.
  */
 import { Link } from 'react-router-dom'
 import { qs, type ApiError } from '../../shared/api'
@@ -17,7 +18,8 @@ export function EventQueue({
   rows,
   error,
   source,
-  shiftId,
+  scope,
+  showShift = false,
   eventId,
 }: {
   status: string
@@ -26,7 +28,10 @@ export function EventQueue({
   rows: EventRow[] | null
   error: ApiError | null
   source: string
-  shiftId: string | null
+  /** `{ shift }` или `{ date }` для ссылок строк */
+  scope: { shift?: string; date?: string }
+  /** очередь дня: подписывать станок и смену строки */
+  showShift?: boolean
   eventId: string | undefined
 }) {
   return (
@@ -50,12 +55,13 @@ export function EventQueue({
         {rows?.map((q) => (
           <li key={q.id}>
             <Link
-              to={`/events/${q.id}${qs({ source, shift: shiftId, status })}`}
+              to={`/events/${q.id}${qs({ source, ...scope, status })}`}
               className={`queue-item${q.id === eventId ? ' active' : ''}`}
             >
               <IconSpark width={18} height={18} className="muted" />
               <span className="qi-body">
                 <b>
+                  {showShift && `${q.machine} · ${q.shift} · `}
                   {range(q.start, q.end)} · {minutes(q.duration_seconds)}
                   {queueCategorySuffix(q)}
                 </b>
