@@ -18,6 +18,7 @@ from app.accounts.auth import OrgContext
 from app.core.errors import _version_conflict, not_found
 from app.db.models.investigations import MasterNote
 from app.db.models.shifts import Shift
+from app.shifts.intervals import interval_window_error
 
 
 def _note_bounds(shift: Shift, start: datetime, end: datetime):
@@ -27,12 +28,13 @@ def _note_bounds(shift: Shift, start: datetime, end: datetime):
         raise HTTPException(
             422, {"code": "invalid_datetime", "message": "Время наблюдения должно быть со смещением (+05:00)."}
         )
-    if not (shift.start <= start < end <= shift.end):
+    if field := interval_window_error(shift.start, shift.end, start, end):
         raise HTTPException(
             422,
             {
                 "code": "outside_shift_window",
                 "message": "Интервал наблюдения должен лежать внутри смены, начало раньше конца.",
+                "details": {"field": field},
             },
         )
 

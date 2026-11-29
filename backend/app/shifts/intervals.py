@@ -8,6 +8,15 @@ def contains_instant(start: datetime, end: datetime, instant: datetime) -> bool:
     return start.astimezone(UTC) <= instant.astimezone(UTC) < end.astimezone(UTC)
 
 
+def interval_window_error(shift_start: datetime, shift_end: datetime, start: datetime, end: datetime) -> str | None:
+    """Полный интервал записи может совпасть с окном смены. Пустой интервал недопустим."""
+    if not shift_start <= start < shift_end:
+        return "start"
+    if not start < end <= shift_end:
+        return "end"
+    return None
+
+
 def cycle_window_error(start: datetime, end: datetime, cycle_end: datetime, duration_s: float) -> str | None:
     """Возвращает поле, из-за которого интервал цикла не помещается в окно, либо None."""
     start, end, cycle_end = start.astimezone(UTC), end.astimezone(UTC), cycle_end.astimezone(UTC)

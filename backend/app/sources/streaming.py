@@ -27,7 +27,7 @@ from app.db.models.investigations import MasterNote, StopEvent
 from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
 from app.db.models.sources import DataSource, RawRecord
 from app.db.types import utcnow
-from app.shifts.intervals import contains_instant, cycle_window_error
+from app.shifts.intervals import contains_instant
 from app.sources import parser
 
 # Тип события → схема записи в raw_records (для типов из CSV совпадает со схемой файла).
@@ -203,6 +203,8 @@ def ingest_events(
             db.flush()
         elif shift is None:
             raise StreamError(i, "unknown_shift", "shift_id")
+        elif field := parser.row_window_error(STREAM_TYPES[etype], p, shift.start, shift.end):
+            raise StreamError(i, "outside_shift_window", field)
         elif etype == "planned_break":
             db.add(PlannedBreak(shift_id=shift.id, start=p["start"], end=p["end"]))
         elif etype == "state_change":
@@ -227,9 +229,6 @@ def ingest_events(
                 )
             )
         elif etype == "cycle":
-            field = cycle_window_error(shift.start, shift.end, p["end"], p["duration_s"])
-            if field:
-                raise StreamError(i, "outside_shift_window", field)
             db.add(
                 Cycle(
                     shift_id=shift.id,
@@ -240,8 +239,6 @@ def ingest_events(
                 )
             )
         elif etype == "message":
-            if not contains_instant(shift.start, shift.end, p["time"]):
-                raise StreamError(i, "outside_shift_window", "time")
             db.add(ControllerMessage(shift_id=shift.id, record_id=p["record_id"], time=p["time"], message=p["message"]))
         elif etype == "note":
             db.add(

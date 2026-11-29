@@ -97,6 +97,7 @@ def test_note_rules_and_permissions(as_user):
         },
     )
     assert bad.status_code == 422
+    assert bad.json()["error"]["details"]["field"] == "start"
     empty = c.post(
         f"{ORG}/notes",
         json={

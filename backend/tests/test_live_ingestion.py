@@ -150,3 +150,33 @@ def test_message_uses_machine_time_in_half_open_shift(as_user):
     card = client.get(f"{ORG}/events/{stop_id}")
     card.raise_for_status()
     assert [record["record_id"] for record in card.json()["evidence"]] == ["open"]
+
+
+def test_note_and_planned_break_intervals_are_atomic(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    opening = "2026-11-10T03:00:00Z"
+    closing = "2026-11-10T11:00:00Z"
+    for kind, extra in (("note", {"record_id": "n1", "comment": "Наблюдение"}), ("planned_break", {})):
+        for begin, end, field in (
+            ("2026-11-10T02:59:59.999999Z", closing, "start"),
+            (opening, "2026-11-10T11:00:00.000001Z", "end"),
+        ):
+            invalid = event(shift, kind, start=begin, end=end, **extra)
+            response = client.post(STREAM, json={"events": [start(shift), invalid]})
+            assert response.status_code == 422
+            assert response.json()["error"]["details"] == {"event": 1, "code": "outside_shift_window", "field": field}
+
+    # Пакеты с ошибками не создали смену. Уже после её закрытия могут поступить записи о фактическом интервале.
+    close = event(shift, "shift_end", end=closing)
+    response = client.post(STREAM, json={"events": [start(shift), close]})
+    response.raise_for_status()
+    assert response.json() == {"accepted": 2, "duplicate": 0}
+    records = [
+        event(shift, "note", record_id="n1", start=opening, end=closing, comment="Наблюдение за смену"),
+        event(shift, "planned_break", start="2026-11-10T10:45:00Z", end=closing),
+    ]
+    for expected in ({"accepted": 2, "duplicate": 0}, {"accepted": 0, "duplicate": 2}):
+        response = client.post(STREAM, json={"events": records})
+        response.raise_for_status()
+        assert response.json() == expected

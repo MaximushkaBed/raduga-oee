@@ -193,3 +193,37 @@ def test_controller_message_must_fall_into_new_shift_window(as_user, time, insid
         {"filename": "messages.csv", "row": 2, "field": "time", "code": "outside_shift_window"}
     ]
     assert client.post(f"{url}/{batch['batch_id']}/commit").status_code == 409
+
+
+# Начало и конец записи могут совпадать с границами смены. Нулевые и обратные интервалы отклоняет парсер.
+@pytest.mark.parametrize("filename", ["notes.csv", "planned_breaks.csv", "states.csv"])
+@pytest.mark.parametrize(
+    ("field", "value", "inside"),
+    [
+        ("start", "2026-11-01T03:00:00+00:00", True),
+        ("start", "2026-11-01T02:59:59+00:00", False),
+        ("end", "2026-11-01T14:00:00+03:00", True),
+        ("end", "2026-11-01T14:00:01+03:00", False),
+    ],
+)
+def test_interval_must_fit_new_shift_window(as_user, filename, field, value, inside):
+    """Начало правится в первой строке файла, конец — в последней: так состояния не налезают друг на друга."""
+    lines = (FIX / "basic" / "S01" / filename).read_text(encoding="utf-8-sig").splitlines()
+    at = lines[0].split(",").index("start")
+    row = 2 if field == "start" else len(lines)
+    old = lines[row - 1].split(",")[at : at + 2]
+    new = [value, old[1]] if field == "start" else [old[0], value]
+    files = _s01_as_new_shift("WINDOW-INTERVAL", filename, ",".join(old), ",".join(new))
+    client = as_user("sergey")
+    url = "/api/v1/organizations/raduga-demo/imports"
+    response = client.post(f"{url}/preview", data={"source": "training-01"}, files=files)
+    response.raise_for_status()
+    batch = response.json()
+    if inside:
+        assert batch["report"]["can_commit"] and batch["report"]["errors"] == []
+        return
+    assert not batch["report"]["can_commit"]
+    assert batch["report"]["errors"] == [
+        {"filename": filename, "row": row, "field": field, "code": "outside_shift_window"}
+    ]
+    assert client.post(f"{url}/{batch['batch_id']}/commit").status_code == 409

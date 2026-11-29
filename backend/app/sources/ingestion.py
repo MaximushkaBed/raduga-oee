@@ -33,7 +33,6 @@ from app.db.models.investigations import MasterNote, StopEvent
 from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
 from app.db.types import utcnow
-from app.shifts.intervals import contains_instant, cycle_window_error
 from app.sources import parser
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
 
@@ -152,18 +151,18 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
 
     # 2. Привязка новых строк к сменам: смена должна быть в пакете или принята ранее.
     batch_shifts = {(r.parsed["machine_id"], r.parsed["shift_id"]): r for r in an.new_rows if r.schema == "shifts"}
-    known_shifts = existing_shifts | set(batch_shifts)
     by_shift: dict[tuple[str, str], dict[str, list[Row]]] = defaultdict(lambda: defaultdict(list))
     for r in an.new_rows:
         shift_key = (r.parsed["machine_id"], r.parsed["shift_id"])
-        if r.schema != "shifts" and shift_key not in known_shifts:
-            add_error(an, r.filename, r.row_number, "shift_id", "unknown_shift")
+        shift_row = batch_shifts.get(shift_key)
+        if shift_row is None:
+            # К принятой смене можно повторно прислать прежние факты. Такие дубли отсеяны до проверки новых строк.
+            code = "shift_already_imported" if shift_key in existing_shifts else "unknown_shift"
+            add_error(an, r.filename, r.row_number, "shift_id", code)
             continue
-        if r.schema != "shifts" and shift_key in existing_shifts and shift_key not in batch_shifts:
-            # Смена уже принята: дописывание исказит её итоги (простой больше плана и т. п.).
-            # Обновлённая история загружается отдельным источником (spec/docs/architecture.md, «Импорт»).
-            add_error(an, r.filename, r.row_number, "shift_id", "shift_already_imported")
-            continue
+        field = parser.row_window_error(r.schema, r.parsed, shift_row.parsed["start"], shift_row.parsed["end"])
+        if field:
+            add_error(an, r.filename, r.row_number, field, "outside_shift_window")
         by_shift[shift_key][r.schema].append(r)
 
     # 3. Целостность каждой новой смены целиком: commit не должен оставить «половину смены».
@@ -173,7 +172,6 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
         for schema in REQUIRED_FOR_NEW_SHIFT:
             if not groups.get(schema):
                 add_error(an, shift_row.filename, shift_row.row_number, None, f"missing_{schema}")
-        shift_fields = shift_row.parsed
         states = sorted((r.parsed for r in groups.get("states", [])), key=lambda p: p["start"])
         # Записи состояний не должны пересекаться: иначе одна минута попала бы и в RUN, и в STOP.
         for prev_state, next_state in zip(states, states[1:], strict=False):
@@ -182,21 +180,8 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
         # NO_SIGNAL — допустимые данные и предупреждение о полноте, а не ошибка формата.
         if any(p["state"] == "NO_SIGNAL" for p in states):
             an.warnings.append({"shift": shift_ext, "machine": machine_ext, "code": "no_signal"})
-        for r in groups.get("states", []):
-            p = r.parsed
-            if p["start"] < shift_fields["start"] or p["end"] > shift_fields["end"]:
-                add_error(an, r.filename, r.row_number, "start", "outside_shift_window")
-        for msg in groups.get("messages", []):
-            if not contains_instant(shift_fields["start"], shift_fields["end"], msg.parsed["time"]):
-                add_error(an, msg.filename, msg.row_number, "time", "outside_shift_window")
         quality = groups.get("quality", [])
         cycles = groups.get("cycles", [])
-        for cycle in cycles:
-            field = cycle_window_error(
-                shift_fields["start"], shift_fields["end"], cycle.parsed["end"], cycle.parsed["duration_s"]
-            )
-            if field:
-                add_error(an, cycle.filename, cycle.row_number, field, "outside_shift_window")
         if quality and cycles:
             # Расхождение сводки ОТК с суммой циклов — повод проверить, но не блокировать импорт:
             # в расчёте выпуск всё равно берётся из сводки.

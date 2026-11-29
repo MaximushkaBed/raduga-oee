@@ -11,8 +11,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from app.shifts.intervals import contains_instant, cycle_window_error, interval_window_error
+
 # Меняем при несовместимом изменении правил разбора CSV или проверки пакета в ingestion.analyze.
-PARSER_VERSION = "csv-v3"
+PARSER_VERSION = "csv-v4"
 
 # Точный заголовок каждого CSV: схема файла определяется по нему, а не по имени файла.
 SCHEMAS: dict[str, list[str]] = {
@@ -128,6 +130,17 @@ def parse_datetime(value: str) -> datetime:
 def add_error(an: Analysis, filename: str, row: int | None, fieldname: str | None, code: str):
     """Добавляет ошибку с местом и кодом; значение поля намеренно не включается."""
     an.errors.append({"filename": filename, "row": row, "field": fieldname, "code": code})
+
+
+def row_window_error(schema: str, values: dict, shift_start: datetime, shift_end: datetime) -> str | None:
+    """Поле исходной строки, выходящее за смену. CSV и поток передают уже разобранные значения."""
+    if schema in {"states", "planned_breaks", "notes"}:
+        return interval_window_error(shift_start, shift_end, values["start"], values["end"])
+    if schema == "cycles":
+        return cycle_window_error(shift_start, shift_end, values["end"], values["duration_s"])
+    if schema == "messages" and not contains_instant(shift_start, shift_end, values["time"]):
+        return "time"
+    return None
 
 
 def parse_row(schema: str, raw: dict[str, str], an: Analysis, filename: str, rn: int) -> dict | None:
