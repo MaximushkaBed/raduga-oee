@@ -1,13 +1,17 @@
-"""Доставка телеметрии в открытый обзор через настоящий HTTP-поток."""
+"""Доставка изменений в обзор смены, карточку остановки и экран прогона через SSE."""
 
 import json
 import socket
+from datetime import timedelta
 from threading import Thread
 from uuid import uuid4
 
 import httpx
 import pytest
 import uvicorn
+
+from app.db.types import utcnow
+from app.simulation.runner import SimulationRunner
 
 ORG = "/api/v1/organizations/raduga-demo"
 
@@ -102,3 +106,75 @@ def next_frame(lines):
         elif not line and "data" in fields:
             return int(fields["id"]), fields["event"], json.loads(fields["data"])["href"]
     raise AssertionError("Соединение закрылось до доставки события")
+
+
+@pytest.mark.parametrize("outcome", ["insufficient_evidence", "error"])
+def test_finished_assessment_updates_its_event_card(as_user, live_server, assessment_worker, fake_model, outcome):
+    if outcome == "insufficient_evidence":
+        fake_model(
+            {
+                "status": outcome,
+                "category": "none",
+                "evidence_ids": [],
+                "conflict": False,
+                "explanation": "Свидетельств недостаточно.",
+            }
+        )
+    owner = as_user("sergey")
+    events = owner.get(f"{ORG}/events", params={"source": "training-01"}).json()["data"]
+    event_id = next(e["id"] for e in events if e["machine"] == "TPA-02")
+    url = f"{ORG}/stream?event_id={event_id}"
+    href = f"{ORG}/events/{event_id}"
+    with httpx.Client(base_url=live_server, cookies=dict(as_user("dmitry").cookies)) as limited:
+        with limited.stream("GET", url) as connection:
+            assert connection.status_code == 404
+    with httpx.Client(base_url=live_server, cookies=dict(owner.cookies), timeout=12) as client:
+        with client.stream("GET", url) as connection:
+            connection.raise_for_status()
+            lines = connection.iter_lines()
+            before, kind, target = next_frame(lines)
+            assert (kind, target) == ("snapshot", href)
+            queued = owner.post(href + "/assessments")
+            assert queued.status_code == 202
+            assert assessment_worker() == 1
+            assert next_frame(lines) == (before + 1, "assessment.finished", href)
+            result = client.get(href).json()["assessment"]
+            assert (result["id"], result["status"]) == (queued.json()["assessment_id"], outcome)
+        with client.stream("GET", url, headers={"Last-Event-ID": str(before)}) as connection:
+            assert next_frame(connection.iter_lines()) == (before + 1, "snapshot", href)
+
+
+def test_run_subscription_sees_committed_command(as_user, live_server):
+    owner = as_user("sergey")
+    shifts = owner.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"]
+    template = next(s["id"] for s in shifts if s["machine"] == "TPA-02")
+    created = owner.post(f"{ORG}/runs", json={"template_shift_id": template, "speed": 1})
+    created.raise_for_status()
+    run_id = created.json()["id"]
+    url = f"{ORG}/stream?run_id={run_id}"
+    href = f"{ORG}/runs/{run_id}"
+    with httpx.Client(base_url=live_server, cookies=dict(as_user("dmitry").cookies)) as limited:
+        with limited.stream("GET", url) as connection:
+            assert connection.status_code == 404
+    with httpx.Client(base_url=live_server, cookies=dict(as_user("anna").cookies), timeout=12) as client:
+        with client.stream("GET", url) as connection:
+            connection.raise_for_status()
+            lines = connection.iter_lines()
+            before, kind, target = next_frame(lines)
+            assert (kind, target) == ("snapshot", href)
+            assert SimulationRunner().tick_run(run_id, utcnow() + timedelta(seconds=5))
+            tick, kind, target = next_frame(lines)
+            assert tick > before and (kind, target) == ("run.changed", href)
+            assert client.get(href).json()["virtual_now"] > created.json()["virtual_now"]
+            owner.post(href + "/commands", json={"action": "pause"}).raise_for_status()
+            after, kind, target = next_frame(lines)
+            assert after > tick and (kind, target) == ("run.changed", href)
+            assert client.get(href).json()["status"] == "paused"
+
+
+def test_subscription_requires_one_target(as_user, live_server):
+    client = as_user("sergey")
+    with httpx.Client(base_url=live_server, cookies=dict(client.cookies)) as viewer:
+        for params in ({}, {"event_id": "one", "run_id": "two"}, {"shift_id": "one", "event_id": "two"}):
+            with viewer.stream("GET", f"{ORG}/stream", params=params) as response:
+                assert response.status_code == 422

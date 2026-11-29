@@ -59,6 +59,15 @@ def latest_assessment(db: Session, event: StopEvent) -> CauseAssessment | None:
     )
 
 
+def finished_assessment_count(db: Session, event_id: str) -> int:
+    """Версия результатов остановки: каждое завершение добавляет один итог, включая отказ модели."""
+    return db.scalar(
+        select(func.count())
+        .select_from(CauseAssessment)
+        .where(CauseAssessment.event_id == event_id, CauseAssessment.status != "running")
+    )
+
+
 def assessment_dict(a: CauseAssessment, current_input_hash: str | None) -> dict:
     """Оценка ИИ для ответа API: вывод модели, происхождение (провайдер, модели, версия промпта) и ошибка.
 

@@ -1,11 +1,12 @@
-"""Маршруты смен: список смен источника, разбор смены, эпизоды замедления и сводка руководителя за день."""
+"""Чтение производственных отчётов и подписка на обновления открытой карточки."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
@@ -18,6 +19,8 @@ from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
 from app.reporting import overview as shift_overview
 from app.reporting import shift_analysis
+from app.reporting.schemas import StreamTarget
+from app.reporting.subscriptions import Snapshot, read_snapshot
 from app.shifts import queries as shift_queries
 from app.sources import queries as source_queries
 
@@ -68,30 +71,44 @@ def overview(
     return shift_overview.overview_summary(db, ctx, src, date)
 
 
-def visible_revision(request: Request, org_slug: str, shift_id: str) -> int:
+def visible_snapshot(request: Request, org_slug: str, target: StreamTarget) -> Snapshot:
     """Читает версию и права из одного снимка. Между проверками соединение возвращается в пул."""
     with session_factory()() as db:
         db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         ctx = refresh_org_context(request, db, org_slug)
-        return shift_queries.get_shift(db, ctx, shift_id).telemetry_revision
+        return read_snapshot(db, ctx, target)
 
 
-@router.get("/organizations/{org_slug}/stream", response_class=EventSourceResponse)
-async def shift_stream(
-    request: Request, org_slug: str, shift_id: str, revision: int = Depends(visible_revision)
+def open_subscription(
+    request: Request, org_slug: str, target: Annotated[StreamTarget, Query()]
+) -> tuple[StreamTarget, Snapshot]:
+    """Проверяет доступ до отправки заголовков SSE, когда ещё можно вернуть HTTP-ошибку."""
+    return target, visible_snapshot(request, org_slug, target)
+
+
+@router.get(
+    "/organizations/{org_slug}/stream",
+    response_class=EventSourceResponse,
+    # Опубликованный идентификатор операции используют клиенты, сгенерированные по OpenAPI.
+    operation_id="shift_stream_api_v1_organizations__org_slug__stream_get",
+)
+async def resource_stream(
+    request: Request, org_slug: str, subscription: tuple[StreamTarget, Snapshot] = Depends(open_subscription)
 ) -> AsyncIterator[ServerSentEvent]:
-    """При подключении выдаёт ссылку на снимок, затем сигнализирует об изменении телеметрии выбранной смены."""
-    data = {"shift_id": shift_id, "href": f"{API_PREFIX}/organizations/{org_slug}/shifts/{shift_id}/analysis"}
-    # При переподключении снимок покрывает все пропущенные пачки, независимо от Last-Event-ID.
+    """Обновления выбранной смены, разбора остановки или прогона. При подключении выдаёт ссылку на снимок."""
+    target, initial = subscription
+    data = {**target.model_dump(exclude_none=True), "href": initial.href}
+    revision = initial.revision
+    # При переподключении снимок покрывает все пропущенные изменения, независимо от Last-Event-ID.
     yield ServerSentEvent(id=str(revision), event="snapshot", data=data)
     while True:
         await asyncio.sleep(REVISION_CHECK_SECONDS)
         try:
-            current = await run_in_threadpool(visible_revision, request, org_slug, shift_id)
+            current = await run_in_threadpool(visible_snapshot, request, org_slug, target)
         except HTTPException as exc:
             if exc.status_code in {401, 403, 404}:
                 return  # Доступ отозван: закроем поток до следующего события.
             raise
-        if current != revision:
-            revision = current
-            yield ServerSentEvent(id=str(revision), event="telemetry.changed", data=data)
+        if current.revision != revision:
+            revision = current.revision
+            yield ServerSentEvent(id=str(revision), event=current.change_event, data=data)
