@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -41,6 +44,7 @@ def events(
     source: str,
     shift: str | None = None,
     status: str | None = None,
+    day: Annotated[date | None, Query(alias="date", description="Местная дата начала смены")] = None,
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
@@ -50,7 +54,7 @@ def events(
     src = source_queries.get_source(db, ctx, source)
     if shift:
         shift_queries.get_shift(db, ctx, shift)  # смена вне области — 404, а не пустой список
-    data = stop_events.list_events(db, ctx, src, shift, status)
+    data = stop_events.list_events(db, ctx, src, shift, status, day)
     return {"data": data, "total": len(data)}
 
 

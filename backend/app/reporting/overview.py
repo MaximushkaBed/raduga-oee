@@ -156,7 +156,11 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
         },
         "machines": rows,
         "attention": attention,
-        "pending_events": {"count": pending_total, "first_shift_id": first_pending},
+        "pending_events": {
+            "count": pending_total,
+            "first_shift_id": first_pending,
+            "filters": {"source": source.slug, "date": day, "status": "pending"} if day else None,
+        },
         "all_shifts": [
             {
                 "shift_id": shift.id,

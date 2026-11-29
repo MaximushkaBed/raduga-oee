@@ -249,3 +249,19 @@ def test_unrepresentable_norm_is_rejected_before_writing_shift(as_user):
             "code": "unrepresentable_rate",
         }
         assert client.post(STREAM, json={"events": [start(shift)]}).json()["accepted"] == 1
+
+
+def test_queue_assigns_after_midnight_stop_to_shift_day(as_user):
+    """Сводка ночной смены и её очередь относят остановку после полуночи к одному дню."""
+    client = as_user("sergey")
+    shift = uuid4().hex
+    header = start(shift)
+    header["row"].update(start="2026-12-01T22:00:00+05:00", end="2026-12-02T06:00:00+05:00")
+    stopped = event(shift, "state_change", record_id="night-stop", start="2026-12-02T01:00:00+05:00", state="STOP")
+    resumed = event(shift, "state_change", record_id="resumed", start="2026-12-02T01:30:00+05:00", state="RUN")
+    client.post(STREAM, json={"events": [header, stopped, resumed]}).raise_for_status()
+    summary = client.get(f"{ORG}/overview", params={"source": "stream-01", "date": "2026-12-01"}).json()
+    params = summary["pending_events"]["filters"]
+    queue = client.get(f"{ORG}/events", params=params).json()
+    assert [row["shift"] for row in queue["data"]] == [shift]
+    assert client.get(f"{ORG}/events", params={**params, "date": "2026-12-02"}).json()["total"] == 0

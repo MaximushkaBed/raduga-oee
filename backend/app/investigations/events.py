@@ -7,14 +7,18 @@ assessments и decisions. Доступ проверяется по станку 
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from datetime import date
+
+from sqlalchemy import Date, func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
+from app.core.config import get_settings
 from app.core.errors import not_found
 from app.core.timezone import iso
+from app.db.models.equipment import Machine
 from app.db.models.investigations import CauseAssessment, MasterDecision
-from app.db.models.shifts import StopEvent
+from app.db.models.shifts import Shift, StopEvent
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict, latest_assessment
 from app.investigations.decision_queries import current_decision, decision_dict, needs_review
@@ -85,7 +89,7 @@ def get_event(db: Session, ctx: OrgContext, event_id: str, permission: str = "ev
 
 
 def list_events(
-    db: Session, ctx: OrgContext, source: DataSource, shift_id: str | None, status: str | None
+    db: Session, ctx: OrgContext, source: DataSource, shift_id: str | None, status: str | None, day: date | None = None
 ) -> list[dict]:
     """Очередь остановок источника по доступным станкам (production.read), в порядке начала.
 
@@ -93,13 +97,22 @@ def list_events(
     needs_review: событие, вернувшееся на пересмотр, снова стоит в очереди «На проверке».
     """
     allowed = ctx.machines_with("production.read")
-    query = select(StopEvent).where(StopEvent.organization_id == ctx.org.id, StopEvent.source_id == source.id)
+    query = (
+        select(StopEvent)
+        .join(StopEvent.shift)
+        .join(Shift.machine)
+        .where(
+            StopEvent.organization_id == ctx.org.id, StopEvent.source_id == source.id, Machine.external_id.in_(allowed)
+        )
+    )
+    if day is not None:
+        # Ночная смена целиком относится к дню её начала, как в сводке руководителя.
+        shift_day = func.timezone(get_settings().display_tz, Shift.start).cast(Date)
+        query = query.where(shift_day == day)
     if shift_id:
         query = query.where(StopEvent.shift_id == shift_id)
     out = []
     for event in db.scalars(query.order_by(StopEvent.start)):
-        if event.shift.machine.external_id not in allowed:
-            continue
         row = event_row(db, event)
         row_status = row["review_status"]
         if status and status != "all":

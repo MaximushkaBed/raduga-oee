@@ -171,3 +171,18 @@ def test_needs_review_keeps_legacy_decisions_without_hash():
         assert needs_review(db, stop, MasterDecision(evidence_hash="stale")) is True
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("user", ["anna", "dmitry"])
+def test_day_queue_matches_visible_shifts_in_overview(as_user, user):
+    """Переход из сводки сохраняет дату, источник и область пользователя."""
+    client = as_user(user)
+    summary = _ov(client, "2026-11-01").json()
+    params = {"date": "2026-11-01", "source": "training-01", "status": "pending"}
+    queue = client.get(f"{ORG}/events", params=params).json()
+    assert queue["total"] == summary["pending_events"]["count"]
+    visible = {s["shift_id"]: s["pending_events"] for s in summary["machines"]}
+    assert {row["shift_id"] for row in queue["data"]} == {key for key, count in visible.items() if count}
+    assert summary["pending_events"]["filters"] == params
+    empty = client.get(f"{ORG}/events", params={**params, "date": "2026-10-30"})
+    assert empty.json() == {"data": [], "total": 0}
