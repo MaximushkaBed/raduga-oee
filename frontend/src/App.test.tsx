@@ -137,14 +137,17 @@ describe('вход и возврат', () => {
   )
 })
 
-describe('Landing: стартовый экран по разрешениям', () => {
+describe('Landing: стартовый экран по роли (таблица ролей ТЗ)', () => {
   it.each([
-    ['мастер (decisions.confirm)', ['decisions.confirm', 'production.read'], '/events?status=pending'],
-    ['читатель производства', ['production.read'], '/overview'],
-    ['администратор доступа', ['org.members.read'], '/settings/members'],
-    ['технический администратор', ['sources.metadata.read'], '/sources'],
-  ])('%s → %s', async (_who, permissions, target) => {
-    renderApp('/', { caps: makeCaps(permissions) })
+    ['мастер', ['master'], ['decisions.confirm', 'production.read'], '/events?status=pending'],
+    ['руководитель', ['manager'], ['production.read'], '/overview'],
+    ['технолог аналитик', ['analyst'], ['production.read', 'scenarios.read'], '/scenarios'],
+    ['наладчик', ['maintenance'], ['production.read'], '/events'],
+    ['ОТК', ['quality'], ['production.read'], '/shifts'],
+    ['администратор', ['admin'], ['org.members.read'], '/settings/members'],
+    ['неизвестная роль с правом на источники', ['custom'], ['sources.metadata.read'], '/sources'],
+  ])('%s → %s', async (_who, roles, permissions, target) => {
+    renderApp('/', { caps: makeCaps(permissions, { roles }) })
     await waitFor(() => expect(location()).toHaveTextContent(target))
   })
 

@@ -1,10 +1,12 @@
 /**
  * Вход личной учётной записью (`POST /api/v1/auth/login`). Сессия приходит httpOnly-cookie (ADR-0007),
  * после входа перечитываем `/me` и `/capabilities` и возвращаемся туда, откуда отправил `RequireAuth`.
+ * На стенде жюри ниже формы — учебный вход «Мастер / Админ» без пароля (`app/DemoRoleSwitch.tsx`).
  */
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
+import { DemoRoleSwitch } from '../app/DemoRoleSwitch'
 import { api, ApiError } from '../shared/api'
 import { IconLogo } from '../shared/icons'
 
@@ -72,6 +74,7 @@ export function LoginPage() {
         <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? 'Вход…' : 'Войти'}
         </button>
+        <DemoRoleSwitch place="login" />
       </form>
     </div>
   )

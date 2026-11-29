@@ -39,3 +39,31 @@
   border-radius: var(--radius-input);
   padding: 10px 12px;
 }
+
+/* Учебный вход «Мастер / Админ» (app/DemoRoleSwitch.tsx): под формой входа и в меню профиля. */
+.demo-switch {
+  display: grid;
+  gap: 8px;
+}
+.demo-switch-login {
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+}
+.demo-switch-login h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.demo-switch-menu {
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+.demo-switch-roles {
+  display: flex;
+  gap: 8px;
+}
+.demo-switch-roles .btn {
+  flex: 1;
+  justify-content: center;
+  text-align: center;
+}

@@ -489,6 +489,40 @@ describe('EventsPage: решение мастера', () => {
     await waitFor(() => expect(decisionBlock()).toHaveTextContent('версия 2'))
   })
 
+  it('после сетевой ошибки мастер сменил причину — ключ новый: сервер связывает ключ с содержимым', async () => {
+    const user = userEvent.setup()
+    const server = decisionServer()
+    server.st.failures.push({ networkError: true })
+    await openEvents(server.routes)
+
+    await user.click(within(decisionBlock()).getByRole('button', { name: 'Подтвердить' }))
+    await within(decisionBlock()).findByRole('alert')
+    await user.click(within(decisionBlock()).getByRole('radio', { name: 'Переналадка' }))
+    await user.type(within(decisionBlock()).getByRole('textbox'), 'Меняли форму')
+    await user.click(within(decisionBlock()).getByRole('button', { name: /Сохранить/ }))
+    await waitFor(() => expect(server.st.put).toHaveLength(2))
+    const [failed, changed] = server.st.put
+    expect(changed.body).toMatchObject({ category: 'changeover', comment: 'Меняли форму' })
+    expect(changed.headers['idempotency-key']).toMatch(UUID)
+    expect(changed.headers['idempotency-key']).not.toBe(failed.headers['idempotency-key'])
+  })
+
+  it('409 idempotency_conflict — понятный текст и «Обновить данные», следующая отправка с новым ключом', async () => {
+    const user = userEvent.setup()
+    const server = decisionServer()
+    server.st.failures.push(errorReply(409, 'idempotency_conflict', 'С этим ключом уже принято другое решение.'))
+    await openEvents(server.routes)
+
+    await user.click(within(decisionBlock()).getByRole('button', { name: 'Подтвердить' }))
+    expect(await within(decisionBlock()).findByRole('alert')).toHaveTextContent(
+      'Первая отправка этого решения уже дошла до сервера',
+    )
+    expect(within(decisionBlock()).getByRole('button', { name: 'Обновить данные' })).toBeInTheDocument()
+    await user.click(within(decisionBlock()).getByRole('button', { name: 'Подтвердить' }))
+    await waitFor(() => expect(server.st.put).toHaveLength(2))
+    expect(server.st.put[1].headers['idempotency-key']).not.toBe(server.st.put[0].headers['idempotency-key'])
+  })
+
   it('409 — сообщение о конфликте, «Обновить данные» перечитывает событие; новая попытка — с новой версией и ключом', async () => {
     const user = userEvent.setup()
     const server = decisionServer()
@@ -798,7 +832,8 @@ describe('EventsIndex: /events без выбранного события', () =
 
   it('мастер после входа попадает в очередь на проверке', async () => {
     renderApp('/', {
-      caps: MASTER,
+      // стартовый экран выбирается по роли (app/landing.ts): у мастера — очередь на проверке
+      caps: { ...MASTER, roles: ['master'] },
       routes: { ...pageRoutes(), [`GET ${ORG}/shifts`]: reply({ data: [makeShiftSummary()] }) },
     })
     await waitFor(() => expect(location()).toBe('/events/S01-D0?source=training-01&shift=shift-s01&status=pending'))

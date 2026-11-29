@@ -9,6 +9,8 @@ import { useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
+import { DemoRoleSwitch } from './DemoRoleSwitch'
+import { savedDemoOrg } from './demoSession'
 import {
   IconBell,
   IconCalendar,
@@ -49,7 +51,7 @@ const BOTTOM: NavItem[] = [
  * @param crumbs хвост хлебных крошек после «Радуга» (строки или ссылки).
  */
 export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: ReactNode }) {
-  const { me, membership, caps, logout } = useSession()
+  const { me, org, membership, caps, logout } = useSession()
   const navigate = useNavigate()
   const location = useLocation()
   const [menu, setMenu] = useState(false)
@@ -149,6 +151,10 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
                     </div>
                   ))}
                 </div>
+                {/* учебная сессия стенда жюри: сменить роль без выхода и пароля */}
+                {org && org === savedDemoOrg() && (
+                  <DemoRoleSwitch place="menu" current={membership?.assignments.map((a) => a.role)} />
+                )}
                 <button
                   type="button"
                   role="menuitem"

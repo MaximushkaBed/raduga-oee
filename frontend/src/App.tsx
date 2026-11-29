@@ -10,6 +10,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useSession } from './app/session'
+import { startPath } from './app/landing'
 import { LoginPage } from './features/LoginPage'
 import { OverviewPage } from './features/OverviewPage'
 import { SummaryPage } from './features/SummaryPage'
@@ -35,11 +36,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/**
- * Начальный экран по разрешениям (первое подходящее): подтверждающий причины (мастер) — очередь
- * остановок на проверке; читающий производство — сводка; администратор доступа — участники;
- * технический администратор — источники.
- */
+/** Стартовый экран по роли (таблица ролей ТЗ, `app/landing.ts`); без ролей и организации — пустые состояния. */
 function Landing() {
   const { caps, me } = useSession()
   if (!me?.organizations.length)
@@ -48,10 +45,8 @@ function Landing() {
         <Empty title="Нет организации" text="Ваша учётная запись ещё не добавлена ни в одну организацию." />
       </Shell>
     )
-  if (caps?.permissions['decisions.confirm']?.any) return <Navigate to="/events?status=pending" replace />
-  if (caps?.permissions['production.read']?.any) return <Navigate to="/overview" replace />
-  if (caps?.permissions['org.members.read']?.any) return <Navigate to="/settings/members" replace />
-  if (caps?.permissions['sources.metadata.read']?.any) return <Navigate to="/sources" replace />
+  const target = startPath(caps)
+  if (target) return <Navigate to={target} replace />
   return (
     <Shell crumbs={[]}>
       <Empty title="Нет доступных разделов" text="Обратитесь к владельцу организации за назначением роли." />
