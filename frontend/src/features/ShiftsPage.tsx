@@ -5,7 +5,10 @@
  *   зарегистрированной части, а выполнение и OEE с сервера приходят `null` и показываются «—».
  * - `until` — отсечка истории: сюда ведёт ссылка «Исходные наблюдения» с экрана 07, чтобы показать
  *   ровно те смены, по которым выпущен прогноз.
+ * - Две смены можно отметить флажками и сравнить (`shifts/selection.ts`, `?cmp=`): отметка — не переход,
+ *   клик по строке по-прежнему открывает смену.
  */
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
@@ -14,6 +17,8 @@ import { date, int, minutes, pct } from '../shared/format'
 import type { ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
+import { ShiftComparePanel } from './shifts/ShiftComparePanel'
+import { COMPARE_MAX, parseSelection, toggleSelection, withSelection } from './shifts/selection'
 
 /** Форма слова после числа по правилам русского языка: 1 станок, 2 станка, 5 станков, 11 станков, 21 станок. */
 function plural(n: number, one: string, few: string, many: string) {
@@ -27,7 +32,7 @@ function plural(n: number, one: string, few: string, many: string) {
 /** Таблица смен источника; строка ведёт на обзор смены (экран 01) с тем же источником. */
 export function ShiftsPage() {
   const { org } = useSession()
-  const [search] = useSearchParams()
+  const [search, setSearch] = useSearchParams()
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const until = search.get('until')
@@ -38,6 +43,12 @@ export function ShiftsPage() {
   const rows = data?.data ?? []
   const machines = new Set(rows.map((r) => r.machine))
   const incomplete = rows.filter((r) => !r.complete).length
+  const selected = parseSelection(search)
+  // панель сравнения открывается кнопкой; при смене выбора закрывается, чтобы не подписывать старый результат
+  const [comparing, setComparing] = useState<string | null>(null)
+  const pairKey = selected.join(',')
+  const select = (id: string) => setSearch(withSelection(search, toggleSelection(selected, id)), { replace: true })
+  const openShift = (id: string) => navigate(`/shifts/${id}${qs({ source })}`)
 
   return (
     <Shell crumbs={['Смены']}>
@@ -55,13 +66,31 @@ export function ShiftsPage() {
       {!data && !error && <Loading />}
       {data && (
         <section className="panel">
-          <div className="muted small summary-line">
-            {rows.length} {plural(rows.length, 'смена', 'смены', 'смен')} · {machines.size}{' '}
-            {plural(machines.size, 'станок', 'станка', 'станков')} · {incomplete} с неполными данными
+          <div className="panel-head">
+            <div className="muted small summary-line">
+              {rows.length} {plural(rows.length, 'смена', 'смены', 'смен')} · {machines.size}{' '}
+              {plural(machines.size, 'станок', 'станка', 'станков')} · {incomplete} с неполными данными
+            </div>
+            <div className="compare-bar">
+              <span className="muted small">
+                Для сравнения выбрано {selected.length} из {COMPARE_MAX}
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={selected.length !== COMPARE_MAX}
+                onClick={() => setComparing(pairKey)}
+              >
+                Сравнить
+              </button>
+            </div>
           </div>
           <table className="table clickable">
             <thead>
               <tr>
+                <th>
+                  <span className="sr-only">Выбор для сравнения</span>
+                </th>
                 <th>Смена</th>
                 <th>Дата</th>
                 <th>Станок</th>
@@ -75,7 +104,17 @@ export function ShiftsPage() {
             </thead>
             <tbody>
               {rows.map((s) => (
-                <tr key={s.id} onClick={() => navigate(`/shifts/${s.id}${qs({ source })}`)}>
+                <tr key={s.id} onClick={() => openShift(s.id)}>
+                  {/* отметка для сравнения не открывает смену: клик по флажку не всплывает до строки */}
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Сравнить ${s.external_id} · ${s.machine}`}
+                      checked={selected.includes(s.id)}
+                      disabled={!selected.includes(s.id) && selected.length >= COMPARE_MAX}
+                      onChange={() => select(s.id)}
+                    />
+                  </td>
                   <td>
                     {/* настоящая ссылка — для клавиатуры и «открыть в новой вкладке»; клик обрабатывает строка */}
                     <a href={`/shifts/${s.id}${qs({ source })}`} onClick={(e) => e.preventDefault()}>
@@ -115,6 +154,15 @@ export function ShiftsPage() {
             </div>
           )}
         </section>
+      )}
+      {comparing && comparing === pairKey && selected.length === COMPARE_MAX && (
+        <ShiftComparePanel
+          org={org!}
+          ids={[selected[0], selected[1]]}
+          source={source}
+          onOpen={openShift}
+          onClose={() => setComparing(null)}
+        />
       )}
     </Shell>
   )

@@ -33,3 +33,10 @@
 .summary-line {
   margin-bottom: 8px;
 }
+
+/* Выбор двух смен для сравнения над таблицей смен (экран 02) */
+.compare-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}

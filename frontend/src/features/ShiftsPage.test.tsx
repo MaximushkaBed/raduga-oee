@@ -23,9 +23,11 @@ function renderShifts(route = '/shifts?source=training-01', shifts: MockReply = 
   return { user, ...view }
 }
 
+/** Ячейки строки без первой — флажка «выбор для сравнения». */
 const cells = (name: string) =>
   within(screen.getByRole('row', { name: new RegExp(name) }))
     .getAllByRole('cell')
+    .slice(1)
     .map((c) => c.textContent)
 
 describe('ShiftsPage: таблица смен', () => {
@@ -211,5 +213,78 @@ describe('ShiftPicker: выбор станка и даты', () => {
     const { fetch } = renderPicker('training-01', errorReply(500, 'error', 'Сбой'))
     await waitFor(() => expect(fetch.callsTo('GET', SHIFTS)).toHaveLength(1))
     expect(within(machineSelect()).queryAllByRole('option')).toEqual([])
+  })
+})
+
+describe('ShiftsPage: сравнение двух смен (экран 02)', () => {
+  const ORG = '/api/v1/organizations/demo'
+  const s01 = makeShift()
+  const s02 = makeShift({ id: 'shift-s02', external_id: 'S02', date: '2026-11-02' })
+  const s03 = incompleteShift()
+  const analyses = {
+    [`GET ${ORG}/shifts/shift-s01/analysis`]: reply(makeAnalysis()),
+    [`GET ${ORG}/shifts/shift-s02/analysis`]: reply(
+      makeAnalysis({ context: { ...makeAnalysis().context, shift_id: 'shift-s02', shift: 'S02' } }),
+    ),
+  }
+  const render = (route = '/shifts?source=training-01') => {
+    const user = userEvent.setup()
+    const view = renderApp(route, { routes: { [`GET ${SHIFTS}`]: reply({ data: [s01, s02, s03] }), ...analyses } })
+    return { user, ...view }
+  }
+  const box = (shift: string) => screen.getByRole('checkbox', { name: new RegExp(`^Сравнить ${shift} `) })
+  const location = () => screen.getByTestId('location')
+
+  it('«Сравнить» доступно ровно при двух выбранных; третью отметить нельзя; флажок не открывает смену', async () => {
+    const { user } = render()
+    await screen.findByRole('row', { name: /S01/ })
+    const compare = screen.getByRole('button', { name: 'Сравнить' })
+    expect(compare).toBeDisabled()
+    await user.click(box('S01'))
+    expect(location()).toHaveTextContent('/shifts?source=training-01&cmp=shift-s01')
+    expect(compare).toBeDisabled()
+    await user.click(box('S02'))
+    expect(compare).toBeEnabled()
+    expect(screen.getByText('Для сравнения выбрано 2 из 2')).toBeInTheDocument()
+    expect(box('S03')).toBeDisabled()
+    // снятие отметки возвращает возможность выбрать другую
+    await user.click(box('S01'))
+    expect(box('S03')).toBeEnabled()
+    expect(location()).toHaveTextContent('cmp=shift-s02')
+  })
+
+  it('«Сравнить» открывает панель показателей обеих смен; заголовок столбца ведёт на смену', async () => {
+    const { user, fetch } = render('/shifts?source=training-01&cmp=shift-s01,shift-s02')
+    await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
+    const panel = await screen.findByRole('region', { name: 'Сравнение смен' })
+    expect(await within(panel).findByText('OEE')).toBeInTheDocument()
+    expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`)).toHaveLength(1)
+    expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s02/analysis`)).toHaveLength(1)
+    await user.click(within(panel).getByRole('button', { name: /S02/ }))
+    expect(location()).toHaveTextContent('/shifts/shift-s02?source=training-01')
+  })
+
+  it('смена выбора закрывает панель: старый результат не подписывается новыми названиями', async () => {
+    const { user } = render('/shifts?source=training-01&cmp=shift-s01,shift-s02')
+    await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
+    await screen.findByRole('region', { name: 'Сравнение смен' })
+    await user.click(box('S02'))
+    expect(screen.queryByRole('region', { name: 'Сравнение смен' })).toBeNull()
+  })
+
+  it('ошибка загрузки одной из смен — текст ошибки в панели, «Скрыть» закрывает', async () => {
+    const user = userEvent.setup()
+    renderApp('/shifts?source=training-01&cmp=shift-s01,shift-s02', {
+      routes: {
+        [`GET ${SHIFTS}`]: reply({ data: [s01, s02] }),
+        ...analyses,
+        [`GET ${ORG}/shifts/shift-s02/analysis`]: errorReply(404, 'not_found', 'нет'),
+      },
+    })
+    await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
+    const panel = await screen.findByRole('region', { name: 'Сравнение смен' })
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('Объект не найден или недоступен')
+    await user.click(within(panel).getByRole('button', { name: 'Скрыть' }))
+    expect(screen.queryByRole('region', { name: 'Сравнение смен' })).toBeNull()
   })
 })
