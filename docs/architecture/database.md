@@ -1,8 +1,8 @@
-# Физическая схема БД `1e68b291a57c`
+# Физическая схема БД `a7bb76a372d9`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
-[access_audit](#access_audit) · [alembic_version](#alembic_version) · [areas](#areas) · [auth_sessions](#auth_sessions) · [cause_assessments](#cause_assessments) · [controller_messages](#controller_messages) · [cycles](#cycles) · [data_sources](#data_sources) · [forecast_evaluations](#forecast_evaluations) · [forecasts](#forecasts) · [import_batches](#import_batches) · [invitations](#invitations) · [machines](#machines) · [master_decisions](#master_decisions) · [master_notes](#master_notes) · [memberships](#memberships) · [organizations](#organizations) · [planned_breaks](#planned_breaks) · [quality_summaries](#quality_summaries) · [raw_records](#raw_records) · [role_assignments](#role_assignments) · [scenario_drafts](#scenario_drafts) · [scenario_versions](#scenario_versions) · [shifts](#shifts) · [simulation_runs](#simulation_runs) · [source_files](#source_files) · [state_observations](#state_observations) · [stop_events](#stop_events) · [users](#users)
+[access_audit](#access_audit) · [alembic_version](#alembic_version) · [areas](#areas) · [auth_sessions](#auth_sessions) · [cause_assessments](#cause_assessments) · [controller_messages](#controller_messages) · [cycles](#cycles) · [data_sources](#data_sources) · [forecast_evaluations](#forecast_evaluations) · [forecasts](#forecasts) · [human_proposals](#human_proposals) · [import_batches](#import_batches) · [invitations](#invitations) · [machines](#machines) · [master_decisions](#master_decisions) · [master_notes](#master_notes) · [memberships](#memberships) · [organizations](#organizations) · [planned_breaks](#planned_breaks) · [quality_summaries](#quality_summaries) · [raw_records](#raw_records) · [role_assignments](#role_assignments) · [scenario_drafts](#scenario_drafts) · [scenario_versions](#scenario_versions) · [shifts](#shifts) · [simulation_runs](#simulation_runs) · [source_files](#source_files) · [state_observations](#state_observations) · [stop_events](#stop_events) · [users](#users)
 
 ## access_audit
 
@@ -187,6 +187,25 @@
 - `forecasts_run_id_fkey` — `FOREIGN KEY (run_id) REFERENCES simulation_runs(id)`
 - `forecasts_pkey` — `PRIMARY KEY (id)`
 - `forecasts_run_id_target_shift_key` — `UNIQUE (run_id, target_shift)`
+
+## human_proposals
+
+| Поле | Тип PostgreSQL | NULL | По умолчанию в БД |
+|---|---|---|---|
+| `id` | `character varying(36)` | нет | — |
+| `event_id` | `character varying(36)` | нет | — |
+| `author_user_id` | `character varying(36)` | нет | — |
+| `category` | `character varying(32)` | нет | — |
+| `comment` | `text` | да | — |
+| `evidence` | `json` | нет | — |
+| `idempotency_key` | `character varying(128)` | да | — |
+| `created_at` | `timestamp with time zone` | нет | — |
+
+- `ck_human_proposals_category` — `CHECK (((category)::text = ANY ((ARRAY['failure'::character varying, 'changeover'::character varying, 'material_wait'::character varying, 'other'::character varying])::text[])))`
+- `human_proposals_author_user_id_fkey` — `FOREIGN KEY (author_user_id) REFERENCES users(id)`
+- `human_proposals_event_id_fkey` — `FOREIGN KEY (event_id) REFERENCES stop_events(id)`
+- `human_proposals_pkey` — `PRIMARY KEY (id)`
+- `uq_human_proposals_request` — `UNIQUE (event_id, author_user_id, idempotency_key)`
 
 ## import_batches
 

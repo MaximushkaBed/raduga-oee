@@ -39,6 +39,22 @@ def expect_rejected(conn, statement, code):
         raise AssertionError("Ограничение должно было отклонить запись")
 
 
+def check_proposal_rollback(cfg, conn):
+    """Заполненная таблица предложений останавливает откат до потери пользовательской записи."""
+    conn.execute("""INSERT INTO human_proposals (id,event_id,author_user_id,category,evidence,created_at)
+                    SELECT 'proposal-drill',event_id,author_user_id,'other','[]',now()
+                    FROM master_decisions WHERE id='after-upgrade'""")
+    try:
+        command.downgrade(cfg, "1e68b291a57c")
+    except RuntimeError as exc:
+        assert "human_proposals" in str(exc)
+    else:
+        raise AssertionError("Откат удалил предложение сотрудника")
+    assert conn.execute("SELECT category FROM human_proposals WHERE id='proposal-drill'").fetchone() == ("other",)
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ("a7bb76a372d9",)
+    conn.execute("DELETE FROM human_proposals WHERE id='proposal-drill'")
+
+
 def check_simulation_streak_rollback(cfg, conn):
     """У прежнего релиза сохраняется прогон целиком, повторное обновление начинает серию с нуля."""
     with db.session_factory()() as session:
@@ -167,6 +183,7 @@ def main():
         command.upgrade(cfg, "head")
         assert conn.execute(archive_query).fetchall() == original_files
         assert conn.execute("SELECT count(*) FROM master_decisions WHERE id='after-upgrade'").fetchone() == (1,)
+        check_proposal_rollback(cfg, conn)
         run_id, old_run = check_simulation_streak_rollback(cfg, conn)
         check_assessment_queue_rollback(cfg, conn)
         command.upgrade(cfg, "head")

@@ -3,7 +3,9 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from app.investigations.policy import CATEGORY_TITLES
 
 
 class DecisionIn(BaseModel):
@@ -25,6 +27,60 @@ class DecisionIn(BaseModel):
     @classmethod
     def strip_comment(cls, value: str | None) -> str | None:
         return (value or "").strip() or None
+
+
+class MessageReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["controller_message"]
+    record_id: str = Field(min_length=1, max_length=64)
+
+
+class NoteReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["master_note"]
+    record_id: str = Field(min_length=1, max_length=64)
+    revision: int = Field(ge=1)
+
+
+ProposalReference = Annotated[MessageReference | NoteReference, Field(discriminator="kind")]
+
+
+class ProposalIn(BaseModel):
+    """Автор выбирает категорию и может сослаться на конкретные свидетельства из карточки."""
+
+    model_config = ConfigDict(extra="forbid")
+    category: str
+    comment: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000, pattern=r"^[^\x00]+$")]
+        | None
+    ) = None
+    evidence: list[ProposalReference] = Field(default_factory=list, max_length=100)
+
+    @field_validator("category")
+    @classmethod
+    def known_category(cls, value: str) -> str:
+        if value not in CATEGORY_TITLES:
+            raise ValueError("Выберите категорию причины остановки.")
+        return value
+
+
+class ProposedMessage(MessageReference):
+    text: str
+
+
+class ProposedNote(NoteReference):
+    text: str
+
+
+class ProposalOut(BaseModel):
+    """Ссылки и тексты выбранных записей на момент предложения."""
+
+    id: str
+    category: str
+    comment: str | None
+    evidence: list[Annotated[ProposedMessage | ProposedNote, Field(discriminator="kind")]]
+    author: str
+    created_at: str
 
 
 class NoteIn(BaseModel):
@@ -179,6 +235,7 @@ class NoteEvidence(BaseModel):
 class EventPermissions(BaseModel):
     """Доступные текущему пользователю действия для станка остановки."""
 
+    propose: bool
     decide: bool
     ask_ai: bool
     raw_read: bool
@@ -201,6 +258,7 @@ class EventDetail(EventRow):
     product: str
     evidence: list[Annotated[ControllerEvidence | NoteEvidence, Field(discriminator="kind")]]
     states: list[StateOut]
+    proposals: list[ProposalOut]
     decision_history: list[DecisionOut]
     assessment_history: list[AssessmentOut]
     version: int

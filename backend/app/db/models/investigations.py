@@ -147,3 +147,24 @@ class MasterDecision(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128))  # заголовок Idempotency-Key запроса
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     author: Mapped[User] = relationship(lazy="joined")
+
+
+class HumanProposal(Base):
+    """Предложенная сотрудником причина. Отнесение минут к категории принадлежит решению мастера."""
+
+    __tablename__ = "human_proposals"
+    __table_args__ = (
+        UniqueConstraint("event_id", "author_user_id", "idempotency_key", name="uq_human_proposals_request"),
+        CheckConstraint(
+            "category IN ('failure','changeover','material_wait','other')", name="ck_human_proposals_category"
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    event_id: Mapped[str] = mapped_column(ForeignKey("stop_events.id"))
+    author_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    category: Mapped[str] = mapped_column(String(32))
+    comment: Mapped[str | None] = mapped_column(Text)
+    evidence: Mapped[list[dict]] = mapped_column(JSON)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    author: Mapped[User] = relationship(lazy="joined")

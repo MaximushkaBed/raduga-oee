@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -10,7 +10,7 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db
-from app.investigations import assessments, decisions, notes
+from app.investigations import assessments, decisions, notes, proposals
 from app.investigations import events as stop_events
 from app.investigations.policy import DecisionError
 from app.investigations.schemas import (
@@ -22,6 +22,8 @@ from app.investigations.schemas import (
     NoteIn,
     NoteResult,
     NoteRevisionIn,
+    ProposalIn,
+    ProposalOut,
 )
 from app.shifts import queries as shift_queries
 from app.sources import queries as source_queries
@@ -75,6 +77,46 @@ def assess(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = 
         "status": assessment.status,
         "links": {"event": f"/api/v1/organizations/{ctx.org.slug}/events/{stop_event.id}"},
     }
+
+
+@router.post(
+    "/organizations/{org_slug}/events/{event_id}/proposals",
+    status_code=201,
+    response_model=ProposalOut,
+    responses={200: {"model": ProposalOut, "description": "Повтор ранее принятого предложения"}},
+)
+def propose(
+    org_slug: str,
+    event_id: str,
+    body: ProposalIn,
+    request: Request,
+    response: Response,
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[^\x00]+$"
+    ),
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Предложить причину на своём станке. Окончательный вердикт мастер сохраняет отдельным запросом."""
+    event = stop_events.get_event(db, ctx, event_id, permission="production.read")
+    ctx.require("decisions.propose", event.shift.machine.external_id)
+    try:
+        result, replayed = proposals.submit_proposal(
+            db,
+            event,
+            lambda: refresh_org_context(request, db, org_slug),
+            category=body.category,
+            comment=body.comment,
+            evidence=[ref.model_dump() for ref in body.evidence],
+            key=idempotency_key,
+        )
+    except DecisionError as exc:
+        raise HTTPException(
+            {"invalid_evidence": 422, "idempotency_conflict": 409}[exc.code], {"code": exc.code, "message": str(exc)}
+        ) from exc
+    if replayed:
+        response.status_code = 200
+    return result
 
 
 @router.put("/organizations/{org_slug}/events/{event_id}/decision", response_model=DecisionResult)

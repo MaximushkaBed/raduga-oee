@@ -20,6 +20,7 @@ from app.investigations.assessments import assessment_dict, latest_assessment
 from app.investigations.decision_queries import current_decision, decision_dict, needs_review
 from app.investigations.evidence import assessment_input, evidence_for
 from app.investigations.policy import review_status
+from app.investigations.proposals import list_proposals
 from app.shifts.queries import shift_input, state_rows
 
 
@@ -29,6 +30,7 @@ def event_permissions(ctx: OrgContext, machine_ext: str) -> dict:
     Решение всё равно принимает сервер при самом действии (ctx.require в соответствующей функции).
     """
     return {
+        "propose": ctx.can("decisions.propose", machine_ext),
         "decide": ctx.can("decisions.confirm", machine_ext),
         "ask_ai": ctx.can("ai.ask", machine_ext),
         "raw_read": ctx.can("sources.raw.read", machine_ext),
@@ -137,6 +139,7 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
         "product": e.shift.product,
         "evidence": evidence,
         "states": state_rows(shift.states, shift.horizon),
+        "proposals": list_proposals(db, e.id),
         "decision_history": [decision_dict(d) for d in history],
         "assessment_history": assessment_history,
         "version": current.revision if current else 0,
