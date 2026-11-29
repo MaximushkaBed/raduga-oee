@@ -15,7 +15,7 @@ from app.core.timezone import _local_date, iso
 from app.db.models.shifts import Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
-from app.investigations.decisions import needs_attention
+from app.investigations.decisions import pending_count
 from app.shifts import metrics
 from app.shifts.queries import shift_events, shift_input
 
@@ -53,7 +53,6 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
         inp = shift_input(db, shift)
         calc = metrics.compute(inp)
         events = shift_events(db, shift)
-        pending = [ev for ev in events if needs_attention(db, ev)]
         episodes = metrics.slowdown_episodes(inp)
         rows.append(
             {
@@ -72,7 +71,7 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
                 "stop_seconds": calc["stop_seconds"],
                 "no_signal_seconds": calc["no_signal_seconds"],
                 "stops": len(events),
-                "pending_events": len(pending),
+                "pending_events": pending_count(db, shift),
                 "slowdown_episodes": len(episodes),
                 "slowdown_units": calc["losses"]["slowdown_units"] if calc["losses"] else None,
             }

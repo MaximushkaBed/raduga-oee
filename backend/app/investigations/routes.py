@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.accounts.auth import OrgContext, org_context
+from app.accounts.auth import OrgContext, org_context, refresh_org_context
 from app.api import API_PREFIX
 from app.db.session import get_db
 from app.investigations import assessments, decisions, notes
@@ -65,26 +65,24 @@ def assess(
     }
 
 
-class DecisionIn(BaseModel):
-    """Решение мастера; expected_version — версия решения, которую видел клиент (0 — решения не было)."""
-
-    category: str
-    comment: str | None = Field(default=None, max_length=1000)
-    expected_version: int
-
-
 @router.put("/organizations/{org_slug}/events/{event_id}/decision")
 def decide(
     event_id: str,
-    body: DecisionIn,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    body: decisions.DecisionIn,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=128),
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
     """Решение мастера о причине (новая версия; 409 при устаревшей версии). Право decisions.confirm."""
     stop_event = stop_events.get_event(db, ctx, event_id, permission="production.read")
     return decisions.save_decision(
-        db, ctx, stop_event, body.category, body.comment, body.expected_version, idempotency_key
+        db,
+        ctx,
+        stop_event,
+        body,
+        idempotency_key=idempotency_key,
+        refresh_context=lambda: refresh_org_context(request, db, ctx.org.slug),
     )
 
 

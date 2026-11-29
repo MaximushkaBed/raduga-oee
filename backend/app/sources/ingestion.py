@@ -33,6 +33,7 @@ from app.db.models.equipment import Machine
 from app.db.models.investigations import MasterNote, StopEvent
 from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
+from app.db.session import begin_sqlite_write
 from app.db.types import utcnow
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256
 
@@ -259,11 +260,7 @@ def _lock_source_and_batch(db: Session, org: Organization, batch_id: str) -> tup
     зафиксированным конкурентом. populate_existing нужен потому, что ImportBatch и DataSource могли
     быть загружены этой сессией раньше (до захвата) и остаться в identity map с прежним статусом.
     """
-    connection = db.connection()
-    if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
-        # У SQLite одна транзакция записи на всю базу. Захватываем её до чтения статуса,
-        # иначе два «Принять» могут прочитать один и тот же предпросмотр.
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    begin_sqlite_write(db)
     # Идентификатор источника читается колонкой, а не объектом: identity map здесь не участвует.
     source_id = db.scalar(
         select(ImportBatch.source_id).where(ImportBatch.id == batch_id, ImportBatch.organization_id == org.id)

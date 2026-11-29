@@ -57,3 +57,10 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+def begin_sqlite_write(db: Session) -> None:
+    """В SQLite резервируем запись до чтения версии. Строчные блокировки берут сами запросы PostgreSQL."""
+    connection = db.connection()
+    if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.accounts.auth import OrgContext, current_user, org_context
+from app.accounts.auth import OrgContext, org_context, refresh_org_context
 from app.api import API_PREFIX
 from app.core import errors, timezone
 from app.core.errors import forbidden
@@ -169,8 +169,7 @@ def import_commit(
 
     def authorize(machines: set[str]) -> None:
         # Запрос мог ждать блокировку источника. За это время сессию, членство или назначение могли отозвать.
-        db.expire_all()
-        active = org_context(org_slug, current_user(request, db), db)
+        active = refresh_org_context(request, db, org_slug)
         _require_import(active)
         for machine in sorted(machines):
             active.require("sources.import", machine)

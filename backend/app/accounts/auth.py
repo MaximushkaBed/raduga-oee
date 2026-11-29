@@ -231,3 +231,9 @@ def org_context(org_slug: str, user: User = Depends(current_user), db: Session =
     }
     grants = [Grant(a.role, a.scope_type, list(a.scope_ids or [])) for a in membership.assignments]
     return OrgContext(user=user, org=org, grants=grants, machine_area=machine_area)
+
+
+def refresh_org_context(request: Request, db: Session, org_slug: str) -> OrgContext:
+    """После ожидания блокировки заново проверяет cookie, членство и область прав по текущим записям БД."""
+    db.expire_all()
+    return org_context(org_slug, current_user(request, db), db)
