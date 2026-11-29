@@ -1,8 +1,9 @@
-"""Параметры подписки на обновления производственных экранов."""
+"""HTTP-контракты производственных отчётов и подписки на их обновления."""
 
+from datetime import UTC, datetime
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 
 class StreamTarget(BaseModel):
@@ -18,3 +19,72 @@ class StreamTarget(BaseModel):
         if sum(value is not None for value in (self.shift_id, self.event_id, self.run_id)) != 1:
             raise ValueError("Укажите один из параметров shift_id, event_id или run_id.")
         return self
+
+
+class TimeWindow(BaseModel):
+    """Границы выборки по времени станка задаются с часовым поясом."""
+
+    start: AwareDatetime | None = None
+    end: AwareDatetime | None = None
+
+    @field_validator("start", "end")
+    @classmethod
+    def utc_boundary(cls, value: datetime | None) -> datetime | None:
+        """PostgreSQL сравнивает границы в UTC. Смещение крайней даты может вывести её за диапазон."""
+        try:
+            return value.astimezone(UTC) if value is not None else None
+        except OverflowError:
+            raise ValueError("Дата выходит за допустимый диапазон UTC.") from None
+
+    @model_validator(mode="after")
+    def check_order(self) -> Self:
+        """Перевёрнутый или пустой интервал — ошибка параметров запроса."""
+        if self.start is not None and self.end is not None and self.end <= self.start:
+            raise ValueError("Конец интервала должен быть позже начала.")
+        return self
+
+
+class CyclePageQuery(TimeWindow):
+    """Курсор — последний выданный номер цикла внутри выбранной смены."""
+
+    cursor: int = Field(default=0, ge=0, le=2147483647)
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class CycleOut(BaseModel):
+    """Подтверждённое завершение цикла и выпуск в штуках."""
+
+    no: int
+    end: AwareDatetime
+    duration_s: float
+    produced: int
+
+
+class CyclePage(BaseModel):
+    """Продолжение отсутствует, если в текущем снимке данных страница последняя."""
+
+    data: list[CycleOut]
+    next_cursor: int | None
+
+
+class EpisodeOut(BaseModel):
+    """Границы непрерывной серии и потери относительно норматива."""
+
+    index: int
+    start: AwareDatetime
+    end: AwareDatetime
+    first_cycle_no: int
+    last_cycle_no: int
+    cycles: int
+    produced: int
+    avg_duration_s: float
+    ideal_cycle_s: float
+    loss_seconds: float
+    loss_units: float
+
+
+class EpisodeList(BaseModel):
+    """Полные эпизоды, пересекающие окно, и правило их обнаружения."""
+
+    data: list[EpisodeOut]
+    method: str

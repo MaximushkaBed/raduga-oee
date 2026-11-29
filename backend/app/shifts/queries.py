@@ -42,6 +42,18 @@ def get_shift(db: Session, ctx: OrgContext, shift_id: str, permission: str = "pr
     return shift
 
 
+def cycle_page_rows(
+    db: Session, shift: Shift, *, start: datetime | None, end: datetime | None, cursor: int, limit: int
+) -> Sequence[Cycle]:
+    """Выбирает циклы по завершению в (start, end]; дополнительная строка обозначает следующую страницу."""
+    query = select(Cycle).where(Cycle.shift_id == shift.id, Cycle.cycle_no > cursor)
+    if start is not None:
+        query = query.where(Cycle.end > start)
+    if end is not None:
+        query = query.where(Cycle.end <= end)
+    return db.scalars(query.order_by(Cycle.cycle_no).limit(limit + 1)).all()
+
+
 def latest_quality(db: Session, shift: Shift) -> QualitySummary | None:
     """Последняя версия сводки ОТК по смене; None — сводки ещё нет (итоговые показатели неизвестны)."""
     return db.scalar(

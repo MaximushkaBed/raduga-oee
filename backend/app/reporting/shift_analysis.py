@@ -16,7 +16,7 @@ from app.accounts.auth import OrgContext
 from app.core.config import get_settings
 from app.core.errors import not_found
 from app.core.timezone import iso, local_date
-from app.db.models.shifts import Shift
+from app.db.models.shifts import Cycle, Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.investigations.decision_queries import pending_count
@@ -128,10 +128,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
         ],
         "states": state_rows(inp.states, inp.horizon),
         "breaks": [{"start": iso(b.start), "end": iso(b.end)} for b in inp.breaks],
-        "cycles": [
-            {"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced}
-            for c in inp.cycles
-        ],
+        "cycles": [cycle_row(c) for c in inp.cycles],
         "events": events,
         "downtime_by_category_seconds": by_category,
         "permissions": event_permissions(ctx, shift.machine.external_id),
@@ -176,6 +173,30 @@ def basis(c: dict) -> dict | None:
     }
 
 
+def cycle_row(cycle: Cycle | metrics.CycleIn) -> dict:
+    """Единая запись цикла для ленты, обзора смены и карточки эпизода."""
+    return {"no": cycle.cycle_no, "end": iso(cycle.end), "duration_s": cycle.duration_s, "produced": cycle.produced}
+
+
+def episode_method(ideal_cycle_s: float) -> str:
+    """Описание применённого детектора для списка и карточки."""
+    threshold_pct = int(metrics.SLOW_THRESHOLD * 100)
+    return f"Циклы подряд дольше идеального ({ideal_cycle_s:g} с) более чем на {threshold_pct}%; разрыв в циклах завершает эпизод."
+
+
+def list_episodes(db: Session, shift: Shift, start: datetime | None, end: datetime | None) -> dict:
+    """Фильтр выбирает эпизод целиком, сохраняя номер, время и потери из полного разбора смены."""
+    episodes = metrics.slowdown_episodes(shift_input(db, shift))
+    return {
+        "data": [
+            {**ep, "start": iso(ep["start"]), "end": iso(ep["end"])}
+            for ep in episodes
+            if (start is None or ep["end"] > start) and (end is None or ep["start"] < end)
+        ],
+        "method": episode_method(shift.ideal_cycle_s),
+    }
+
+
 def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> dict:
     """Карточка эпизода замедления: циклы эпизода, окрестность для графика и свидетельства на интервале.
 
@@ -192,7 +213,6 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
     machine_ext = shift.machine.external_id
     window_start = max(ep["start"] - EPISODE_WINDOW_PAD, shift.start)
     window_end = min(ep["end"] + EPISODE_WINDOW_PAD, inp.horizon)
-    threshold_pct = int(metrics.SLOW_THRESHOLD * 100)
     editor_id = ctx.user.id if ctx.can("notes.revise_own", machine_ext) else None
     return {
         "context": {
@@ -212,14 +232,12 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
         "total": len(episodes),
         "prev": index - 1 if index > 1 else None,
         "next": index + 1 if index < len(episodes) else None,
-        "method": f"Циклы подряд дольше идеального ({shift.ideal_cycle_s:g} с) более чем на {threshold_pct}%; разрыв в циклах завершает эпизод.",
-        "cycles": [
-            {"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced} for c in cycles
-        ],
+        "method": episode_method(shift.ideal_cycle_s),
+        "cycles": [cycle_row(c) for c in cycles],
         "window": {"start": iso(window_start), "end": iso(window_end)},
         # в окно попадают циклы, целиком лежащие внутри него (начало цикла = конец − длительность)
         "window_cycles": [
-            {"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced}
+            cycle_row(c)
             for c in inp.cycles
             if cycle_window_error(window_start, window_end, c.end, c.duration_s) is None
         ],

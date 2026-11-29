@@ -173,3 +173,23 @@ def test_slowdown_comparison_requires_observed_reject_rate():
     with pytest.raises(ComparisonUnavailable) as error:
         without_slowdowns(shift)
     assert error.value.code == "unknown_reject_rate"
+
+
+def test_missing_cycle_number_interrupts_slowdown_even_if_timestamps_touch():
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    shift = metrics.ShiftIn(
+        start=start,
+        end=start + timedelta(minutes=5),
+        planned_seconds=300,
+        ideal_cycle_s=30,
+        active_cavities=2,
+        target_good=20,
+        states=[],
+        breaks=[],
+        quality=None,
+        cycles=[
+            metrics.CycleIn(no, start + timedelta(seconds=i * 40), 40, 2) for i, no in enumerate([1, 3, 4], start=1)
+        ],
+    )
+    episodes = metrics.slowdown_episodes(shift)
+    assert [(ep["first_cycle_no"], ep["last_cycle_no"]) for ep in episodes] == [(1, 1), (3, 4)]
