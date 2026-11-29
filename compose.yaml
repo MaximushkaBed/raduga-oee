@@ -1,9 +1,17 @@
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-backend: &backend
+  logging: *logging
   image: ${RADUGA_BACKEND_IMAGE:-raduga-backend:local}
   build:
     context: .
     dockerfile: Dockerfile
   environment: &pg-client
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
     PGHOST: db
     PGDATABASE: raduga
     PGUSER: raduga
@@ -19,6 +27,7 @@ x-model-client: &model-client
 
 # Оба исполнителя используют образ, который собирает сервис миграций.
 x-worker: &worker
+  logging: *logging
   image: ${RADUGA_BACKEND_IMAGE:-raduga-backend:local}
   pull_policy: never
   restart: unless-stopped
@@ -28,6 +37,7 @@ x-worker: &worker
 
 services:
   db:
+    logging: *logging
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: raduga

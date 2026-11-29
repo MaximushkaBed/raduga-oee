@@ -1,5 +1,7 @@
 """Приём оперативных событий из внешней системы в источник организации."""
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -8,9 +10,11 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db
+from app.observability import log_event
 from app.sources import queries, streaming
 from app.sources.schemas import StreamIn
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix=API_PREFIX)
 
 
@@ -34,6 +38,7 @@ def stream_events(
     active = refresh_org_context(request, db, org_slug)
     if not active.can_any("sources.import"):
         raise forbidden("Нет доступа к приёму данных.")
+    source_id = src.id
     try:
         for index, event in enumerate(body.events):
             machine = event.row.get("machine_id")
@@ -44,7 +49,24 @@ def stream_events(
         db.commit()
     except streaming.StreamError as exc:
         db.rollback()
+        log_event(
+            log,
+            logging.WARNING,
+            "stream.rejected",
+            source_id=source_id,
+            size=len(body.events),
+            index=exc.index,
+            error_code=exc.code,
+        )
         raise HTTPException(
             422, {"code": "event_rejected", "message": "Событие отклонено.", "details": exc.as_dict()}
         ) from None
+    log_event(
+        log,
+        logging.INFO,
+        "stream.accepted",
+        source_id=source_id,
+        accepted=stats["accepted"],
+        duplicate=stats["duplicate"],
+    )
     return stats

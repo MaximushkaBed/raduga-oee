@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,11 +19,13 @@ from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.models.simulation import SimulationRun
 from app.db.session import get_db
+from app.observability import log_event
 from app.shifts import queries as shift_queries
 from app.simulation import emulator, scenarios
 from app.simulation import runs as run_queries
 from app.simulation.schemas import CommandIn, ComparisonIn, DraftIn, DraftPatchIn, RunIn, ScenarioRunIn
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix=API_PREFIX)
 
 
@@ -36,6 +40,7 @@ def create_run(body: RunIn, ctx: OrgContext = Depends(org_context), db: Session 
     tpl = shift_queries.get_shift(db, ctx, body.template_shift_id)
     ctx.require("runs.control_own", tpl.machine.external_id)
     run = emulator.create_run(db, ctx.org, tpl, body.speed, ctx.user.id)
+    log_event(log, logging.INFO, "simulation.created", run_id=run.id, kind=run.kind)
     return run_queries.run_dict(db, ctx, run)
 
 
@@ -68,14 +73,15 @@ def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_cont
     if run.created_by != ctx.user.id or not ctx.can("runs.control_own", run_queries.run_machine(db, run)):
         raise forbidden("Управлять прогоном может только его владелец.")
     try:
-        emulator.command(db, run, body.action, body.speed)
+        run = emulator.command(db, run, body.action, body.speed)
     except StaleDataError:
         # фоновый тик движка изменил прогон одновременно с командой (оптимистическая блокировка)
         db.rollback()
         raise HTTPException(
             409, {"code": "version_conflict", "message": "Прогон изменился. Повторите команду."}
         ) from None
-    return run_queries.run_dict(db, ctx, db.get(SimulationRun, run_id))
+    log_event(log, logging.INFO, "simulation.command", run_id=run.id, action=body.action, status=run.status)
+    return run_queries.run_dict(db, ctx, run)
 
 
 # =====================================================================================================
@@ -154,6 +160,7 @@ def scenario_run(
 ):
     """Запуск прогона по версии сценария. Права scenarios.read и runs.control_own на станок."""
     run = scenarios.start_run(db, ctx, version_id, body.speed, body.seed, body.start_date)
+    log_event(log, logging.INFO, "simulation.created", run_id=run.id, kind=run.kind)
     return run_queries.run_dict(db, ctx, run)
 
 

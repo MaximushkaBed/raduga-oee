@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,9 +18,11 @@ from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.models.sources import DataSource, ImportBatch, RawRecord
 from app.db.session import get_db
+from app.observability import log_event
 from app.sources import ingestion
 from app.sources import queries as source_queries
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix=API_PREFIX)
 
 # Верхняя граница выборки исходных строк за один запрос; фильтры по смене и записи применяются в SQL
@@ -135,6 +139,15 @@ def import_preview(
         )
     except ingestion.SourceNotImport:
         raise _source_not_import() from None
+    log_event(
+        log,
+        logging.INFO,
+        "import.previewed",
+        batch_id=batch.id,
+        source_id=batch.source_id,
+        can_commit=batch.report["can_commit"],
+        new_records=batch.report["new_records"],
+    )
     return {"batch_id": batch.id, "checksum": batch.checksum, "report": batch.report}
 
 
@@ -169,6 +182,7 @@ def import_commit(
     except ingestion.BatchNotFound:
         raise errors.not_found("Пакет импорта не найден.") from None
     except ingestion.ImportPreviewOutdated:
+        log_event(log, logging.WARNING, "import.rejected", batch_id=batch_id, error_code="import_preview_outdated")
         raise HTTPException(
             409,
             {
@@ -177,8 +191,18 @@ def import_commit(
             },
         ) from None
     except ingestion.ImportError_ as e:
+        log_event(log, logging.WARNING, "import.rejected", batch_id=batch_id, error_code="import_rejected")
         raise HTTPException(
             409,
             {"code": "import_rejected", "message": "Пакет не принят: есть ошибки или конфликты.", "details": str(e)},
         ) from None
+    log_event(
+        log,
+        logging.INFO,
+        "import.committed",
+        batch_id=result.batch.id,
+        source_id=result.batch.source_id,
+        inserted=0 if result.replayed else result.report["new_records"],
+        replayed=result.replayed,
+    )
     return {"batch_id": result.batch.id, "status": "committed", "report": result.report, "replayed": result.replayed}

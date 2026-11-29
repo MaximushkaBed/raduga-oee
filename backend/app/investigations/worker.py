@@ -44,8 +44,9 @@ def serve(stop: threading.Event, poll_seconds: float) -> None:
     while not stop.is_set():
         try:
             busy = process_next_assessment() is not None
-        except Exception:  # noqa: BLE001 - недоступная БД не должна завершать процесс; повтор после паузы
-            log.exception("assessment worker step failed")
+        except Exception as exc:  # noqa: BLE001 - недоступная БД не должна завершать процесс; повтор после паузы
+            # тип и стек без текста исключения (в нём может быть SQL с параметрами)
+            log_event(log, logging.ERROR, "worker.step_failed", exc=exc, component=COMPONENT)
             busy = False
         if not busy:
             stop.wait(poll_seconds)

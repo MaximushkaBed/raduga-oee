@@ -90,9 +90,9 @@ class SimulationRunner:
                 db.commit()
                 log_event(log, logging.ERROR, "simulation.run_failed", run_id=run_id)
             self._failures.pop(run_id, None)
-        except Exception:  # noqa: BLE001
+        except Exception as mark_exc:  # noqa: BLE001 - прогон останется running, следующий шаг повторит попытку
             db.rollback()
-            log.exception("cannot mark run failed")
+            log_event(log, logging.ERROR, "simulation.mark_failed_error", exc=mark_exc, run_id=run_id)
         finally:
             db.close()
 
@@ -103,8 +103,8 @@ def serve(stop: threading.Event, runner: SimulationRunner | None = None, period:
     while not stop.is_set():
         try:
             runner.step()
-        except Exception:  # noqa: BLE001 - например, БД временно недоступна; повтор на следующем шаге
-            log.exception("simulation step failed")
+        except Exception as exc:  # noqa: BLE001 - например, БД временно недоступна; повтор на следующем шаге
+            log_event(log, logging.ERROR, "worker.step_failed", exc=exc, component=COMPONENT)
         stop.wait(period)
 
 

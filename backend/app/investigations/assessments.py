@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
+from time import monotonic
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
@@ -121,6 +122,8 @@ def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> CauseAss
         select(CauseAssessment).where(CauseAssessment.event_id == event.id, CauseAssessment.status == "running")
     )
     if running is not None:
+        # request_id подставляет форматтер: так ответ 202 связывается с уже существующим заданием
+        log_event(log, logging.INFO, "assessment.reused", assessment_id=running.id)
         return running
     inp = assessment_input(event, evidence_for(db, event))
     settings = get_settings()
@@ -137,6 +140,8 @@ def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> CauseAss
     )
     db.add(assessment)
     db.commit()
+    # Только после COMMIT: в журнале нет id задания, которого нет в очереди.
+    log_event(log, logging.INFO, "assessment.queued", assessment_id=assessment.id)
     return assessment
 
 
@@ -180,6 +185,7 @@ def claim_assessment(db: Session) -> AssessmentClaim | None:
     assessment.lease_token = token
     assessment.lease_until = now + ASSESSMENT_LEASE
     db.commit()
+    log_event(log, logging.INFO, "assessment.claimed", assessment_id=assessment.id, attempt=assessment.attempts)
     return AssessmentClaim(assessment.id, token, assessment.attempts, inp)
 
 
@@ -191,7 +197,8 @@ def execute_claim(claim: AssessmentClaim) -> str:
     провайдера, задание вернулось в очередь с выдержкой; lost — аренда уже не наша (оценку прервали
     или передали другому исполнителю), ответ отброшен.
     """
-    values = _model_outcome(claim.input)
+    started = monotonic()
+    values = _model_outcome(claim)
     now = func.now()
     mine = (
         CauseAssessment.id == claim.assessment_id,
@@ -212,13 +219,18 @@ def execute_claim(claim: AssessmentClaim) -> str:
             )
         changed = db.execute(statement.where(*mine)).rowcount
     outcome = ("retry" if retry else "done") if changed else "lost"
+    level = logging.WARNING
+    if outcome == "done":
+        level = logging.ERROR if values["status"] == "error" else logging.INFO
     log_event(
         log,
-        logging.WARNING if outcome != "done" else logging.INFO,
+        level,
         "assessment.attempt",
         assessment_id=claim.assessment_id,
         attempt=claim.attempt,
         outcome=outcome,
+        status=values["status"] if outcome == "done" else None,
+        duration_ms=round((monotonic() - started) * 1000, 1),
         error_code=values.get("error_code"),
     )
     return outcome
@@ -239,10 +251,10 @@ def process_next_assessment() -> str | None:
     return execute_claim(claim)
 
 
-def _model_outcome(inp: ai.AssessmentInput) -> dict:
+def _model_outcome(claim: AssessmentClaim) -> dict:
     """Значения итоговой записи по ответу модели или по её ошибке; к БД не обращается."""
     try:
-        result = ai.run_assessment(inp)
+        result = ai.run_assessment(claim.input)
         values = {
             "status": result.status,
             "category": result.category,
@@ -262,7 +274,15 @@ def _model_outcome(inp: ai.AssessmentInput) -> dict:
             "request_id": err.request_id,
         }
     except Exception as err:  # noqa: BLE001 - сбой кода анализа становится честной ошибкой оценки
-        log.exception("assessment failed")  # форматтер пишет тип и стек без текста исключения
+        # Форматтер пишет тип и стек без текста исключения: в нём могут быть свидетельства или SQL.
+        log_event(
+            log,
+            logging.ERROR,
+            "assessment.internal_error",
+            exc=err,
+            assessment_id=claim.assessment_id,
+            attempt=claim.attempt,
+        )
         values = {
             "status": "error",
             "error_code": "internal_error",

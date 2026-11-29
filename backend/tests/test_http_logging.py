@@ -168,3 +168,89 @@ def test_parallel_requests_keep_their_own_id(app_, logs, monkeypatch):
     inside = [e["request_id"] for e in logs.events("log") if e["logger"] == "raduga.test"]
     assert set(ids) <= access
     assert sorted(inside) == sorted(ids)
+
+
+def test_stream_log_distinguishes_delivery_repeat_and_rollback(app_, logs):
+    client = _client(app_)
+    url = f"{ORG}/streams/stream-01/events"
+    event = {
+        "type": "shift",
+        "row": {
+            "shift_id": LEAK,
+            "machine_id": "TPA-01",
+            "product": LEAK,
+            "start": "2026-11-10T08:00:00+05:00",
+            "end": "2026-11-10T09:00:00+05:00",
+            "planned_seconds": 3600,
+            "ideal_cycle_s": 30,
+            "active_cavities": 1,
+            "target_good": 120,
+        },
+    }
+    first = client.post(url, json={"events": [event]})
+    repeat = client.post(url, json={"events": [event]})
+    invalid = client.post(url, json={"events": [event, {"type": "cycle", "row": {"machine_id": "TPA-01"}}]})
+    assert [r.status_code for r in (first, repeat, invalid)] == [200, 200, 422]
+    accepted = logs.events("stream.accepted")
+    assert [(e["request_id"], e["accepted"], e["duplicate"]) for e in accepted] == [
+        (first.headers["X-Request-ID"], 1, 0),
+        (repeat.headers["X-Request-ID"], 0, 1),
+    ]
+    (rejected,) = logs.events("stream.rejected")
+    assert rejected["request_id"] == invalid.headers["X-Request-ID"]
+    assert rejected["source_id"] == accepted[0]["source_id"]
+    assert (rejected["index"], rejected["size"], rejected["error_code"]) == (
+        1,
+        2,
+        invalid.json()["error"]["details"]["code"],
+    )
+
+
+def test_csv_receipt_in_log_links_preview_commit_and_replay(app_, logs):
+    from pathlib import Path
+
+    client = _client(app_)
+    file = Path(__file__).resolve().parents[2] / "spec/data/participant/basic/S01/quality.csv"
+    preview = client.post(
+        f"{ORG}/imports/preview", data={"source": "training-01"}, files={"files": (file.name, file.read_bytes())}
+    )
+    preview.raise_for_status()
+    batch_id = preview.json()["batch_id"]
+    url = f"{ORG}/imports/{batch_id}/commit"
+    first, repeat = client.post(url), client.post(url)
+    first.raise_for_status()
+    repeat.raise_for_status()
+    (receipt,) = logs.events("import.previewed")
+    assert receipt["request_id"] == preview.headers["X-Request-ID"] and receipt["can_commit"]
+    committed = logs.events("import.committed")
+    assert [e["request_id"] for e in committed] == [r.headers["X-Request-ID"] for r in (first, repeat)]
+    assert [(e["inserted"], e["replayed"]) for e in committed] == [
+        (first.json()["report"]["new_records"], False),
+        (0, True),
+    ]
+    assert all(e["batch_id"] == batch_id and e["source_id"] == receipt["source_id"] for e in [receipt, *committed])
+
+
+def test_assessment_logs_link_two_requests_to_one_worker_attempt(app_, logs, fake_model, assessment_worker):
+    client = _client(app_)
+    events = client.get(f"{ORG}/events", params={"source": "training-01", "status": "all"}).json()["data"]
+    url = f"{ORG}/events/{events[0]['id']}/assessments"
+    first, repeat = client.post(url), client.post(url)
+    assert first.status_code == repeat.status_code == 202
+    job = first.json()["assessment_id"]
+    assert repeat.json()["assessment_id"] == job
+    # Заведомо неверный ответ модели должен дать терминальную ошибку и остаться за пределами журнала.
+    fake_model({"unexpected": LEAK})
+    assert assessment_worker() == 1
+    (queued,) = logs.events("assessment.queued")
+    (reused,) = logs.events("assessment.reused")
+    (claimed,) = logs.events("assessment.claimed")
+    (finished,) = logs.events("assessment.attempt")
+    assert all(e["assessment_id"] == job for e in (queued, reused, claimed, finished))
+    assert (queued["request_id"], reused["request_id"]) == (
+        first.headers["X-Request-ID"],
+        repeat.headers["X-Request-ID"],
+    )
+    assert all("request_id" not in e and e["attempt"] == 1 for e in (claimed, finished))
+    assert (finished["outcome"], finished["status"], finished["level"]) == ("done", "error", "ERROR")
+    assert finished["duration_ms"] >= 0 and finished["error_code"]
