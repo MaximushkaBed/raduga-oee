@@ -18,6 +18,7 @@ import { useAsync } from '../shared/useAsync'
 import { Empty, ErrorBox, Loading } from './common'
 import { ForecastChart, ForecastLegend } from './ForecastChart'
 import { scheduleDays } from './scenarioSchedule'
+import { ForecastExplanationBlock } from './forecast/ForecastExplanationBlock'
 
 /** ISO → «ДД.ММ» прямо из строки: сервер отдаёт время уже в местном смещении +05:00. */
 const short = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`
@@ -302,6 +303,7 @@ export function ForecastPage() {
               ` Исключены неполные: ${f.basis.excluded_incomplete.join(', ')}.`}{' '}
             Один проверенный результат — не точность модели.
           </div>
+          <ForecastExplanationBlock forecastId={f.id} machine={r.machine} />
           <h3>Действия</h3>
           <ul className="actions-list">
             <li>

@@ -112,3 +112,13 @@
 .source-chip.inline {
   padding: 2px 10px;
 }
+
+/* Пояснение ИИ к прогнозу в боковой колонке экрана 07 (features/forecast/ForecastExplanationBlock.tsx) */
+.fc-explain {
+  margin: 16px 0;
+  padding: 14px 16px;
+  gap: 12px;
+}
+.fc-explain .small-title {
+  font-size: 16px;
+}
