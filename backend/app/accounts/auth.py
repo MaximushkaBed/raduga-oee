@@ -28,8 +28,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import lru_cache
 
-from fastapi import Depends, HTTPException, Request
-from sqlalchemy import select
+from fastapi import Depends, HTTPException, Request, Response
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import CONTRACTS_DIR, get_settings
@@ -37,6 +37,7 @@ from app.db.models.accounts import AuthSession, Membership, Organization, User
 from app.db.models.equipment import Area, Machine
 from app.db.session import get_db
 from app.db.types import utcnow
+from app.demo.role_switch import is_role_switch_account, session_access_matches
 
 COOKIE = "raduga_session"
 # Число итераций PBKDF2: замедляет перебор украденных хешей; хранится в самом хеше, поэтому
@@ -44,6 +45,7 @@ COOKIE = "raduga_session"
 PBKDF2_ROUNDS = 240_000
 SALT_BYTES = 16
 SESSION_TOKEN_BYTES = 32
+SECONDS_PER_DAY = 86400
 
 
 def _permissions_file() -> dict:
@@ -87,8 +89,24 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_session(db: Session, user: User) -> str:
+def set_session_cookie(response: Response, token: str) -> None:
+    """Ставит cookie сессии: httpOnly (недоступна скриптам), SameSite=Lax (защита от CSRF для JSON-API)."""
+    settings = get_settings()
+    response.set_cookie(
+        COOKIE,
+        token,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        max_age=settings.session_days * SECONDS_PER_DAY,
+    )
+
+
+def create_session(db: Session, user: User, *, replace_token: str | None = None) -> str:
     """Создаёт сессию на SESSION_DAYS дней и возвращает токен для cookie (в БД сохраняется только хеш)."""
+    if replace_token:
+        # При смене роли прежняя сессия закрывается в той же транзакции, что и выдача новой.
+        db.execute(delete(AuthSession).where(AuthSession.token_hash == _token_hash(replace_token)))
     token = secrets.token_urlsafe(SESSION_TOKEN_BYTES)
     db.add(
         AuthSession(
@@ -125,6 +143,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
         raise HTTPException(401, {"code": "unauthenticated", "message": "Учётная запись недоступна."})
+    if is_role_switch_account(user) and not session_access_matches(db, user):
+        raise HTTPException(401, {"code": "session_expired", "message": "Учебная сессия недоступна."})
     return user
 
 

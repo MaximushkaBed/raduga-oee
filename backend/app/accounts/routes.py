@@ -19,18 +19,16 @@ from app.accounts.auth import (
     drop_session,
     org_context,
     role_titles,
+    set_session_cookie,
     verify_password,
 )
 from app.api import API_PREFIX
 from app.core import timezone
-from app.core.config import get_settings
 from app.db.models.accounts import Membership, Organization, User
 from app.db.models.sources import DataSource
 from app.db.session import get_db
 
 router = APIRouter(prefix=API_PREFIX)
-
-SECONDS_PER_DAY = 86400
 
 # Разрешения, которые интерфейс получает в /capabilities, чтобы показать или скрыть разделы и кнопки.
 CAPABILITY_PERMISSIONS = (
@@ -55,19 +53,6 @@ SOURCE_KIND_ORDER = {"import": 0, "stream": 1, "replay": 2}
 SOURCE_KIND_OTHER = 9
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
-    """Ставит cookie сессии: httpOnly (недоступна скриптам), SameSite=Lax (защита от CSRF для JSON-API)."""
-    settings = get_settings()
-    response.set_cookie(
-        COOKIE,
-        token,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        max_age=settings.session_days * SECONDS_PER_DAY,
-    )
-
-
 # =====================================================================================================
 # Вход и профиль
 # =====================================================================================================
@@ -88,7 +73,7 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
     if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, {"code": "invalid_credentials", "message": "Неверный логин или пароль."})
     token = create_session(db, user)
-    _set_session_cookie(response, token)
+    set_session_cookie(response, token)
     return {"ok": True}
 
 
@@ -265,5 +250,5 @@ def invitation_accept(body: AcceptIn, user: User = Depends(current_user), db: Se
 def invitation_accept_new(body: AcceptNewIn, response: Response, db: Session = Depends(get_db)):
     """Создание учётной записи по приглашению и вход. Доступно без входа, только с действующим токеном."""
     user, token = members.accept_new_account(db, body.token, body.username, body.display_name, body.password)
-    _set_session_cookie(response, token)
+    set_session_cookie(response, token)
     return {"username": user.username}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.accounts.routes import router as access_router
+from app.demo.routes import router as demo_router
 from app.forecasts.routes import router as forecasts_router
 from app.investigations.routes import router as investigations_router
 from app.shifts.routes import router as shifts_router
@@ -20,5 +21,6 @@ for _domain_router in (
     sources_router,  # источники, исходные записи, импорт
     simulation_router,  # прогоны эмулятора, поток событий, сценарии
     forecasts_router,  # прогнозы прогонов по сценарию
+    demo_router,  # учебный вход мастером/администратором, только DEMO_MODE=on
 ):
     router.include_router(_domain_router)

@@ -34,6 +34,7 @@ from app.core.timezone import iso
 from app.db.models.accounts import AccessAudit, Invitation, Membership, Organization, RoleAssignment, User
 from app.db.models.equipment import Area, Machine
 from app.db.types import utcnow
+from app.demo.role_switch import is_role_switch_account
 
 INVITATION_DAYS = 7
 INVITATION_TOKEN_BYTES = 24
@@ -559,7 +560,13 @@ def _accept(db: Session, inv: Invitation, user: User) -> Membership:
 
 
 def accept_as_user(db: Session, token: str, user: User) -> Membership:
-    """Принимает приглашение от имени вошедшего пользователя."""
+    """Принимает приглашение от имени вошедшего пользователя.
+
+    Учебная учётка без пароля (app/demo/role_switch.py) приглашения не принимает: её сессию получает
+    любой посетитель демо, и членство в другой организации открыло бы туда вход без пароля.
+    """
+    if is_role_switch_account(user):
+        raise _err(403, "forbidden", "Учебная учётка не может вступать в другие организации.")
     inv = _open_invitation(db, token)
     ms = _accept(db, inv, user)
     db.commit()

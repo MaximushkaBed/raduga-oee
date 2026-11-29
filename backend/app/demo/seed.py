@@ -7,6 +7,10 @@
 Участнические CSV не импортируются незаметно в каждую новую компанию — только этой командой,
 и идут через обычный preview → commit с теми же проверками
 (specs/backend/modules/production.md). Повторный запуск ничего не дублирует.
+
+При DEMO_MODE=on та же команда дополнительно создаёт отдельную учебную организацию с парой
+безпарольных учёток «мастер / администратор» для POST /api/v1/demo/session (app/demo/role_switch.py);
+с --import-fixtures данные импортируются и туда. Без DEMO_MODE этих учёток нет.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from app.db.models.accounts import Membership, Organization, RoleAssignment, Use
 from app.db.models.equipment import Area, Machine
 from app.db.models.sources import DataSource
 from app.db.session import session_factory
+from app.demo import role_switch
 from app.sources import ingestion
 
 FIXTURES = PARTICIPANT_DIR
@@ -39,38 +44,44 @@ def _get_or_create(db, model, defaults=None, **where):
     return obj
 
 
+def _demo_spec() -> dict:
+    return json.loads((CONTRACTS_DIR / "demo_accounts.example.json").read_text(encoding="utf-8"))
+
+
+def _ensure_org_catalog(db, slug: str, title: str, spec: dict) -> Organization:
+    """Организация с участком, станками и источниками из demo_accounts.example.json; без commit."""
+    org = _get_or_create(db, Organization, slug=slug, defaults={"title": title})
+    area = _get_or_create(
+        db, Area, organization_id=org.id, slug=spec["area"]["id"], defaults={"title": spec["area"]["title"]}
+    )
+    for mx in spec["area"]["machines"]:
+        _get_or_create(db, Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx})
+    _get_or_create(
+        db,
+        DataSource,
+        organization_id=org.id,
+        slug="training-01",
+        defaults={"title": "Учебный набор", "kind": "import"},
+    )
+    _get_or_create(
+        db,
+        DataSource,
+        organization_id=org.id,
+        slug="stream-01",
+        defaults={"title": "Поток со станка (HTTP)", "kind": "stream"},
+    )
+    return org
+
+
 def seed_demo(password: str) -> Organization:
     """Создаёт демо-организацию, участок, станки, источники и учётки с ролями из demo_accounts.example.json.
 
     Существующих пользователей не меняет (пароль не перезаписывается), роли выдаёт только новому членству.
     """
-    spec = json.loads((CONTRACTS_DIR / "demo_accounts.example.json").read_text(encoding="utf-8"))
+    spec = _demo_spec()
     db = session_factory()()
     try:
-        org = _get_or_create(
-            db, Organization, slug=spec["organization"]["id"], defaults={"title": spec["organization"]["title"]}
-        )
-        area = _get_or_create(
-            db, Area, organization_id=org.id, slug=spec["area"]["id"], defaults={"title": spec["area"]["title"]}
-        )
-        for mx in spec["area"]["machines"]:
-            _get_or_create(
-                db, Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx}
-            )
-        _get_or_create(
-            db,
-            DataSource,
-            organization_id=org.id,
-            slug="training-01",
-            defaults={"title": "Учебный набор", "kind": "import"},
-        )
-        _get_or_create(
-            db,
-            DataSource,
-            organization_id=org.id,
-            slug="stream-01",
-            defaults={"title": "Поток со станка (HTTP)", "kind": "stream"},
-        )
+        org = _ensure_org_catalog(db, spec["organization"]["id"], spec["organization"]["title"], spec)
         for acc in spec["accounts"]:
             user = db.scalar(select(User).where(User.username == acc["username"]))
             if user is None:
@@ -92,6 +103,47 @@ def seed_demo(password: str) -> Organization:
                     )
         db.commit()
         return org
+    finally:
+        db.close()
+
+
+def seed_role_switch() -> Organization:
+    """Отдельная учебная организация и пара «мастер / администратор» без пароля для POST /demo/session.
+
+    Только при DEMO_MODE=on (иначе RuntimeError): на обычном старте и без флага этих учёток нет.
+    Штатную raduga-demo и её учётки не трогает: у пары свои логины, своя организация (role_switch.ROLE_SWITCH_ORG)
+    и хеш-маркер без пароля. Логин, уже занятый учёткой с паролем или участником другой организации,
+    не перехватывается — команда останавливается. Повторный запуск возвращает назначения пары к эталону.
+    """
+    if not role_switch.demo_mode_enabled():
+        raise RuntimeError("DEMO_MODE выключен: учебные роли не создаются.")
+    db = session_factory()()
+    try:
+        org = _get_or_create(
+            db,
+            Organization,
+            slug=role_switch.ROLE_SWITCH_ORG,
+            defaults={"id": role_switch.ROLE_SWITCH_ORG_ID, "title": role_switch.ROLE_SWITCH_ORG_TITLE},
+        )
+        role_switch.check_isolated_org(db, org)
+        _ensure_org_catalog(db, org.slug, org.title, _demo_spec())
+        for account in role_switch.ROLE_SWITCH_ACCOUNTS.values():
+            user = db.scalar(select(User).where(User.username == account.username))
+            if user is None:
+                user = User(
+                    username=account.username,
+                    display_name=account.display_name,
+                    email=None,
+                    password_hash=role_switch.NO_PASSWORD_HASH,
+                )
+                db.add(user)
+                db.flush()
+            role_switch.enforce_fixed_access(db, org, user, account)
+        db.commit()
+        return org
+    except role_switch.RoleSwitchUnavailable as exc:
+        db.rollback()
+        raise SystemExit(f"Учебные роли не созданы: {exc.message}") from None
     finally:
         db.close()
 
@@ -139,6 +191,12 @@ def main(argv: list[str] | None = None) -> None:
         if args.import_fixtures:
             for r in import_fixtures(org.slug):
                 print(f"Импорт {r['folder']}: новых записей {r['new_records']}")
+        if role_switch.demo_mode_enabled():
+            roles_org = seed_role_switch()
+            print(f"DEMO_MODE=on: учебные роли без пароля в {roles_org.slug} (POST /api/v1/demo/session).")
+            if args.import_fixtures:
+                for r in import_fixtures(roles_org.slug):
+                    print(f"Импорт {r['folder']} в {roles_org.slug}: новых записей {r['new_records']}")
 
 
 if __name__ == "__main__":
