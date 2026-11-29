@@ -332,7 +332,6 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
     per_unit = shift.ideal_cycle_s / shift.active_cavities
     episodes: list[dict] = []
     series: list[CycleIn] = []  # текущая серия медленных циклов подряд
-    prev_end: datetime | None = None
 
     def flush():
         """Закрывает текущую серию как эпизод (если она не пуста)."""
@@ -361,17 +360,18 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
         # Исторический импорт мог принять цикл за границей смены. Через такую запись серия не продолжается.
         if cycle_window_error(shift.start, shift.end, cycle.end, cycle.duration_s):
             flush()
-            prev_end = None
             continue
         cycle_start = cycle.end.astimezone(UTC) - timedelta(seconds=cycle.duration_s)
-        contiguous = prev_end is not None and abs((cycle_start - prev_end).total_seconds()) < CONTIGUITY_TOLERANCE_S
         if cycle.duration_s > limit:
-            if series and not contiguous:
+            # При пропущенном номере нельзя подтвердить непрерывность даже при смежных метках времени.
+            if series and (
+                cycle.cycle_no != series[-1].cycle_no + 1
+                or abs((cycle_start - series[-1].end).total_seconds()) >= CONTIGUITY_TOLERANCE_S
+            ):
                 flush()
             series.append(cycle)
         else:
             flush()
-        prev_end = cycle.end
     flush()
     return episodes
 

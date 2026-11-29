@@ -19,7 +19,7 @@ from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
 from app.reporting import overview as shift_overview
 from app.reporting import shift_analysis
-from app.reporting.schemas import StreamTarget
+from app.reporting.schemas import CyclePage, CyclePageQuery, EpisodeList, StreamTarget, TimeWindow
 from app.reporting.subscriptions import Snapshot, read_snapshot
 from app.shifts import queries as shift_queries
 from app.sources import queries as source_queries
@@ -48,6 +48,36 @@ def analysis(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session 
     """Разбор смены: показатели, основания OEE, эпизоды, остановки. Право production.read на станок."""
     shift = shift_queries.get_shift(db, ctx, shift_id)
     return shift_analysis.shift_analysis(db, ctx, shift)
+
+
+@router.get("/organizations/{org_slug}/shifts/{shift_id}/cycles", response_model=CyclePage)
+def cycles(
+    shift_id: str,
+    page: Annotated[CyclePageQuery, Query()],
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Страница известных циклов по номеру. Границы интервала относятся к моменту завершения."""
+    shift = shift_queries.get_shift(db, ctx, shift_id, permission="evidence.read")
+    rows = shift_queries.cycle_page_rows(
+        db, shift, start=page.start, end=page.end, cursor=page.cursor, limit=page.limit
+    )
+    return {
+        "data": [shift_analysis.cycle_row(c) for c in rows[: page.limit]],
+        "next_cursor": rows[page.limit - 1].cycle_no if len(rows) > page.limit else None,
+    }
+
+
+@router.get("/organizations/{org_slug}/shifts/{shift_id}/episodes", response_model=EpisodeList)
+def episodes(
+    shift_id: str,
+    window: Annotated[TimeWindow, Query()],
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Серии замедлений с методикой; время окна отбирает пересекающиеся серии."""
+    shift = shift_queries.get_shift(db, ctx, shift_id)
+    return shift_analysis.list_episodes(db, shift, window.start, window.end)
 
 
 @router.get("/organizations/{org_slug}/shifts/{shift_id}/episodes/{index}")

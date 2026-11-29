@@ -193,3 +193,56 @@ def test_note_on_stop_marks_ai_assessment_stale_but_keeps_decision(as_user, fake
     assert any(x["origin"] == "user" for x in e["evidence"])
     a = c.get(f"{ORG}/shifts/{sid}/analysis").json()
     assert a["metrics"]["oee"] == pytest.approx(0.76) and a["metrics"]["stop_seconds"] == 3000
+
+
+def test_cycle_pages_use_completion_time_and_cycle_number(as_user):
+    client = as_user("dmitry")
+    base = f"{ORG}/shifts/{_shift(client)}"
+    cycles = client.get(base + "/analysis").json()["cycles"]
+    url = base + "/cycles"
+    # Два соседних окна делят граничный цикл ровно один раз; смена заканчивается включительно.
+    params = {"start": cycles[85]["end"], "end": cycles[89]["end"], "limit": 2}
+    first = client.get(url, params=params)
+    first.raise_for_status()
+    assert first.json() == {"data": cycles[86:88], "next_cursor": cycles[87]["no"]}
+    second = client.get(url, params={**params, "cursor": first.json()["next_cursor"]})
+    assert second.json() == {"data": cycles[88:90], "next_cursor": None}
+    adjacent = client.get(url, params={"start": params["end"], "limit": 1})
+    assert adjacent.json()["data"] == cycles[90:91]
+    assert client.get(url, params={"cursor": cycles[-1]["no"]}).json() == {"data": [], "next_cursor": None}
+    for invalid in (
+        {"limit": 0},
+        {"limit": 501},
+        {"cursor": -1},
+        {"start": "2026-11-01T08:00"},
+        {"start": "0001-01-01T00:00:00+05:00"},
+        {"start": params["end"], "end": params["start"]},
+    ):
+        assert client.get(url, params=invalid).status_code == 422
+
+
+def test_episode_list_shares_method_and_preserves_whole_intervals(as_user):
+    client = as_user("sergey")
+    base = f"{ORG}/shifts/{_shift(client)}"
+    detail = client.get(base + "/episodes/1").json()
+    listing = client.get(base + "/episodes")
+    listing.raise_for_status()
+    assert len(listing.json()["data"]) == 4
+    assert listing.json()["method"] == detail["method"]
+    assert listing.json()["data"][0] == detail["episode"]
+    inside = {"start": "2026-11-01T08:50:00+05:00", "end": "2026-11-01T08:51:00+05:00"}
+    assert client.get(base + "/episodes", params=inside).json()["data"] == [detail["episode"]]
+    assert client.get(base + "/episodes", params={"end": detail["episode"]["start"]}).json()["data"] == []
+
+
+def test_cycle_and_episode_lists_respect_machine_and_replay(as_user):
+    master = as_user("sergey")
+    operator = as_user("dmitry")
+    other = _shift(master, "S02")
+    own = _shift(master)
+    other_company = as_user("bob")
+    run = master.post(f"{ORG}/runs", json={"template_shift_id": own, "speed": 1}).json()
+    for resource in ("cycles", "episodes"):
+        assert operator.get(f"{ORG}/shifts/{other}/{resource}").status_code == 404
+        assert other_company.get(f"/api/v1/organizations/org-b/shifts/{own}/{resource}").status_code == 404
+        assert master.get(f"{ORG}/shifts/{run['replay_shift_id']}/{resource}").json()["data"] == []

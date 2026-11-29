@@ -11,8 +11,8 @@
 | `GET` | `O/overview` | `production.read` | Сводка разрешённых станков и неполнота |
 | `GET` | `O/shifts` | `production.read` | Фильтры source/machine/date/status, курсор |
 | `GET` | `O/shifts/{shift}/analysis` | `production.read` | Расчёт, полнота, основания и текущие решения |
-| `GET` | `O/shifts/{shift}/cycles` | `evidence.read` | Циклы, выбранный интервал и пагинация |
-| `GET` | `O/shifts/{shift}/episodes` | `production.read` | Эпизоды замедления с методикой обнаружения |
+| `GET` | `O/shifts/{shift}/cycles` | `evidence.read` | Циклы по времени завершения в `(start, end]`, параметры `cursor` и `limit`, в ответе `next_cursor` |
+| `GET` | `O/shifts/{shift}/episodes` | `production.read` | Полные эпизоды, пересекающие выбранное окно, и методика обнаружения |
 | `GET` | `O/events` | `production.read` | Очередь и фильтры статуса |
 | `GET` | `O/events/{event}` | `evidence.read` | Свидетельства, оценка ИИ, решение и версии |
 | `POST` | `O/events/{event}/assessments` | `ai.ask` | Поставить реальный анализ в worker; 202 с `assessment_id`, `job_id`, `links.event` и ссылкой на статус работы |
