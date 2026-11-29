@@ -19,7 +19,7 @@ from app.core.timezone import _local_date, iso
 from app.db.models.shifts import Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
-from app.investigations.decisions import pending_count
+from app.investigations.decision_queries import pending_count
 from app.investigations.events import _action_permissions, _without_datetimes, event_row
 from app.investigations.evidence import interval_evidence, interval_evidence_ids
 from app.shifts import metrics
@@ -52,7 +52,7 @@ def shift_summary(db: Session, shift: Shift, source: DataSource) -> dict:
         "fulfillment": calc["fulfillment"],
         "oee": calc["oee"],
         "no_signal_seconds": calc["no_signal_seconds"],
-        "pending_events": pending_count(db, shift),
+        "pending_events": pending_count(db, shift.id),
     }
 
 

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,9 +17,9 @@ from app.core.timezone import _local_date, iso
 from app.db.models.shifts import Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
-from app.investigations.decisions import pending_count
+from app.investigations.decision_queries import latest_decisions, needs_review
 from app.shifts import metrics
-from app.shifts.queries import shift_events, shift_input
+from app.shifts.queries import shift_input
 
 SECONDS_PER_MINUTE = 60
 
@@ -48,11 +50,18 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
         )
     shifts = [shift for shift in all_shifts if _local_date(shift.start) == day]
 
+    # Остановки и действующие решения всех смен дня — одним запросом, а не по запросу на смену.
+    stops_by_shift: Counter[str] = Counter()
+    pending_by_shift: Counter[str] = Counter()
+    for stop, decision in latest_decisions(db, [shift.id for shift in shifts]):
+        stops_by_shift[stop.shift_id] += 1
+        if needs_review(db, stop, decision):
+            pending_by_shift[stop.shift_id] += 1
+
     rows = []
     for shift in shifts:
         inp = shift_input(db, shift)
         calc = metrics.compute(inp)
-        events = shift_events(db, shift)
         episodes = metrics.slowdown_episodes(inp)
         rows.append(
             {
@@ -70,8 +79,8 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
                 "oee": calc["oee"],
                 "stop_seconds": calc["stop_seconds"],
                 "no_signal_seconds": calc["no_signal_seconds"],
-                "stops": len(events),
-                "pending_events": pending_count(db, shift),
+                "stops": stops_by_shift[shift.id],
+                "pending_events": pending_by_shift[shift.id],
                 "slowdown_episodes": len(episodes),
                 "slowdown_units": calc["losses"]["slowdown_units"] if calc["losses"] else None,
             }

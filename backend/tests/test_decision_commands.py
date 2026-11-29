@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 
 from app.accounts.auth import COOKIE
 from app.db import session as database
+from app.db.models.accounts import Membership, RoleAssignment, User
 from app.db.models.investigations import StopEvent
 
 
@@ -78,8 +79,9 @@ def test_concurrent_decision_writers(as_user, decision_url, same_key):
     assert reader.get(event_url).json()["version"] == version + 1
 
 
-def test_logout_while_replay_waits_for_event(app_, decision_url):
-    """Отозванная сессия не получает даже уже сохранённый результат, если повтор ждал блокировку."""
+@pytest.mark.parametrize(("change", "status"), [("logout", 401), ("role", 403)])
+def test_revoked_access_while_replay_waits_for_event(app_, decision_url, change, status):
+    """Пока повтор ждёт блокировку, мастер может выйти или утратить право подтверждения причины."""
     engine = database.engine()
     if engine.dialect.name != "postgresql":
         pytest.skip("Ожидание строчной блокировки наблюдаем через PostgreSQL")
@@ -87,20 +89,37 @@ def test_logout_while_replay_waits_for_event(app_, decision_url):
     event_id = url.rsplit("/", 1)[-1]
     options = {
         "json": {"category": "other", "expected_version": version},
-        "headers": {"Idempotency-Key": "before-logout"},
+        "headers": {"Idempotency-Key": f"before-{change}"},
     }
     client.put(f"{url}/decision", **options).raise_for_status()
-    with ThreadPoolExecutor(max_workers=1) as pool, engine.begin() as holder:
-        holder.execute(select(StopEvent.id).where(StopEvent.id == event_id).with_for_update()).scalar_one()
-        pid = holder.scalar(text("SELECT pg_backend_pid()"))
-        waiting = pool.submit(client.put, f"{url}/decision", **options)
-        # Проверяем, что запрос уже прошёл авторизацию и действительно ждёт нашу транзакцию.
-        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as monitor:
-            deadline = time.monotonic() + 10
-            blocked = text("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))")
-            while not monitor.scalar(blocked, {"pid": pid}):
-                assert time.monotonic() < deadline, "Запрос не дошёл до блокировки остановки"
-                time.sleep(0.02)
-        with TestClient(app_, cookies={COOKIE: client.cookies[COOKIE]}) as browser:
-            browser.post("/api/v1/auth/logout").raise_for_status()
-    assert waiting.result().status_code == 401
+    assignment = RoleAssignment.__table__
+    with engine.connect() as conn:
+        grant_id = conn.scalar(
+            select(RoleAssignment.id)
+            .join(Membership)
+            .join(User)
+            .where(User.username == "bob", RoleAssignment.role == "master")
+        )
+    assert grant_id
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool, engine.begin() as holder:
+            holder.execute(select(StopEvent.id).where(StopEvent.id == event_id).with_for_update()).scalar_one()
+            pid = holder.scalar(text("SELECT pg_backend_pid()"))
+            waiting = pool.submit(client.put, f"{url}/decision", **options)
+            # Проверяем, что запрос уже прошёл авторизацию и действительно ждёт нашу транзакцию.
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as monitor:
+                deadline = time.monotonic() + 10
+                blocked = text("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))")
+                while not monitor.scalar(blocked, {"pid": pid}):
+                    assert time.monotonic() < deadline, "Запрос не дошёл до блокировки остановки"
+                    time.sleep(0.02)
+            if change == "logout":
+                with TestClient(app_, cookies={COOKIE: client.cookies[COOKIE]}) as browser:
+                    browser.post("/api/v1/auth/logout").raise_for_status()
+            else:
+                holder.execute(assignment.update().where(assignment.c.id == grant_id).values(role="viewer"))
+        assert waiting.result().status_code == status
+    finally:
+        if change == "role":
+            with engine.begin() as conn:
+                conn.execute(assignment.update().where(assignment.c.id == grant_id).values(role="master"))

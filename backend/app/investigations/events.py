@@ -17,7 +17,8 @@ from app.db.models.investigations import CauseAssessment, MasterDecision, StopEv
 from app.db.models.shifts import StateObservation
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict, latest_assessment
-from app.investigations.decisions import current_decision, decision_dict, review_status
+from app.investigations.decision_queries import current_decision
+from app.investigations.decisions import decision_dict, review_status
 from app.investigations.evidence import evidence_for, evidence_hash
 from app.shifts.queries import state_rows
 from app.sources.queries import source_clock

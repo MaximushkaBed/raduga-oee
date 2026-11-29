@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,9 +18,9 @@ from app.accounts.auth import OrgContext
 from app.core.errors import _version_conflict, not_found
 from app.core.timezone import iso
 from app.db.models.investigations import CauseAssessment, MasterDecision, StopEvent
-from app.db.models.shifts import Shift
 from app.db.session import begin_sqlite_write
 from app.investigations.assessments import CATEGORY_TITLES, latest_assessment
+from app.investigations.decision_queries import current_decision, latest_decisions, needs_review
 from app.investigations.evidence import evidence_hash
 from app.shifts import metrics
 from app.shifts.queries import shift_input
@@ -33,15 +33,10 @@ class DecisionIn(BaseModel):
     comment: str | None = Field(default=None, max_length=1000)
     expected_version: int
 
-
-def current_decision(db: Session, event: StopEvent) -> MasterDecision | None:
-    """Действующее решение мастера — версия с наибольшим revision; None — решения нет."""
-    return db.scalar(
-        select(MasterDecision)
-        .where(MasterDecision.event_id == event.id)
-        .order_by(MasterDecision.revision.desc())
-        .limit(1)
-    )
+    @field_validator("comment")
+    @classmethod
+    def strip_comment(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
 
 
 def review_status(
@@ -62,35 +57,6 @@ def review_status(
     if assessment is not None and assessment.status == "needs_clarification":
         return "needs_clarification"
     return "pending"
-
-
-def _shift_decisions(db: Session, shift: Shift):
-    """Один запрос возвращает все остановки смены, включая те, по которым ещё нет решения."""
-    latest_id = (
-        select(MasterDecision.id)
-        .where(MasterDecision.event_id == StopEvent.id)
-        .order_by(MasterDecision.revision.desc())
-        .limit(1)
-        .correlate(StopEvent)
-        .scalar_subquery()
-    )
-    return db.execute(
-        select(StopEvent, MasterDecision)
-        .outerjoin(MasterDecision, MasterDecision.id == latest_id)
-        .where(StopEvent.shift_id == shift.id)
-    )
-
-
-def _needs_review(db: Session, event: StopEvent, decision: MasterDecision | None) -> bool:
-    """Новые свидетельства возвращают остановку на пересмотр. У старых решений отпечаток мог отсутствовать."""
-    return decision is None or (
-        decision.evidence_hash is not None and decision.evidence_hash != evidence_hash(db, event)
-    )
-
-
-def pending_count(db: Session, shift: Shift) -> int:
-    """Количество остановок смены без решения или с изменившимися свидетельствами."""
-    return sum(_needs_review(db, stop, decision) for stop, decision in _shift_decisions(db, shift))
 
 
 def decision_dict(d: MasterDecision | None) -> dict | None:
@@ -131,19 +97,29 @@ def save_decision(
     if not active.can("production.read", event.shift.machine.external_id):
         raise not_found("Событие не найдено.")
     active.require("decisions.confirm", event.shift.machine.external_id)
-    comment = (command.comment or "").strip() or None
-    previous = None
-    if idempotency_key is not None:
-        previous = db.scalar(
-            select(MasterDecision).where(
-                MasterDecision.event_id == event.id,
-                MasterDecision.author_user_id == active.user.id,
-                MasterDecision.idempotency_key == idempotency_key,
-            )
+    previous = _find_replay(db, event, active.user.id, command, idempotency_key)
+    applied = previous or _append_decision(db, event, active.user.id, command, idempotency_key)
+    response = _decision_response(db, event, applied.revision, replayed=previous is not None)
+    db.commit()
+    return response
+
+
+def _find_replay(
+    db: Session, event: StopEvent, author_id: str, command: DecisionIn, idempotency_key: str | None
+) -> MasterDecision | None:
+    """Возвращает применённую команду автора. Повторное использование ключа с иным вводом даёт конфликт."""
+    if idempotency_key is None:
+        return None
+    previous = db.scalar(
+        select(MasterDecision).where(
+            MasterDecision.event_id == event.id,
+            MasterDecision.author_user_id == author_id,
+            MasterDecision.idempotency_key == idempotency_key,
         )
+    )
     if previous is not None:
         # Каждая принятая команда продвигала версию ровно на единицу, в том числе до этого обновления.
-        if (command.category, comment, command.expected_version) != (
+        if (command.category, command.comment, command.expected_version) != (
             previous.category,
             previous.comment,
             previous.revision - 1,
@@ -151,31 +127,34 @@ def save_decision(
             raise HTTPException(
                 409, {"code": "idempotency_conflict", "message": "С этим ключом уже принято другое решение."}
             )
-        applied = previous
-    else:
-        if command.category not in CATEGORY_TITLES:
-            raise HTTPException(422, {"code": "invalid_category", "message": "Неизвестная категория причины."})
-        current = current_decision(db, event)
-        version = current.revision if current else 0
-        if command.expected_version != version:
-            raise _version_conflict("Запись изменилась. Обновите данные.", {"current_version": version})
-        assessment = latest_assessment(db, event)
-        usable_assessment = assessment if assessment and assessment.status not in ("running", "error") else None
-        applied = MasterDecision(
-            event_id=event.id,
-            revision=version + 1,
-            category=command.category,
-            comment=comment,
-            based_on_assessment_id=usable_assessment.id if usable_assessment else None,
-            evidence_hash=evidence_hash(db, event),
-            author_user_id=active.user.id,
-            idempotency_key=idempotency_key,
-        )
-        db.add(applied)
-        db.flush()
-    response = _decision_response(db, event, applied.revision, replayed=previous is not None)
-    db.commit()
-    return response
+    return previous
+
+
+def _append_decision(
+    db: Session, event: StopEvent, author_id: str, command: DecisionIn, idempotency_key: str | None
+) -> MasterDecision:
+    """Проверяет версию под блокировкой остановки и добавляет запись в текущую транзакцию."""
+    if command.category not in CATEGORY_TITLES:
+        raise HTTPException(422, {"code": "invalid_category", "message": "Неизвестная категория причины."})
+    current = current_decision(db, event)
+    version = current.revision if current else 0
+    if command.expected_version != version:
+        raise _version_conflict("Запись изменилась. Обновите данные.", {"current_version": version})
+    assessment = latest_assessment(db, event)
+    usable_assessment = assessment if assessment and assessment.status not in ("running", "error") else None
+    applied = MasterDecision(
+        event_id=event.id,
+        revision=version + 1,
+        category=command.category,
+        comment=command.comment,
+        based_on_assessment_id=usable_assessment.id if usable_assessment else None,
+        evidence_hash=evidence_hash(db, event),
+        author_user_id=author_id,
+        idempotency_key=idempotency_key,
+    )
+    db.add(applied)
+    db.flush()
+    return applied
 
 
 def _decision_response(db: Session, event: StopEvent, applied_revision: int, *, replayed: bool) -> dict:
@@ -185,11 +164,11 @@ def _decision_response(db: Session, event: StopEvent, applied_revision: int, *, 
     stops = []
     pending = 0
     current = None
-    for stop, decision in _shift_decisions(db, shift):
+    for stop, decision in latest_decisions(db, [shift.id]):
         if stop.id == event.id:
             current = decision
         stops.append(((stop.end - stop.start).total_seconds(), decision.category if decision else None))
-        if _needs_review(db, stop, decision):
+        if needs_review(db, stop, decision):
             pending += 1
     return {
         "decision": decision_dict(current),
