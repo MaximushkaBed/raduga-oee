@@ -530,3 +530,39 @@ def test_viewer_cannot_submit_scenario_comparison(as_user):
     shifts = c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"]
     shift = next(s for s in shifts if s["external_id"] == "S01")
     assert c.post(f"{ORG}/scenario-comparisons", json={"shift_id": shift["id"]}).status_code == 403
+
+
+def test_forecast_list_query_count_is_independent_of_forecasts_in_run(as_user):
+    """Удлинение истории одного прогона не должно добавлять запрос к БД за каждым прогнозом."""
+    from sqlalchemy import event
+
+    client = as_user("sergey")
+    draft = _patch(client, _draft(client, days=6), baseline={"ideal_cycle_s": 180, "target_good": 100})
+    run = _publish_and_run(client, draft, speed=1)
+    with dbmod.session_factory()() as db:
+        start = db.get(SimulationRun, run["id"]).virtual_start
+
+    def read_list():
+        statements = []
+
+        def count_read(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        engine = dbmod.engine()
+        event.listen(engine, "before_cursor_execute", count_read)
+        try:
+            response = client.get(f"{ORG}/forecasts")
+            response.raise_for_status()
+        finally:
+            event.remove(engine, "before_cursor_execute", count_read)
+        items = next(item["forecasts"] for item in response.json()["data"] if item["run"]["id"] == run["id"])
+        return items, len(statements)
+
+    _advance(run["id"], start + timedelta(days=2, hours=8))
+    first, initial_count = read_list()
+    _advance(run["id"], start + timedelta(days=4, hours=8))
+    later, later_count = read_list()
+    assert len(first) == 1 and len(later) == 3
+    assert later[0]["evaluation"] and later[0]["target_shift_id"] and later[-1]["evaluation"] is None
+    assert later_count == initial_count

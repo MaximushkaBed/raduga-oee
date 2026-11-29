@@ -25,7 +25,7 @@ def run_forecast_view(run_id: str, ctx: OrgContext = Depends(org_context), db: S
     run = run_queries.get_run(db, ctx, run_id)
     if run.kind != "scenario":
         raise HTTPException(409, {"code": "not_scenario", "message": "Прогноз строится для прогонов по сценарию."})
-    return forecast_queries.forecast_view(db, ctx, run)
+    return forecast_queries.forecast_view(db, run)
 
 
 @router.get("/organizations/{org_slug}/forecasts")
@@ -41,10 +41,11 @@ def forecast_get(forecast_id: str, ctx: OrgContext = Depends(org_context), db: S
     """Прогноз с его прогоном и экраном прогноза. Право scenarios.read на станок прогона."""
     forecast = forecast_queries.get_forecast(db, ctx, forecast_id)
     run = db.get(SimulationRun, forecast.run_id)
+    view = forecast_queries.forecast_view(db, run)
     return {
-        "forecast": forecast_queries.forecast_dict(db, forecast),
+        "forecast": next(item for item in view["forecasts"] if item["id"] == forecast.id),
         "run": run_queries.run_dict(db, ctx, run, with_feed=False),
-        "view": forecast_queries.forecast_view(db, ctx, run),
+        "view": view,
     }
 
 

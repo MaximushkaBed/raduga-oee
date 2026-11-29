@@ -14,7 +14,6 @@ from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso, local_date
 from app.db.models.forecasts import Forecast, ForecastEvaluation
-from app.db.models.shifts import Shift
 from app.db.models.simulation import SimulationRun
 from app.forecasts import baseline, forecasting
 from app.simulation.runs import get_run, run_dict, run_machine
@@ -34,17 +33,20 @@ def _evaluation_dict(ev: ForecastEvaluation | None) -> dict | None:
     }
 
 
-def forecast_dict(db: Session, f: Forecast) -> dict:
-    """Выпущенный прогноз годных (штуки) с диапазоном, основаниями и результатом проверки.
-
-    Прогноз неизменен после выпуска; проверка хранится отдельно (ADR-0011).
-    """
-    evaluation = db.scalar(select(ForecastEvaluation).where(ForecastEvaluation.forecast_id == f.id))
-    target_shift = db.scalar(
-        select(Shift)
-        .join(SimulationRun, SimulationRun.source_id == Shift.source_id)
-        .where(SimulationRun.id == f.run_id, Shift.external_id == f.target_shift)
+def _issued_forecasts(db: Session, run: SimulationRun) -> list[dict]:
+    """Один запрос на прогон со всеми оценками. До проверки ссылка на целевую смену остаётся пустой."""
+    target_shift_id = forecasting.target_shift_id_at(run.source_id, ForecastEvaluation.evaluated_at)
+    rows = db.execute(
+        select(Forecast, ForecastEvaluation, target_shift_id)
+        .outerjoin(ForecastEvaluation, ForecastEvaluation.forecast_id == Forecast.id)
+        .where(Forecast.run_id == run.id)
+        .order_by(Forecast.target_start)
     )
+    return [_forecast_dict(forecast, evaluation, shift_id) for forecast, evaluation, shift_id in rows]
+
+
+def _forecast_dict(f: Forecast, evaluation: ForecastEvaluation | None, target_shift_id: str | None) -> dict:
+    """Контракт карточки прогноза. Все данные уже прочитаны в одном снимке."""
     return {
         "id": f.id,
         "run_id": f.run_id,
@@ -55,7 +57,7 @@ def forecast_dict(db: Session, f: Forecast) -> dict:
         "target_end": iso(f.target_end),
         "target_good": f.target_good,
         # ссылка на результат целевой смены — только после её проверки, чтобы не подталкивать к будущему
-        "target_shift_id": target_shift.id if target_shift is not None and evaluation is not None else None,
+        "target_shift_id": target_shift_id,
         "model_version": f.model_version,
         "predicted_good": f.predicted_good,
         "range_low": f.range_low,
@@ -66,7 +68,7 @@ def forecast_dict(db: Session, f: Forecast) -> dict:
     }
 
 
-def forecast_view(db: Session, ctx: OrgContext, run: SimulationRun) -> dict:
+def forecast_view(db: Session, run: SimulationRun) -> dict:
     """Экран прогноза прогона: наблюдения до текущих виртуальных часов, выпущенные прогнозы и факторы.
 
     Ничего позже часов прогона не показывается (ADR-0009). current — последний ещё не проверенный прогноз;
@@ -74,8 +76,7 @@ def forecast_view(db: Session, ctx: OrgContext, run: SimulationRun) -> dict:
     смен не хватает до первого прогноза.
     """
     hist = forecasting.history(db, run.source_id, run.virtual_now)
-    forecasts = db.scalars(select(Forecast).where(Forecast.run_id == run.id).order_by(Forecast.target_start)).all()
-    issued = [forecast_dict(db, f) for f in forecasts]
+    issued = _issued_forecasts(db, run)
     current = next((f for f in reversed(issued) if f["evaluation"] is None), None)
     checked = [f for f in issued if f["evaluation"] and f["evaluation"]["status"] == "evaluated"]
     complete = [h for h in hist if h["complete"]]
@@ -107,7 +108,7 @@ def forecast_view(db: Session, ctx: OrgContext, run: SimulationRun) -> dict:
         "history_needed": max(0, baseline.MIN_HISTORY - len(complete)),
         "min_history": baseline.MIN_HISTORY,
         "model_version": baseline.MODEL_VERSION,
-        "factors": forecasting.factors(db, run.source_id, run.virtual_now),
+        "factors": forecasting.factors(db, hist),
     }
 
 
@@ -130,8 +131,5 @@ def list_forecasts(db: Session, ctx: OrgContext) -> list[dict]:
     ):
         if not ctx.can("scenarios.read", run_machine(db, run)):
             continue
-        forecasts = db.scalars(select(Forecast).where(Forecast.run_id == run.id).order_by(Forecast.target_start)).all()
-        out.append(
-            {"run": run_dict(db, ctx, run, with_feed=False), "forecasts": [forecast_dict(db, f) for f in forecasts]}
-        )
+        out.append({"run": run_dict(db, ctx, run, with_feed=False), "forecasts": _issued_forecasts(db, run)})
     return out

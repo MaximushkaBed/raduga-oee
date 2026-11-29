@@ -21,8 +21,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import SQLColumnExpression, func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.shifts import Cycle, Shift
@@ -67,6 +68,28 @@ def history(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
     return out
 
 
+def target_shift_id_at(source_id: str, at: datetime | SQLColumnExpression[datetime]) -> ScalarSelect[str]:
+    """SQL-подзапрос для текущей строки Forecast: какая фактическая смена была доступна на момент проверки.
+
+    Внешнее имя может повториться на другом станке. Исполнитель и карточка используют одинаковое
+    окно и одинаковый порядок выбора, чтобы ссылка вела именно к проверенному факту.
+    """
+    return (
+        select(Shift.id)
+        .where(
+            Shift.source_id == source_id,
+            Shift.external_id == Forecast.target_shift,
+            Shift.start < Forecast.target_end,
+            Shift.end > Forecast.target_start,
+            Shift.end <= at,
+        )
+        .order_by(Shift.start, Shift.id)
+        .limit(1)
+        .correlate_except(Shift)
+        .scalar_subquery()
+    )
+
+
 def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> None:
     """Проверка выпущенных прогнозов прогона run_id, чья целевая смена уже закончилась к моменту at.
 
@@ -74,29 +97,13 @@ def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> None
     окном прогноза и которая закрыта к at. Ошибка — абсолютная, в штуках (процентная не используется: возможен нулевой выпуск).
     Сам прогноз не меняется; результат — отдельная запись ForecastEvaluation. Без commit.
     """
-    pending = db.scalars(
-        select(Forecast)
+    pending = db.execute(
+        select(Forecast, Shift)
+        .join(Shift, Shift.id == target_shift_id_at(source_id, at))
         .outerjoin(ForecastEvaluation, ForecastEvaluation.forecast_id == Forecast.id)
         .where(Forecast.run_id == run_id, ForecastEvaluation.id.is_(None), Forecast.target_end <= at)
     ).all()
-    for fc in pending:
-        # Сверка ещё и по окну: при произвольных идентификаторах одно имя может встретиться у разных
-        # смен источника (например, «Утро» в разные дни). Пересечение, а не равенство начала, — факт
-        # вправе немного разойтись с планом.
-        sh = db.scalar(
-            select(Shift)
-            .where(
-                Shift.source_id == source_id,
-                Shift.external_id == fc.target_shift,
-                Shift.start < fc.target_end,
-                Shift.end > fc.target_start,
-                Shift.end <= at,
-            )
-            .order_by(Shift.start, Shift.id)
-            .limit(1)
-        )
-        if sh is None:
-            continue
+    for fc, sh in pending:
         calc = metrics.compute(shift_input(db, sh, with_cycles=False))
         if calc["complete"]:
             db.add(
@@ -184,13 +191,12 @@ def on_shift_closed(
     return issue_next(db, organization_id, run_id, next_plan, history(db, source_id, cutoff), cutoff)
 
 
-def factors(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
+def factors(db: Session, hist: list[dict]) -> list[dict]:
     """«Что влияет на прогноз»: только по наблюдениям до отсечки, без параметров генератора.
 
     Сравнивает средние первых и последних полных смен истории: цикл, простой, годные;
     отдельно перечисляет неполные смены, исключённые из прогноза.
     """
-    hist = history(db, source_id, cutoff)
     complete_hist = [h for h in hist if h["complete"]]
     out = []
     if len(complete_hist) >= FACTORS_MIN_HISTORY:
