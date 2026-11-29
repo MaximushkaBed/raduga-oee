@@ -229,3 +229,20 @@ def test_worker_process_entry_point_runs_queue(as_user, assessment_worker):
     row = _row(assessment_id)
     assert (row.status, row.error_code, row.attempts) == ("error", "not_configured", 1)
     assert '"event": "assessment.attempt"' in done.stdout
+
+
+def test_worker_rejects_unavailable_prompt_before_model_call(as_user, fake_model, assessment_worker, monkeypatch):
+    """После обновления воркера старое задание сохраняет версию промпта и честный итог выполнения."""
+    client = as_user("sergey")
+    job = _enqueue(client, _events(client, 1)[0])
+    requested_version = _row(job).prompt_version
+    monkeypatch.setattr(assessments.ai, "PROMPT_VERSION", "new-worker-version")
+    model = fake_model(_proposal("failure"))
+    assert assessment_worker() == 1
+    result = _row(job)
+    assert (result.status, result.error_code, result.prompt_version) == (
+        "error",
+        "prompt_version_unavailable",
+        requested_version,
+    )
+    model.generate.assert_not_called()

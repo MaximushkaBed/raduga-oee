@@ -153,6 +153,7 @@ class AssessmentClaim:
     token: str
     attempt: int
     input: ai.AssessmentInput
+    prompt_version: str
 
 
 def claim_assessment(db: Session) -> AssessmentClaim | None:
@@ -186,7 +187,7 @@ def claim_assessment(db: Session) -> AssessmentClaim | None:
     assessment.lease_until = now + ASSESSMENT_LEASE
     db.commit()
     log_event(log, logging.INFO, "assessment.claimed", assessment_id=assessment.id, attempt=assessment.attempts)
-    return AssessmentClaim(assessment.id, token, assessment.attempts, inp)
+    return AssessmentClaim(assessment.id, token, assessment.attempts, inp, assessment.prompt_version)
 
 
 def execute_claim(claim: AssessmentClaim) -> str:
@@ -254,6 +255,11 @@ def process_next_assessment() -> str | None:
 def _model_outcome(claim: AssessmentClaim) -> dict:
     """Значения итоговой записи по ответу модели или по её ошибке; к БД не обращается."""
     try:
+        # Версия входит в хеш входа. После обновления чужой промпт дал бы результат с ложным происхождением.
+        if claim.prompt_version != ai.PROMPT_VERSION:
+            raise ModelError(
+                "prompt_version_unavailable", "Версия инструкций оценки изменилась. Запустите новую оценку."
+            )
         result = ai.run_assessment(claim.input)
         values = {
             "status": result.status,
