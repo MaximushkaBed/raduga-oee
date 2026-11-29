@@ -161,7 +161,7 @@ function aiStatusShort(q: EventRow) {
 }
 
 function reviewTitle(s: string) {
-  return s === 'confirmed' ? 'Подтверждено' : s === 'needs_clarification' ? 'Нужно уточнить' : 'На проверке'
+  return s === 'confirmed' ? 'Подтверждено' : s === 'needs_clarification' ? 'Нужно уточнить' : s === 'needs_review' ? 'Нужен пересмотр' : 'На проверке'
 }
 
 function EventDetailView({
@@ -215,7 +215,7 @@ function EventDetailView({
       <div className="detail-head">
         <h2>Остановка {range(e.start, e.end)}</h2>
         <div className="detail-meta">
-          <span className={`status status-${e.review_status === 'confirmed' ? 'ok' : e.review_status === 'needs_clarification' ? 'warn' : 'pending'} pill`}>
+          <span className={`status status-${e.review_status === 'confirmed' ? 'ok' : e.review_status === 'needs_clarification' || e.review_status === 'needs_review' ? 'warn' : 'pending'} pill`}>
             <i /> {reviewTitle(e.review_status)}
           </span>
           <span className="muted">Длительность</span> <b>{minutes(e.duration_seconds)}</b>

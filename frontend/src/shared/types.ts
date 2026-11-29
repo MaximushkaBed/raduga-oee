@@ -127,7 +127,7 @@ export interface EventRow {
   start: string
   end: string
   duration_seconds: number
-  review_status: 'pending' | 'needs_clarification' | 'confirmed'
+  review_status: 'pending' | 'needs_clarification' | 'confirmed' | 'needs_review'
   assessment: Assessment | null
   decision: Decision | null
 }

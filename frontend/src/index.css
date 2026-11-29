@@ -494,3 +494,5 @@ button { font: inherit; }
   .cond-grid, .two-cols { grid-template-columns: 1fr; }
   .dark-kpis b { font-size: 24px; }
 }
+
+.ring-needs_review { border-color: var(--warning); background: var(--warning-soft); }

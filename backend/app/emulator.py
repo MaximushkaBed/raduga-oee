@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from datetime import datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from . import ingestion, streaming
 from . import models as m
@@ -234,12 +236,17 @@ def command(db: Session, run: m.SimulationRun, action: str, speed: float | None 
     return run
 
 
+MAX_CONSECUTIVE_FAILURES = 20  # ≈5 с подряд ошибок — прогон помечается failed с текстом ошибки
+log = logging.getLogger("raduga.engine")
+
+
 class Engine:
     """Фоновый поток внутри процесса API: продвигает прогоны в статусе running."""
 
     def __init__(self):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._failures: dict[str, int] = {}
 
     def start(self):
         if self._thread is None:
@@ -260,14 +267,36 @@ class Engine:
                             run = db.get(m.SimulationRun, run_id)
                             tick(db, run)
                             db.commit()
-                        except Exception:  # noqa: BLE001 - конфликт версии с командой пользователя: повторим на следующем тике
+                            self._failures.pop(run_id, None)
+                        except StaleDataError:
+                            db.rollback()  # команда пользователя изменила прогон одновременно — повторим на следующем тике
+                        except Exception as exc:  # noqa: BLE001 - ошибка не должна убить поток; повторы ограничены
                             db.rollback()
+                            n = self._failures[run_id] = self._failures.get(run_id, 0) + 1
+                            log.exception("tick failed for run %s (%d подряд)", run_id, n)
+                            if n >= MAX_CONSECUTIVE_FAILURES:
+                                self._mark_failed(run_id, exc)
                         db.expire_all()
                 finally:
                     db.close()
-            except Exception:  # noqa: BLE001 - поток не должен умирать; ошибка будет видна по статусу прогона
-                pass
+            except Exception:  # noqa: BLE001 - поток не должен умирать
+                log.exception("engine loop error")
             time.sleep(TICK_SECONDS)
+
+    def _mark_failed(self, run_id: str, exc: Exception) -> None:
+        db = session_factory()()
+        try:
+            run = db.get(m.SimulationRun, run_id)
+            if run is not None and run.status == "running":
+                run.status = "failed"
+                run.error = f"Прогон остановлен после повторяющихся ошибок: {type(exc).__name__}: {exc}"[:500]
+                db.commit()
+            self._failures.pop(run_id, None)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            log.exception("cannot mark run %s failed", run_id)
+        finally:
+            db.close()
 
 
 engine = Engine()

@@ -40,12 +40,12 @@ class Settings:
 
 def get_settings() -> Settings:
     return Settings(
-        database_url=os.environ.get("DATABASE_URL", f"sqlite:///{(BACKEND_DIR / 'raduga.db').as_posix()}"),
-        ai_provider=os.environ.get("AI_PROVIDER", "anthropic"),
-        ai_model=os.environ.get("AI_MODEL", "claude-opus-5-5"),
-        ai_effort=os.environ.get("AI_EFFORT", "low"),
-        session_days=int(os.environ.get("SESSION_DAYS", "7")),
-        cookie_secure=os.environ.get("COOKIE_SECURE", "false").lower() == "true",
-        display_tz=os.environ.get("DISPLAY_TZ", "Asia/Almaty"),
+        database_url=os.environ.get("DATABASE_URL") or f"sqlite:///{(BACKEND_DIR / 'raduga.db').as_posix()}",
+        ai_provider=(os.environ.get("AI_PROVIDER") or "anthropic"),
+        ai_model=(os.environ.get("AI_MODEL") or "claude-opus-5-5"),
+        ai_effort=(os.environ.get("AI_EFFORT") or "low"),
+        session_days=int((os.environ.get("SESSION_DAYS") or "7")),
+        cookie_secure=(os.environ.get("COOKIE_SECURE") or "false").lower() == "true",
+        display_tz=(os.environ.get("DISPLAY_TZ") or "Asia/Almaty"),
         frontend_dist=Path(os.environ.get("FRONTEND_DIST", str(REPO_DIR / "frontend" / "dist"))),
     )

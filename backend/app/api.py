@@ -4,7 +4,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Response, UploadFile, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -95,6 +95,7 @@ def events(source: str, shift: str | None = None, status: str | None = None, ctx
 @router.get("/organizations/{org_slug}/events/{event_id}")
 def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     e = services.get_event(db, ctx, event_id)
+    services.interrupt_stale_assessments(db)  # интерфейс опрашивает событие: зависший анализ не должен крутиться вечно
     return services.event_detail(db, ctx, e)
 
 
@@ -157,10 +158,16 @@ def raw_records(source: str, schema: str, record_key: str | None = None, record_
                 ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     src = services.get_source(db, ctx, source)
     q = select(m.RawRecord).where(m.RawRecord.organization_id == ctx.org.id, m.RawRecord.source_id == src.id, m.RawRecord.schema == schema)
+    esc = lambda v: v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # noqa: E731
     if record_key:
         q = q.where(m.RawRecord.record_key == record_key)
+    # ключ записи — «станок|смена|…»: сужаем выборку в SQL, точная проверка полей — ниже
+    if shift:
+        q = q.where(or_(m.RawRecord.record_key.like(f"%|{esc(shift)}|%", escape="\\"), m.RawRecord.record_key.like(f"%|{esc(shift)}", escape="\\")))
+    if record_id:
+        q = q.where(m.RawRecord.record_key.like(f"%|{esc(record_id)}", escape="\\"))
     rows = []
-    for r in db.scalars(q.limit(2000)):
+    for r in db.scalars(q.order_by(m.RawRecord.row_number).limit(5000)):
         if record_id and r.payload.get("record_id") != record_id:
             continue
         if shift and r.payload.get("shift_id") != shift:

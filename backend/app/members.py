@@ -16,7 +16,7 @@ from datetime import timedelta
 from functools import lru_cache
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import models as m
@@ -219,6 +219,9 @@ def member_audit(db: Session, ctx: OrgContext, membership_id: str) -> list[dict]
 def set_assignments(db: Session, ctx: OrgContext, membership_id: str, items: list[dict], expected_revision: int) -> m.Membership:
     _require(ctx, "org.roles.basic")
     ms = _get_membership(db, ctx, membership_id)
+    if ms.user_id == ctx.user.id and not ctx.can("org.ownership.manage"):
+        # иначе администратор выдал бы себе «Наблюдателя» и получил производственные данные
+        raise _err(403, "forbidden", "Свои роли может менять только владелец организации.")
     before = _assignments(ms)
     after = normalize(db, ctx.org.id, items)
     if not after:
@@ -352,13 +355,19 @@ def _accept(db: Session, inv: m.Invitation, user: m.User) -> m.Membership:
     existing = db.scalar(select(m.Membership).where(m.Membership.user_id == user.id, m.Membership.organization_id == inv.organization_id))
     if existing is not None:
         raise _err(409, "already_member", "Вы уже участник этой организации: роли меняет владелец или администратор.")
+    claimed = db.execute(
+        update(m.Invitation)
+        .where(m.Invitation.id == inv.id, m.Invitation.accepted_at.is_(None), m.Invitation.revoked_at.is_(None))
+        .values(accepted_at=utcnow(), accepted_by=user.id)
+    )
+    if claimed.rowcount != 1:  # ссылку уже принял кто-то другой в ту же секунду
+        db.rollback()
+        raise _err(410, "invitation_accepted", "Приглашение уже использовано.")
     ms = m.Membership(user_id=user.id, organization_id=inv.organization_id, status="active", revision=1)
     db.add(ms)
     db.flush()
     for a in inv.assignments:
         ms.assignments.append(m.RoleAssignment(role=a["role"], scope_type=a["scope_type"], scope_ids=a["scope_ids"]))
-    inv.accepted_at = utcnow()
-    inv.accepted_by = user.id
     db.add(m.AccessAudit(organization_id=inv.organization_id, actor_user_id=user.id, membership_id=ms.id, invitation_id=inv.id, action="invitation_accepted", after=inv.assignments))
     return ms
 

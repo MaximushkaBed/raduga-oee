@@ -1,0 +1,97 @@
+"""Регрессии по итогам архитектурного ревью (docs/architecture/review.md)."""
+
+import importlib
+from datetime import timedelta
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app import config
+from app import db as dbmod
+from app import ingestion
+from app import models as m
+from app.db import utcnow
+
+ORG = "/api/v1/organizations/raduga-demo"
+FIX = Path(__file__).resolve().parents[1] / "fixtures" / "participant"
+
+
+def _ctx():
+    s = dbmod.session_factory()()
+    org = s.scalar(select(m.Organization).where(m.Organization.slug == "raduga-demo"))
+    src = s.scalar(select(m.DataSource).where(m.DataSource.organization_id == org.id, m.DataSource.slug == "training-01"))
+    return s, org, src
+
+
+def test_rows_for_already_imported_shift_are_rejected():
+    """Находка 1: лишний STOP в принятую S01 раньше раздувал простой до 4800 с при плане 27000."""
+    s, org, src = _ctx()
+    extra = "﻿machine_id,shift_id,record_id,start,end,state\nTPA-01,S01,S01-X9,2026-11-01T08:10:00+05:00,2026-11-01T08:40:00+05:00,STOP\n"
+    batch = ingestion.create_preview(s, org, src, [("states.csv", extra.encode("utf-8"))], None)
+    assert not batch.report["can_commit"]
+    assert {"filename": "states.csv", "row": 2, "field": "shift_id", "code": "shift_already_imported"} in batch.report["errors"]
+    # полный повтор исходных файлов по-прежнему проходит как дубликаты
+    files = [(p.name, p.read_bytes()) for p in (FIX / "basic" / "S01").glob("*.csv")]
+    again = ingestion.create_preview(s, org, src, files, None)
+    assert again.report["can_commit"] and again.report["new_records"] == 0
+    s.close()
+
+
+def test_admin_cannot_grant_themselves_a_production_role(as_user):
+    """Находка 2: администратор выдавал себе «Наблюдателя» и читал смены (обход R05)."""
+    admin = as_user("alexey")
+    me = next(x for x in admin.get(f"{ORG}/members").json()["members"] if x["user"]["username"] == "alexey")
+    r = admin.put(f"{ORG}/members/{me['id']}/assignments", json={
+        "assignments": [*me["assignments"], {"role": "viewer", "scope_type": "organization", "scope_ids": []}],
+        "expected_revision": me["revision"]})
+    assert r.status_code == 403
+    assert admin.get(f"{ORG}/shifts", params={"source": "training-01"}).status_code == 403
+
+
+def test_empty_values_in_env_fall_back_to_defaults(monkeypatch):
+    """Находка 9: строка DATABASE_URL= из .env.example ломала первый запуск."""
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("AI_EFFORT", "")
+    s = importlib.reload(config).get_settings()
+    assert s.database_url.startswith("sqlite:///") and s.ai_effort == "low"
+
+
+def test_stale_running_assessment_is_interrupted_and_can_be_retried(as_user):
+    """Находка 3: анализ, потерянный при перезапуске, висел в running навсегда."""
+    c = as_user("sergey")
+    s01 = next(x for x in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if x["external_id"] == "S01")
+    ev = c.get(f"{ORG}/events", params={"source": "training-01", "shift": s01["id"], "status": "all"}).json()["data"][0]
+    s = dbmod.session_factory()()
+    s.add(m.CauseAssessment(event_id=ev["id"], status="running", provider="test", model="x", prompt_version="v", input_hash="h",
+                            created_at=utcnow() - timedelta(minutes=30)))
+    s.commit()
+    s.close()
+    r = c.post(f"{ORG}/events/{ev['id']}/assessments")
+    assert r.status_code == 202
+    hist = c.get(f"{ORG}/events/{ev['id']}").json()["assessment_history"]
+    assert any(h["error"] and h["error"]["code"] == "interrupted" for h in hist)
+    assert hist[-1]["status"] != "running"  # новый анализ выполнен (в тестах модель отключена — честная ошибка)
+
+
+def test_new_evidence_after_decision_returns_event_for_review(as_user):
+    """Находка 5 / A10: решение без ИИ + новая заметка → событие снова требует внимания мастера."""
+    c = as_user("anna")
+    s02 = next(x for x in c.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"] if x["external_id"] == "S04")
+    master = as_user("sergey")
+    ev = master.get(f"{ORG}/events", params={"source": "training-01", "shift": s02["id"], "status": "all"}).json()["data"][0]
+    v = master.get(f"{ORG}/events/{ev['id']}").json()["version"]
+    assert master.put(f"{ORG}/events/{ev['id']}/decision", json={"category": "other", "expected_version": v}).status_code == 200
+    assert master.get(f"{ORG}/events/{ev['id']}").json()["review_status"] == "confirmed"
+    r = master.post(f"{ORG}/notes", json={"shift_id": s02["id"], "start": ev["start"], "end": ev["end"], "comment": "Уточнение после разбора"})
+    assert r.status_code == 201, r.text
+    e = master.get(f"{ORG}/events/{ev['id']}").json()
+    assert e["review_status"] == "needs_review" and e["decision"]["category"] == "other"  # вердикт не переписан
+    queue = master.get(f"{ORG}/events", params={"source": "training-01", "shift": s02["id"], "status": "pending"}).json()["data"]
+    assert ev["id"] in {x["id"] for x in queue}
+
+
+def test_raw_records_filtered_before_limit(as_user):
+    """Находка 7: выборка обрезалась до фильтра по смене — циклы S10 не находились."""
+    c = as_user("anna")
+    rows = c.get(f"{ORG}/sources/training-01/records", params={"schema": "cycles", "shift": "S10"}).json()["data"]
+    assert rows and all(r["payload"]["shift_id"] == "S10" for r in rows)

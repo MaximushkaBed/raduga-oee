@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -8,14 +9,27 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError
 
 from .api import router
 from .config import get_settings
+from .db import session_factory
 from .emulator import engine
+
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    from .services import interrupt_stale_assessments
+
+    db = session_factory()()
+    try:
+        n = interrupt_stale_assessments(db, older_than=None)  # фоновые анализы прошлого процесса не продолжатся
+        if n:
+            logging.getLogger("raduga").warning("помечено прерванными анализов ИИ: %d", n)
+    finally:
+        db.close()
     if os.environ.get("REPLAY_ENGINE", "on") != "off":
         engine.start()  # продвигает прогоны эмулятора в фоне; состояние в БД, после рестарта продолжит
     yield
@@ -34,6 +48,13 @@ def _error(status: int, code: str, message: str, details=None):
 async def http_error(_: Request, exc: HTTPException):
     d = exc.detail if isinstance(exc.detail, dict) else {"code": "error", "message": str(exc.detail)}
     return _error(exc.status_code, d.get("code", "error"), d.get("message", ""), d.get("details"))
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error(_: Request, exc: IntegrityError):
+    # гонка двух одновременных записей упирается в уникальное ограничение БД: это конфликт, а не сбой сервера
+    logging.getLogger("raduga").info("integrity conflict: %s", exc.orig)
+    return _error(409, "conflict", "Запись уже изменена другим запросом. Обновите данные и повторите.")
 
 
 @app.exception_handler(RequestValidationError)

@@ -337,6 +337,12 @@ export function AiCell({ e }: { e: EventRow }) {
 }
 
 export function DecisionCell({ e }: { e: EventRow }) {
+  if (e.decision && e.review_status === 'needs_review')
+    return (
+      <span className="status status-warn" title="После решения появились новые свидетельства">
+        <i /> {e.decision.category_title} · нужен пересмотр
+      </span>
+    )
   if (e.decision)
     return (
       <span className="status status-ok">

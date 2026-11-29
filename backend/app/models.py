@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, Float
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, UTCDateTime, utcnow
@@ -127,7 +127,11 @@ class RawRecord(Base):
     """Неизменяемый оригинал строки CSV. Повтор с тем же payload не дублируется, иной payload — конфликт."""
 
     __tablename__ = "raw_records"
-    __table_args__ = (UniqueConstraint("organization_id", "source_id", "schema", "record_key"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "source_id", "schema", "record_key"),
+        Index("ix_raw_records_source_schema", "source_id", "schema"),
+        Index("ix_raw_records_source_seq", "source_id", "seq"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
@@ -149,7 +153,10 @@ class RawRecord(Base):
 
 class Shift(Base):
     __tablename__ = "shifts"
-    __table_args__ = (UniqueConstraint("organization_id", "source_id", "machine_id", "external_id"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "source_id", "machine_id", "external_id"),
+        Index("ix_shifts_source_start", "source_id", "start"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
@@ -250,6 +257,7 @@ class StopEvent(Base):
 
 class CauseAssessment(Base):
     __tablename__ = "cause_assessments"
+    __table_args__ = (Index("ix_cause_assessments_event_created", "event_id", "created_at"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     event_id: Mapped[str] = mapped_column(ForeignKey("stop_events.id"))
     status: Mapped[str] = mapped_column(String(32))  # running / proposed / needs_clarification / insufficient_evidence / error
@@ -284,6 +292,7 @@ class MasterDecision(Base):
     category: Mapped[str] = mapped_column(String(32))
     comment: Mapped[str | None] = mapped_column(Text)
     based_on_assessment_id: Mapped[str | None] = mapped_column(ForeignKey("cause_assessments.id"))
+    evidence_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # свидетельства на момент решения
     author_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

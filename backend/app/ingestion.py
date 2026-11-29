@@ -261,6 +261,11 @@ def analyze(db: Session, org: m.Organization, source: m.DataSource, files: list[
         if r.schema != "shifts" and sk not in known_shifts:
             _err(an, r.filename, r.row_number, "shift_id", "unknown_shift")
             continue
+        if r.schema != "shifts" and sk in existing_shifts and sk not in batch_shifts:
+            # Смена уже принята: дописывание исказит её итоги (простой больше плана и т. п.).
+            # Обновлённая история загружается отдельным источником (architecture.md, «Импорт»).
+            _err(an, r.filename, r.row_number, "shift_id", "shift_already_imported")
+            continue
         by_shift[sk][r.schema].append(r)
 
     for sk, shift_row in batch_shifts.items():

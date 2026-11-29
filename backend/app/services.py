@@ -218,16 +218,32 @@ def latest_assessment(db: Session, event: m.StopEvent) -> m.CauseAssessment | No
     return db.scalar(select(m.CauseAssessment).where(m.CauseAssessment.event_id == event.id).order_by(m.CauseAssessment.created_at.desc()).limit(1))
 
 
-def review_status(decision: m.MasterDecision | None, assessment: m.CauseAssessment | None) -> str:
+def evidence_hash(db: Session, event: m.StopEvent) -> str:
+    import hashlib
+
+    recs = [(r["record_id"], r.get("revision", 0), r["text"]) for r in evidence_for(db, event)]
+    return hashlib.sha256(repr(sorted(recs)).encode()).hexdigest()
+
+
+def review_status(decision: m.MasterDecision | None, assessment: m.CauseAssessment | None, current_evidence: str | None = None) -> str:
     if decision is not None:
+        # новое свидетельство после решения не переписывает вердикт, но возвращает событие на пересмотр
+        if decision.evidence_hash and current_evidence and decision.evidence_hash != current_evidence:
+            return "needs_review"
         return "confirmed"
     if assessment is not None and assessment.status == "needs_clarification":
         return "needs_clarification"
     return "pending"
 
 
+def needs_attention(db: Session, e: m.StopEvent) -> bool:
+    """Событие ждёт мастера: решения нет или после решения появились новые свидетельства."""
+    d = current_decision(db, e)
+    return d is None or (d.evidence_hash is not None and d.evidence_hash != evidence_hash(db, e))
+
+
 def pending_count(db: Session, shift: m.Shift) -> int:
-    return sum(1 for e in shift_events(db, shift) if current_decision(db, e) is None)
+    return sum(1 for e in shift_events(db, shift) if needs_attention(db, e))
 
 
 def interval_evidence(db: Session, shift_id: str, start: datetime, end: datetime, viewer_id: str | None = None) -> list[dict]:
@@ -342,7 +358,7 @@ def event_row(db: Session, e: m.StopEvent) -> dict:
         "start_dt": e.start,
         "end_dt": e.end,
         "duration_seconds": (e.end - e.start).total_seconds(),
-        "review_status": review_status(d, a),
+        "review_status": review_status(d, a, evidence_hash(db, e) if d is not None else None),
         "assessment": assessment_dict(db, a, e),
         "decision": decision_dict(d),
     }
@@ -366,7 +382,7 @@ def list_events(db: Session, ctx: OrgContext, source: m.DataSource, shift_id: st
             continue
         row = event_row(db, e)
         row.pop("start_dt"), row.pop("end_dt")
-        if status and status != "all" and row["review_status"] != status:
+        if status and status != "all" and row["review_status"] != status and not (status == "pending" and row["review_status"] == "needs_review"):
             continue
         out.append(row)
     return out
@@ -399,8 +415,29 @@ def event_detail(db: Session, ctx: OrgContext, e: m.StopEvent) -> dict:
 # ---------------------------------------------------------------- оценка ИИ
 
 
+ASSESSMENT_LEASE = timedelta(minutes=5)
+
+
+def interrupt_stale_assessments(db: Session, older_than: timedelta | None = ASSESSMENT_LEASE) -> int:
+    """Анализ в фоне процесса теряется при перезапуске: такие записи честно помечаются ошибкой, а не висят в running."""
+    q = select(m.CauseAssessment).where(m.CauseAssessment.status == "running")
+    if older_than is not None:
+        q = q.where(m.CauseAssessment.created_at < utcnow() - older_than)
+    n = 0
+    for a in db.scalars(q):
+        a.status = "error"
+        a.error_code = "interrupted"
+        a.error_message = "Анализ прерван (перезапуск сервера или превышено время ожидания). Запустите повторно."
+        a.finished_at = utcnow()
+        n += 1
+    if n:
+        db.commit()
+    return n
+
+
 def start_assessment(db: Session, ctx: OrgContext, e: m.StopEvent) -> m.CauseAssessment:
     ctx.require("ai.ask", e.shift.machine.external_id)
+    interrupt_stale_assessments(db)
     running = db.scalar(select(m.CauseAssessment).where(m.CauseAssessment.event_id == e.id, m.CauseAssessment.status == "running"))
     if running is not None:
         return running
@@ -430,6 +467,10 @@ def execute_assessment(assessment_id: str) -> None:
             return
         e = db.get(m.StopEvent, a.event_id)
         inp = assessment_input(db, e)
+        if inp.input_hash() != a.input_hash:
+            # свидетельства изменились между запросом и выполнением: фиксируем то, что реально ушло в модель
+            a.input_hash = inp.input_hash()
+            a.input_record_ids = [r["record_id"] for r in inp.records]
         try:
             res = ai.run_assessment(inp)
             a.status = res.status
@@ -485,6 +526,7 @@ def save_decision(
             category=category,
             comment=(comment or "").strip() or None,
             based_on_assessment_id=a.id if a and a.status not in ("running", "error") else None,
+            evidence_hash=evidence_hash(db, e),
             author_user_id=ctx.user.id,
             idempotency_key=idempotency_key,
         )
@@ -505,7 +547,7 @@ def decision_response(db: Session, ctx: OrgContext, e: m.StopEvent, replayed: bo
     return {
         "decision": decision_dict(current_decision(db, e)),
         "replayed": replayed,
-        "pending_count": sum(1 for x in events if current_decision(db, x) is None),
+        "pending_count": sum(1 for x in events if needs_attention(db, x)),
         "downtime_by_category_seconds": cats,
         "invariants": {"stop_seconds": calc["stop_seconds"], "oee": calc["oee"]},
     }
@@ -752,7 +794,7 @@ def overview_summary(db: Session, ctx: OrgContext, source: m.DataSource, day: st
         inp = shift_input(db, sh)
         calc = metrics.compute(inp)
         events = shift_events(db, sh)
-        pending = [e for e in events if current_decision(db, e) is None]
+        pending = [e for e in events if needs_attention(db, e)]
         episodes = metrics.slowdown_episodes(inp)
         rows.append(
             {
