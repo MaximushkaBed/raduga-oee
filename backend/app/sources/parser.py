@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 # Меняем при несовместимом изменении правил разбора CSV или проверки пакета в ingestion.analyze.
-PARSER_VERSION = "csv-v1"
+PARSER_VERSION = "csv-v2"
 
 # Точный заголовок каждого CSV: схема файла определяется по нему, а не по имени файла.
 SCHEMAS: dict[str, list[str]] = {

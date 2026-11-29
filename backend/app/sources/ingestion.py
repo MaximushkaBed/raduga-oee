@@ -33,6 +33,7 @@ from app.db.models.investigations import MasterNote, StopEvent
 from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
 from app.db.types import utcnow
+from app.shifts.intervals import cycle_window_error
 from app.sources import parser
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
 
@@ -187,6 +188,12 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
                 add_error(an, r.filename, r.row_number, "start", "outside_shift_window")
         quality = groups.get("quality", [])
         cycles = groups.get("cycles", [])
+        for cycle in cycles:
+            field = cycle_window_error(
+                shift_fields["start"], shift_fields["end"], cycle.parsed["end"], cycle.parsed["duration_s"]
+            )
+            if field:
+                add_error(an, cycle.filename, cycle.row_number, field, "outside_shift_window")
         if quality and cycles:
             # Расхождение сводки ОТК с суммой циклов — повод проверить, но не блокировать импорт:
             # в расчёте выпуск всё равно берётся из сводки.

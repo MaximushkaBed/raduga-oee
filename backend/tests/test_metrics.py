@@ -130,3 +130,20 @@ def test_zero_denominators_are_undefined_not_zero():
 def test_category_minutes_keep_total():
     cats = metrics.category_minutes([(1800, "other"), (1200, None)])
     assert cats["other"] == 1800 and cats["pending"] == 1200 and cats["total"] == 3000
+
+
+def test_legacy_invalid_duration_breaks_slowdown_series():
+    """Старый цикл с непредставимой длительностью не соединяет соседние эпизоды и не ломает обзор."""
+    s, sh = _shift("S01")
+    with s:
+        inp = shift_input(s, sh)
+    inp.cycles = [
+        metrics.CycleIn(1, inp.start + timedelta(seconds=40), 40, 2),
+        metrics.CycleIn(2, inp.start + timedelta(seconds=60), 1e300, 2),
+        metrics.CycleIn(3, inp.start + timedelta(seconds=80), 40, 2),
+    ]
+    episodes = metrics.slowdown_episodes(inp)
+    assert [(e["start"], e["end"]) for e in episodes] == [
+        (inp.start, inp.start + timedelta(seconds=40)),
+        (inp.start + timedelta(seconds=40), inp.start + timedelta(seconds=80)),
+    ]

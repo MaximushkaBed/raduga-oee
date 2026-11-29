@@ -93,3 +93,23 @@ def test_invalid_input_is_rejected_before_ack(as_user):
     retry = client.post(STREAM, json={"events": [start(shift)]})
     retry.raise_for_status()
     assert retry.json() == {"accepted": 1, "duplicate": 0}
+
+
+def test_cycle_must_fit_its_shift_before_commit(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    first = event(shift, "cycle", cycle_no=1, end="2026-11-10T03:00:24Z", duration_s=24, produced=4)
+    for end, duration, field in [
+        ("2026-11-10T03:00:24Z", 24.000001, "duration_s"),
+        ("2026-11-10T03:00:24Z", 1e300, "duration_s"),
+        ("2026-11-10T03:00:24Z", 0.0000001, "duration_s"),
+        ("2026-11-10T11:00:00.000001Z", 24, "end"),
+    ]:
+        invalid = event(shift, "cycle", cycle_no=2, end=end, duration_s=duration, produced=4)
+        response = client.post(STREAM, json={"events": [start(shift), first, invalid]})
+        assert response.status_code == 422
+        assert response.json()["error"]["details"] == {"event": 2, "code": "outside_shift_window", "field": field}
+    last = event(shift, "cycle", cycle_no=2, end="2026-11-10T11:00:00Z", duration_s=24, produced=4)
+    accepted = client.post(STREAM, json={"events": [start(shift), first, last]})
+    accepted.raise_for_status()
+    assert accepted.json() == {"accepted": 3, "duplicate": 0}

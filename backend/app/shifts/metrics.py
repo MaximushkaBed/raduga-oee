@@ -15,7 +15,9 @@ spec/docs/calculations_and_data.md.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+
+from app.shifts.intervals import cycle_window_error
 
 # Цикл считается медленным, если длится дольше идеального больше чем на эту долю.
 # Проектное допущение команды, а не норма завода (ADR-0004).
@@ -315,7 +317,7 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
         episodes.append(
             {
                 "index": len(episodes) + 1,
-                "start": first.end - timedelta(seconds=first.duration_s),
+                "start": first.end.astimezone(UTC) - timedelta(seconds=first.duration_s),
                 "end": last.end,
                 "first_cycle_no": first.cycle_no,
                 "last_cycle_no": last.cycle_no,
@@ -330,7 +332,12 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
         series.clear()
 
     for cycle in sorted(shift.cycles, key=lambda x: x.cycle_no):
-        cycle_start = cycle.end - timedelta(seconds=cycle.duration_s)
+        # Исторический импорт мог принять цикл за границей смены. Через такую запись серия не продолжается.
+        if cycle_window_error(shift.start, shift.end, cycle.end, cycle.duration_s):
+            flush()
+            prev_end = None
+            continue
+        cycle_start = cycle.end.astimezone(UTC) - timedelta(seconds=cycle.duration_s)
         contiguous = prev_end is not None and abs((cycle_start - prev_end).total_seconds()) < CONTIGUITY_TOLERANCE_S
         if cycle.duration_s > limit:
             if series and not contiguous:

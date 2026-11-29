@@ -23,6 +23,7 @@ from app.investigations.decision_queries import pending_count
 from app.investigations.events import _action_permissions, _without_datetimes, event_row
 from app.investigations.evidence import interval_evidence, interval_evidence_ids
 from app.shifts import metrics
+from app.shifts.intervals import cycle_window_error
 from app.shifts.queries import shift_events, shift_input, state_rows
 
 # Окрестность эпизода на графике: столько времени до и после эпизода (в пределах смены и известной истории).
@@ -219,7 +220,7 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
         "window_cycles": [
             {"no": c.cycle_no, "end": iso(c.end), "duration_s": c.duration_s, "produced": c.produced}
             for c in inp.cycles
-            if window_start <= c.end - timedelta(seconds=c.duration_s) and c.end <= window_end
+            if cycle_window_error(window_start, window_end, c.end, c.duration_s) is None
         ],
         "evidence": interval_evidence(db, shift.id, ep["start"], ep["end"], ctx.user.id),
         "permissions": {

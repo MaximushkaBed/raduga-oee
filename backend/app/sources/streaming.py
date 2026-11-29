@@ -27,6 +27,7 @@ from app.db.models.investigations import MasterNote, StopEvent
 from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
 from app.db.models.sources import DataSource, RawRecord
 from app.db.types import utcnow
+from app.shifts.intervals import cycle_window_error
 from app.sources import parser
 
 # Тип события → схема записи в raw_records (для типов из CSV совпадает со схемой файла).
@@ -226,6 +227,9 @@ def ingest_events(
                 )
             )
         elif etype == "cycle":
+            field = cycle_window_error(shift.start, shift.end, p["end"], p["duration_s"])
+            if field:
+                raise StreamError(i, "outside_shift_window", field)
             db.add(
                 Cycle(
                     shift_id=shift.id,

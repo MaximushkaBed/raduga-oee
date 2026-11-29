@@ -35,6 +35,22 @@ def test_full_source_counts():
     shifts = s.scalar(select(func.count()).select_from(Shift).where(Shift.source_id == src.id))
     assert shifts == 10
     assert _count(s, Cycle, org) == 8081
+    assert s.scalar(select(func.sum(Cycle.produced)).join(Shift).where(Shift.source_id == src.id)) == 25064
+    on_boundary = s.execute(
+        select(Shift.external_id, Cycle.cycle_no).join(Cycle).where(Shift.source_id == src.id, Cycle.end == Shift.end)
+    ).all()
+    assert sorted(on_boundary) == [
+        ("S01", 720),
+        ("S02", 898),
+        ("S03", 740),
+        ("S04", 960),
+        ("S05", 709),
+        ("S06", 957),
+        ("S07", 726),
+        ("S08", 927),
+        ("S09", 735),
+        ("S10", 709),
+    ]
     assert _count(s, StateObservation, org) == 70
     s01 = s.scalar(select(Shift).where(Shift.source_id == src.id, Shift.external_id == "S01"))
     assert s.scalar(select(func.count()).select_from(StopEvent).where(StopEvent.shift_id == s01.id)) == 2
@@ -121,3 +137,23 @@ def test_http_preview_parses_csv_outside_the_event_loop(as_user, monkeypatch):
     )
     assert response.status_code == 200
     assert observed == ["worker"]
+
+
+def test_cycle_outside_shift_identifies_csv_row(as_user):
+    """Конец цикла в смене, но одна микросекунда его работы относится к предыдущей смене."""
+    files = []
+    for path in sorted((FIX / "basic" / "S01").glob("*.csv")):
+        data = path.read_bytes().replace(b"S01", b"WINDOW-CSV")
+        if path.name == "cycles.csv":
+            data = data.replace(b"08:00:30+05:00,30,2", b"08:00:30+05:00,30.000001,2", 1)
+        files.append(("files", (path.name, data, "text/csv")))
+    client = as_user("sergey")
+    url = "/api/v1/organizations/raduga-demo/imports"
+    response = client.post(f"{url}/preview", data={"source": "training-01"}, files=files)
+    response.raise_for_status()
+    batch = response.json()
+    assert not batch["report"]["can_commit"]
+    assert batch["report"]["errors"] == [
+        {"filename": "cycles.csv", "row": 2, "field": "duration_s", "code": "outside_shift_window"}
+    ]
+    assert client.post(f"{url}/{batch['batch_id']}/commit").status_code == 409
