@@ -168,7 +168,8 @@ sequenceDiagram
     A->>D: оценка proposed / needs_clarification / error
     Ms->>A: PUT /events/{id}/decision {category, expected_version} + Idempotency-Key
     A->>D: новая версия решения (409 при чужой версии)
-    A-->>Ms: распределение минут по причинам; простой 50 мин и OEE 76% не меняются
+    A-->>Ms: распределение минут по причинам
+    Note over Ms: Для S01 простой остаётся 50 мин, OEE остаётся 76%
 ```
 
 ### 6.3. Виртуальные часы → поток событий → прогноз
