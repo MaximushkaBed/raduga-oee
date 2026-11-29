@@ -83,6 +83,16 @@ jobs:
         env:
           RADUGA_AUDIT_DATABASE_URL: postgresql://postgres:ci-local@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
         run: PYTHONPATH=. python tools/check_rollback.py
+      - name: Восстановление архива в отдельную пустую базу
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          RADUGA_SOURCE_DSN: postgresql://postgres:ci-local@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+          RADUGA_RESTORE_DSN: postgresql://postgres:ci-local@127.0.0.1:${{ job.services.postgres.ports[5432] }}/restore_drill
+        run: |
+          docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc postgres > "$RUNNER_TEMP/raduga.dump"
+          docker exec "$PG_CONTAINER" createdb -U postgres -T template0 restore_drill
+          docker exec -i "$PG_CONTAINER" pg_restore -U postgres --exit-on-error --single-transaction -d restore_drill < "$RUNNER_TEMP/raduga.dump"
+          python tools/compare_restore.py
 
   compose:
     name: Запуск сервисов в Docker Compose

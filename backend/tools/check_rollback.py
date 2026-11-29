@@ -6,8 +6,8 @@ import os
 import psycopg
 from alembic import command
 from alembic.config import Config
+from compare_restore import fingerprint
 from preflight import counts
-from psycopg import sql
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 
@@ -17,15 +17,6 @@ from app.db.models.accounts import Organization, User
 from app.db.models.shifts import Shift
 from app.demo.seed import import_fixtures, seed_demo
 from app.simulation.emulator import create_run
-
-
-def fingerprint(conn):
-    """Сверяем содержимое каждой прикладной таблицы, включая JSON и ссылки."""
-    tables = conn.execute("""SELECT tablename FROM pg_tables WHERE schemaname='public'
-                             AND tablename <> 'alembic_version' ORDER BY tablename""").fetchall()
-    query = sql.SQL("""SELECT count(*),md5(coalesce(string_agg(row_to_json(r)::text, E'\n'
-                       ORDER BY row_to_json(r)::text COLLATE "C"),'')) FROM {} r""")
-    return {name: conn.execute(query.format(sql.Identifier(name))).fetchone() for (name,) in tables}
 
 
 def expect_rejected(conn, statement, code):
