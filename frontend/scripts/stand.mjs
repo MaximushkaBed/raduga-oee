@@ -57,6 +57,22 @@ function stopLeftoverCluster() {
   if (r.status === 0) console.log('[stand] остановлен PostgreSQL от прошлого запуска')
 }
 
+/** Кластер, созданный до перехода на UTF-8, работает с ошибками на юникодных строках — сообщаем, как пересоздать. */
+async function warnIfNotUtf8(pg) {
+  const client = pg.getPgClient('postgres')
+  try {
+    await client.connect()
+    const { rows } = await client.query('SHOW server_encoding')
+    if (rows[0]?.server_encoding !== 'UTF8')
+      console.warn(
+        `[stand] кодировка базы ${rows[0]?.server_encoding}, нужна UTF8: остановите стенд и удалите ${HOME} — ` +
+          'при следующем запуске база создастся заново с учебными данными',
+      )
+  } finally {
+    await client.end().catch(() => undefined)
+  }
+}
+
 function credentials() {
   if (existsSync(CREDENTIALS)) return JSON.parse(readFileSync(CREDENTIALS, 'utf8'))
   mkdirSync(HOME, { recursive: true })
@@ -87,6 +103,9 @@ async function main() {
     port: PG_PORT,
     persistent: true,
     autoRehydrateSymlinks: true,
+    // Кодировка явно UTF-8: initdb на Windows иначе берёт системную (WIN1251), и запросы со строками
+    // вне cp1251 (юникодные пробелы в очистке идентификаторов, значки в тексте) падают с UnicodeEncodeError.
+    initdbFlags: ['--encoding=UTF8', '--locale=C'],
     onLog: () => {},
   })
   if (!fresh) stopLeftoverCluster()
@@ -95,6 +114,7 @@ async function main() {
     await pg.initialise()
   }
   await pg.start()
+  if (!fresh) await warnIfNotUtf8(pg)
   /** Процессы бэкенда; при остановке стенда гасим их до базы, чтобы они не писали в закрытую базу. */
   const children = []
   let stopping = false
