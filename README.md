@@ -28,6 +28,8 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 
 Из `backend/` выполните `uv sync --locked`, `uv run alembic upgrade head`, `uv run python -m app.demo.seed demo --import-fixtures` и `uv run uvicorn app.main:app --port 8000`. В отдельном терминале из `frontend/` выполните `npm ci` и `npm run dev`. Vite перенаправляет запросы к API на порт 8000.
 
+Без Docker и без установленного PostgreSQL: из `frontend/` выполните `npm ci` и `npm run stand`. Скрипт `frontend/scripts/stand.mjs` поднимает портативный PostgreSQL 16 из npm-пакета `embedded-postgres` на `127.0.0.1:5433`, применяет миграции, один раз загружает учебные данные (с `DEMO_MODE=on`, поэтому на экране входа есть «Мастер / Админ») и запускает API с сайтом на `http://localhost:8000`. Данные и пароль базы лежат в `.local/postgres/` (в git не попадают), пароль демо-учёток бэкенд берёт из `.env`. `npm run stand -- --db` поднимает только базу и печатает `TEST_DATABASE_URL` для `uv run pytest`.
+
 ## Каталоги
 
 | Каталог | Назначение |
@@ -134,7 +136,7 @@ CI запускает тесты на PostgreSQL 16, сверяет ORM с ми�
 
 Из каталога `frontend` выполните `npm ci` и `npm run test:e2e`. Нужны Docker Compose и браузер. На Windows по умолчанию используется установленный Edge. На Linux и macOS установите Chromium командой `npx playwright install chromium`. Для системного Chrome задайте `E2E_BROWSER_CHANNEL=chrome`.
 
-Playwright поднимает отдельный Compose-проект на `127.0.0.1:8010`, применяет Alembic к PostgreSQL 16 и загружает учебные CSV в две организации для проверки прав. Пароли создаются на один прогон, вызовы OpenAI отключены. После тестов удаляются контейнеры, сеть и том этого проекта. Другой порт задаётся через `E2E_PORT`. Если код приложения не менялся, `E2E_SKIP_BUILD=1` повторно использует локальный образ `raduga-e2e-backend:local`. При принудительной остановке процесса Playwright может остаться тестовый стек. Его имя печатается в начале прогона. Из корня репозитория удалите именно этот стек командой `docker compose -f compose.yaml -p <имя-из-журнала> down --volumes` с заданным `POSTGRES_PASSWORD`. Для отладки на уже подготовленном тестовом стенде задайте `E2E_REUSE=1`, его порт и `DEMO_PASSWORD`.
+Playwright поднимает отдельный Compose-проект на `127.0.0.1:8010`, применяет Alembic к PostgreSQL 16 и загружает учебные CSV в две организации для проверки прав. Пароли создаются на один прогон, вызовы OpenAI отключены. После тестов удаляются контейнеры, сеть и том этого проекта. Другой порт задаётся через `E2E_PORT`. Если код приложения не менялся, `E2E_SKIP_BUILD=1` повторно использует локальный образ `raduga-e2e-backend:local`. При принудительной остановке процесса Playwright может остаться тестовый стек. Его имя печатается в начале прогона. Из корня репозитория удалите именно этот стек командой `docker compose -f compose.yaml -p <имя-из-журнала> down --volumes` с заданным `POSTGRES_PASSWORD`. Для отладки на уже подготовленном тестовом стенде задайте `E2E_REUSE=1`, его порт и `DEMO_PASSWORD`. На Windows без Docker Desktop, когда Docker установлен внутри WSL, задайте `E2E_DOCKER=wsl`: команды Compose пойдут через `wsl docker`, а на время прогона в WSL держится фоновый процесс, чтобы дистрибутив не выключился вместе с контейнерами.
 
 
 - контрольные числа всех 10 смен против `spec/contracts/expected_metrics.json`;

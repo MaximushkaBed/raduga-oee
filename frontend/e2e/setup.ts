@@ -1,5 +1,5 @@
 /** Изолированный стек e2e. Те же образы, миграции и учебные CSV, что на стенде жюри. */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -28,15 +28,46 @@ export default async function setup(config: FullConfig) {
     DEMO_MODE: 'off',
     COOKIE_SECURE: 'false',
   }
+  // На Windows Docker часто стоит только внутри WSL (без Docker Desktop): E2E_DOCKER=wsl запускает
+  // `wsl docker …`. wsl.exe сам переводит текущую папку в /mnt/<диск>/…, а переменные окружения
+  // передаёт в Linux только перечисленные в WSLENV — поэтому список переменных Compose ниже.
+  const viaWsl = process.env.E2E_DOCKER === 'wsl'
+  const composeVars = [
+    'POSTGRES_PASSWORD',
+    'RADUGA_BACKEND_IMAGE',
+    'RADUGA_API_PORT',
+    'AI_PROVIDER',
+    'AI_MODEL',
+    'AI_EFFORT',
+    'OPENAI_API_KEY',
+    'DEMO_MODE',
+    'DEMO_PASSWORD',
+    'COOKIE_SECURE',
+    'RELEASE',
+  ]
+  const runEnv = viaWsl
+    ? { ...env, WSLENV: [process.env.WSLENV, ...composeVars.map((v) => `${v}/u`)].filter(Boolean).join(':') }
+    : env
   function compose(args: string[], input?: Buffer) {
-    execFileSync('docker', ['compose', '-f', 'compose.yaml', '-p', project, ...args], {
+    const dockerArgs = ['compose', '-f', 'compose.yaml', '-p', project, ...args]
+    execFileSync(viaWsl ? 'wsl' : 'docker', viaWsl ? ['docker', ...dockerArgs] : dockerArgs, {
       cwd: repo,
-      env,
+      env: runEnv,
       input,
       stdio: [input ? 'pipe' : 'ignore', 'inherit', 'inherit'],
     })
   }
-  const cleanup = () => compose(['down', '--volumes'])
+  // WSL выключает дистрибутив примерно через 10 с после завершения последней команды `wsl` — вместе
+  // с Docker и контейнерами стенда, и тесты посреди прогона получают ECONNREFUSED. Держим в WSL
+  // фоновый процесс до конца прогона.
+  const keepAlive = viaWsl ? spawn('wsl', ['sleep', 'infinity'], { stdio: 'ignore', windowsHide: true }) : null
+  const cleanup = () => {
+    try {
+      compose(['down', '--volumes'])
+    } finally {
+      keepAlive?.kill()
+    }
+  }
   try {
     compose(['up', process.env.E2E_SKIP_BUILD === '1' ? '--no-build' : '--build', '-d', '--wait', 'api'])
     compose(['exec', '-T', 'api', 'python', '-m', 'app.demo.seed', 'demo', '--import-fixtures'])
