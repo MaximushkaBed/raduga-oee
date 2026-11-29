@@ -136,7 +136,7 @@ def test_commands_apply_while_runner_ticks_concurrently(as_user):
         stop.set()
         thread.join(10)
     assert statuses == [200] * len(commands) and not errors
-    assert runner._failures == {}
+    assert _run(run["id"]).consecutive_tick_failures == 0
     done = c.post(url, json={"action": "finish"}).json()
     assert done["status"] == "completed" and done["events_delivered"] == done["events_total"]
     assert done["comparison"]["identical"] is True  # итог прежний: 76 %, 1 368 годных, 2 остановки
@@ -175,7 +175,7 @@ def test_parallel_runners_keep_clock_at_wall_speed(as_user):
     elapsed = time.monotonic() - started
     progressed = (_run(run["id"]).virtual_now - before).total_seconds()
     assert 0 < progressed <= 60 * (elapsed + 0.2)  # три исполнителя не ускоряют часы
-    assert all(r._failures == {} for r in runners)
+    assert _run(run["id"]).consecutive_tick_failures == 0
 
 
 def test_simulator_process_entry_point_advances_run(as_user):
@@ -198,3 +198,61 @@ def test_simulator_process_entry_point_advances_run(as_user):
     assert done.returncode == 0, done.stdout + done.stderr
     after = _run(run["id"])
     assert after.virtual_now > before.virtual_now and after.cursor > before.cursor
+
+
+def test_worker_recovery_and_restart_share_failure_streak(as_user, monkeypatch):
+    from app.simulation import runner as workers
+
+    run_id = _start(as_user("sergey"), speed=1)["id"]
+    first = SimulationRunner()
+    monkeypatch.setattr(workers, "MAX_CONSECUTIVE_FAILURES", 3)
+
+    def failed_advance(db, run, target):
+        # Имитация ошибки после первой записи: незавершённый шаг не должен продвинуть часы.
+        run.virtual_now = target
+        db.flush()
+        raise RuntimeError("сбой доставки")
+
+    def fail(worker):
+        with monkeypatch.context() as m:
+            m.setattr(emulator, "advance", failed_advance)
+            assert not worker.tick_run(run_id, _run(run_id).last_wall + timedelta(seconds=1))
+
+    before = _run(run_id)
+    fail(first)
+    fail(first)
+    assert _run(run_id).virtual_now == before.virtual_now
+    assert SimulationRunner().tick_run(run_id, before.last_wall + timedelta(seconds=1))
+    fail(first)
+    assert _run(run_id).status == "running"
+    fail(SimulationRunner())
+    assert _run(run_id).status == "running"
+    fail(SimulationRunner())
+    assert _run(run_id).status == "failed"
+
+
+def test_rejected_stream_event_rolls_back_facts_before_marking_run_failed(as_user, monkeypatch):
+    from sqlalchemy import func
+
+    from app.db.models.sources import RawRecord
+    from app.sources.streaming import StreamError
+
+    run_id = _start(as_user("sergey"), speed=600)["id"]
+    before = _run(run_id)
+    ingest = emulator._ingest
+
+    def reject_after_write(db, run, batch):
+        ingest(db, run, batch)
+        assert db.scalar(select(func.count(RawRecord.id)).where(RawRecord.source_id == run.source_id)) > before.cursor
+        raise StreamError(0, "conflict_existing_key")
+
+    monkeypatch.setattr(emulator, "_ingest", reject_after_write)
+    assert not SimulationRunner().tick_run(run_id, before.last_wall + timedelta(seconds=30))
+    after = _run(run_id)
+    assert after.status == "failed" and after.finished_at is not None
+    assert "conflict_existing_key" in after.error
+    assert (after.cursor, after.virtual_now, after.last_wall) == (before.cursor, before.virtual_now, before.last_wall)
+    with dbmod.session_factory()() as db:
+        assert (
+            db.scalar(select(func.count(RawRecord.id)).where(RawRecord.source_id == after.source_id)) == before.cursor
+        )

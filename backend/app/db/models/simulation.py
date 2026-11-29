@@ -6,6 +6,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    CheckConstraint,
     Float,
     ForeignKey,
     ForeignKeyConstraint,
@@ -70,6 +71,7 @@ class SimulationRun(Base):
 
     __tablename__ = "simulation_runs"
     __table_args__ = (
+        CheckConstraint("consecutive_tick_failures >= 0", name="ck_simulation_runs_tick_failures"),
         # цель ссылки прогноза: прогноз и прогон из одной организации
         UniqueConstraint("organization_id", "id", name="uq_simulation_runs_organization_id_id"),
         # шаблон и версия сценария необязательны (NULL — FK не проверяется), но если заданы — свои
@@ -105,6 +107,7 @@ class SimulationRun(Base):
     virtual_start: Mapped[datetime] = mapped_column(UTCDateTime)
     virtual_end: Mapped[datetime] = mapped_column(UTCDateTime)
     virtual_now: Mapped[datetime] = mapped_column(UTCDateTime)  # граница известного: позже — ещё «не произошло»
+    consecutive_tick_failures: Mapped[int] = mapped_column(Integer, server_default="0")
     cursor: Mapped[int] = mapped_column(Integer, default=0)  # сколько событий из подготовленного списка доставлено
     events_total: Mapped[int] = mapped_column(Integer)
     last_wall: Mapped[datetime | None] = mapped_column(UTCDateTime)  # реальное время прошлого тика движка

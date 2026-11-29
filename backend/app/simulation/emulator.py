@@ -392,6 +392,7 @@ def advance(db: Session, run: SimulationRun, target: datetime) -> int:
         _ingest(db, run, batch[chunk_start:])
     else:
         _ingest(db, run, batch)
+    run.consecutive_tick_failures = 0
     run.cursor = end_idx
     run.virtual_now = max(run.virtual_now, target)
     if run.cursor >= len(evs) and run.virtual_now >= run.virtual_end:
@@ -414,16 +415,17 @@ def tick(db: Session, run: SimulationRun, wall_now: datetime | None = None) -> i
     if wall_now < last:
         return 0
     wall_dt = min((wall_now - last).total_seconds(), MAX_WALL_STEP)
-    run.last_wall = wall_now
+    # Блокировка прогона взята вызывающим до SAVEPOINT. Откат частичной поставки сохраняет её:
+    # итог шага записывается под той же блокировкой, что и исходные часы.
     try:
-        delivered = advance(db, run, run.virtual_now + timedelta(seconds=wall_dt * run.speed))
-    except streaming.StreamError as e:
-        db.rollback()
-        # откат снял блокировку строки: отметка failed тоже пишется под ней, чтобы не разойтись с командой
-        run = lock_run(db, run.id)
+        with db.begin_nested():
+            run.last_wall = wall_now
+            delivered = advance(db, run, run.virtual_now + timedelta(seconds=wall_dt * run.speed))
+    except streaming.StreamError as exc:
         run.status = "failed"
-        run.error = f"Событие отклонено приёмом: {e.code}"
-        delivered = 0
+        run.error = f"Событие отклонено приёмом: {exc.code}"
+        run.finished_at = utcnow()
+        return 0
     return delivered
 
 

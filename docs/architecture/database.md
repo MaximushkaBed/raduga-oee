@@ -1,4 +1,4 @@
-# Физическая схема БД `40c81331c386`
+# Физическая схема БД `1e68b291a57c`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -493,7 +493,9 @@
 | `scenario_version_id` | `character varying(36)` | да | — |
 | `seed` | `integer` | да | — |
 | `start_date` | `character varying(10)` | да | — |
+| `consecutive_tick_failures` | `integer` | нет | 0 |
 
+- `ck_simulation_runs_tick_failures` — `CHECK ((consecutive_tick_failures >= 0))`
 - `fk_simulation_runs_data_sources_scope` — `FOREIGN KEY (organization_id, source_id) REFERENCES data_sources(organization_id, id)`
 - `fk_simulation_runs_scenario_version` — `FOREIGN KEY (scenario_version_id) REFERENCES scenario_versions(id)`
 - `fk_simulation_runs_scenario_versions_scope` — `FOREIGN KEY (organization_id, scenario_version_id) REFERENCES scenario_versions(organization_id, id)`

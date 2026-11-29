@@ -32,7 +32,7 @@ EVENT_FIELDS = {
     "import.rejected": {"batch_id", "error_code"},
     "simulation.created": {"run_id", "kind"},
     "simulation.command": {"run_id", "action", "status"},
-    "simulation.mark_failed_error": {"run_id"},
+    "simulation.transaction_failed": {"run_id"},
     "worker.step_failed": {"component"},
     "assessment.queued": {"assessment_id"},
     "assessment.reused": {"assessment_id"},

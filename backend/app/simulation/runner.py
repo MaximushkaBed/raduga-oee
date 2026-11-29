@@ -26,6 +26,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.db.models.simulation import SimulationRun
 from app.db.session import session_factory
+from app.db.types import utcnow
 from app.observability import configure_logging, log_event
 from app.simulation import emulator
 
@@ -39,9 +40,6 @@ log = logging.getLogger("raduga.simulator")
 class SimulationRunner:
     """Шаги часов для всех идущих прогонов; считает ошибки подряд, чтобы не крутить сломанный прогон вечно."""
 
-    def __init__(self) -> None:
-        self._failures: dict[str, int] = {}  # run_id → число ошибок шага подряд в этом процессе
-
     def step(self, wall_now: datetime | None = None) -> int:
         """Один проход по прогонам в статусе running; вернуть, сколько прогонов продвинуто."""
         with session_factory()() as db:
@@ -54,47 +52,42 @@ class SimulationRunner:
 
     def tick_run(self, run_id: str, wall_now: datetime | None = None) -> bool:
         """Продвинуть один прогон отдельной транзакцией; False — прогон занят, не идёт или шаг не удался."""
-        db = session_factory()()
+        failure = None
         try:
-            run = emulator.lock_run(db, run_id, skip_locked=True)
-            if run is None or run.status != "running":
-                db.rollback()
-                return False
-            emulator.tick(db, run, wall_now)
-            db.commit()
-            self._failures.pop(run_id, None)
-            return True
+            with session_factory().begin() as db:
+                run = emulator.lock_run(db, run_id, skip_locked=True)
+                if run is None or run.status != "running":
+                    return False
+                try:
+                    emulator.tick(db, run, wall_now)
+                except StaleDataError:
+                    # Повторное чтение строки на следующем шаге разрешит конфликт версий.
+                    raise
+                except Exception as exc:  # noqa: BLE001 - изменения шага уже отменены до SAVEPOINT
+                    failure = exc
+                    run.consecutive_tick_failures += 1
+                    if run.consecutive_tick_failures >= MAX_CONSECUTIVE_FAILURES:
+                        run.status = "failed"
+                        run.error = f"Прогон остановлен после повторяющихся ошибок: {type(exc).__name__}"
+                        run.finished_at = utcnow()
         except StaleDataError:
-            # строку изменили в обход блокировки (прежняя версия API) — повтор на следующем шаге
-            db.rollback()
             return False
-        except Exception as exc:  # noqa: BLE001 - сбой одного прогона не останавливает остальные
-            db.rollback()
-            failures = self._failures[run_id] = self._failures.get(run_id, 0) + 1
-            log_event(log, logging.ERROR, "simulation.tick_failed", exc=exc, run_id=run_id, failures=failures)
-            if failures >= MAX_CONSECUTIVE_FAILURES:
-                self._mark_failed(run_id, exc)
+        except Exception as exc:  # noqa: BLE001 - сбой транзакции одного прогона не блокирует остальные
+            log_event(log, logging.ERROR, "simulation.transaction_failed", exc=exc, run_id=run_id)
             return False
-        finally:
-            db.close()
 
-    def _mark_failed(self, run_id: str, exc: Exception) -> None:
-        """Перевести прогон в failed после серии ошибок; в новой сессии и под блокировкой строки."""
-        db = session_factory()()
-        try:
-            run = emulator.lock_run(db, run_id)
-            if run is not None and run.status == "running":
-                run.status = "failed"
-                # текст исключения не пишется: он может содержать SQL с данными (см. observability)
-                run.error = f"Прогон остановлен после повторяющихся ошибок: {type(exc).__name__}"
-                db.commit()
-                log_event(log, logging.ERROR, "simulation.run_failed", run_id=run_id)
-            self._failures.pop(run_id, None)
-        except Exception as mark_exc:  # noqa: BLE001 - прогон останется running, следующий шаг повторит попытку
-            db.rollback()
-            log_event(log, logging.ERROR, "simulation.mark_failed_error", exc=mark_exc, run_id=run_id)
-        finally:
-            db.close()
+        if failure is not None:
+            log_event(
+                log,
+                logging.ERROR,
+                "simulation.tick_failed",
+                exc=failure,
+                run_id=run_id,
+                failures=run.consecutive_tick_failures,
+            )
+        if run.status == "failed":
+            log_event(log, logging.ERROR, "simulation.run_failed", run_id=run_id)
+        return failure is None and run.status != "failed"
 
 
 def serve(stop: threading.Event, runner: SimulationRunner | None = None, period: float = TICK_SECONDS) -> None:

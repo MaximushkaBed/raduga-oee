@@ -8,12 +8,15 @@ from alembic import command
 from alembic.config import Config
 from preflight import counts
 from psycopg import sql
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import BACKEND_DIR
 from app.db import session as db
+from app.db.models.accounts import Organization, User
+from app.db.models.shifts import Shift
 from app.demo.seed import import_fixtures, seed_demo
+from app.simulation.emulator import create_run
 
 
 def fingerprint(conn):
@@ -34,6 +37,24 @@ def expect_rejected(conn, statement, code):
         assert exc.sqlstate == code, exc.sqlstate
     else:
         raise AssertionError("Ограничение должно было отклонить запись")
+
+
+def check_simulation_streak_rollback(cfg, conn):
+    """У прежнего релиза сохраняется прогон целиком, повторное обновление начинает серию с нуля."""
+    with db.session_factory()() as session:
+        org = session.scalar(select(Organization).where(Organization.slug == "raduga-demo"))
+        template = session.scalar(select(Shift).where(Shift.organization_id == org.id, Shift.external_id == "S01"))
+        user = session.scalar(select(User).where(User.username == "sergey"))
+        run = create_run(session, org, template, 1, user.id)
+        run.consecutive_tick_failures = 2
+        session.commit()
+        run_id = run.id
+    snapshot = "SELECT to_jsonb(r) FROM simulation_runs r WHERE id = %s"
+    expected = conn.execute(snapshot, (run_id,)).fetchone()[0]
+    assert expected.pop("consecutive_tick_failures") == 2
+    command.downgrade(cfg, "40c81331c386")
+    assert conn.execute(snapshot, (run_id,)).fetchone() == (expected,)
+    return run_id, expected
 
 
 def check_assessment_queue_rollback(cfg, conn):
@@ -146,7 +167,12 @@ def main():
         command.upgrade(cfg, "head")
         assert conn.execute(archive_query).fetchall() == original_files
         assert conn.execute("SELECT count(*) FROM master_decisions WHERE id='after-upgrade'").fetchone() == (1,)
+        run_id, old_run = check_simulation_streak_rollback(cfg, conn)
         check_assessment_queue_rollback(cfg, conn)
+        command.upgrade(cfg, "head")
+        assert conn.execute("SELECT to_jsonb(r) FROM simulation_runs r WHERE id=%s", (run_id,)).fetchone() == (
+            {**old_run, "consecutive_tick_failures": 0},
+        )
         print("Сохранены исходные байты 14 файлов, 8 081 цикл и решение после обновления.")
 
 
