@@ -187,12 +187,17 @@ describe('ScenarioRunView: прогноз и данные прогона', () =>
     expect(screen.queryByRole('link', { name: /Открыть наблюдения/ })).not.toBeInTheDocument()
   })
 
-  // БАГ: если `forecast-view` не загрузился (сеть, 500), экран молча пишет «Прогноз ещё не выпущен» — то есть
-  // утверждает то, чего не знает. ТЗ: неизвестное не выдаётся за определённое. Нужно показать ошибку загрузки.
-  it.fails('БАГ: ошибка загрузки вида прогноза видна, а не выдаётся за «прогноз ещё не выпущен»', async () => {
-    renderView(reply(paused()), errorReply(500, 'error', 'Сервис прогноза недоступен.'))
+  // ТЗ: неизвестное не выдаётся за определённое — если вид прогноза не загрузился, мы не знаем, выпущен ли прогноз
+  it('ошибка загрузки вида прогноза видна, а не выдаётся за «прогноз ещё не выпущен»; «Повторить» перечитывает', async () => {
+    const { user, fetch } = renderView(reply(paused()), errorReply(500, 'error', 'Сервис прогноза недоступен.'))
     await screen.findByRole('heading', { name: 'Симуляция 21 дн.' })
     expect(await screen.findByText('Сервис прогноза недоступен.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Не удалось загрузить прогноз' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Прогноз ещё не выпущен' })).not.toBeInTheDocument()
+
+    fetch.routes[`GET ${ORG}/runs/run-s/forecast-view`] = reply(makeForecastView({ history_needed: 3, min_history: 3 }))
+    await user.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByRole('heading', { name: 'Прогноз ещё не выпущен' })).toBeInTheDocument()
   })
 })
 

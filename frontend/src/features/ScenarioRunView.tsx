@@ -154,6 +154,17 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
                   </div>
                 </div>
               </>
+            ) : view.error && !v ? (
+              // вид прогноза не загрузился: мы не знаем, выпущен ли прогноз, — не утверждаем «ещё не выпущен»
+              <>
+                <h2 className="dark-title">Не удалось загрузить прогноз</h2>
+                <p className="dark-muted" role="alert">
+                  {view.error.message}
+                </p>
+                <button type="button" className="btn btn-ghost" onClick={() => void reload()}>
+                  Повторить
+                </button>
+              </>
             ) : (
               <>
                 <h2 className="dark-title">
@@ -170,6 +181,12 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             <div className="dark-sub">Годных изделий / смену</div>
             {v && <ForecastChart days={days} view={v} target={spec.baseline.target_good} highlight={cur?.id} />}
             <ForecastLegend />
+            {view.error && v && (
+              // данные есть, но последнее обновление не прошло: показываем, что картина может быть устаревшей
+              <p className="dark-muted small" role="alert">
+                Не удалось обновить прогноз: {view.error.message}
+              </p>
+            )}
             <div className="dark-muted small">
               {cur
                 ? `Прогноз выпущен ${dateTime(cur.issued_at)} по ${cur.n_observations} полным сменам · модель ${cur.model_version}`
