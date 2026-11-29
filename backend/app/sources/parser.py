@@ -89,6 +89,9 @@ class Analysis:
         """Отчёт для экрана preview; commit разрешён только без ошибок и конфликтов."""
         return {
             "parser_version": PARSER_VERSION,
+            # Успешная проверка покрывает и совпавшие строки. Поле сохраняет область для
+            # просмотра отчёта даже у пакета без единой новой записи.
+            "machines": sorted({row.parsed["machine_id"] for row in self.rows}) if not self.errors else None,
             "files": self.files,
             "counts": {k: dict(v) for k, v in self.counts.items()},
             "errors": self.errors,

@@ -1,7 +1,7 @@
 """HTTP-контракты производственных отчётов и подписки на их обновления."""
 
 from datetime import UTC, datetime
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
@@ -88,3 +88,53 @@ class EpisodeList(BaseModel):
 
     data: list[EpisodeOut]
     method: str
+
+
+class ImportedFile(BaseModel):
+    """Ссылка на подтверждённый пакет и тип схемы, определённый по заголовку CSV."""
+
+    batch_id: str
+    schema_type: str
+    filename: str
+    readable_records: int | None
+    status: Literal["committed"] = "committed"
+
+
+class SignalInterval(BaseModel):
+    """Конец открытого интервала ограничен моментом последнего известного факта."""
+
+    start: AwareDatetime
+    end: AwareDatetime
+    open: bool
+
+
+class SignalWarning(BaseModel):
+    """Потеря связи и основание для перехода к карточке смены."""
+
+    shift_id: str
+    shift: str
+    machine: str
+    no_signal_seconds: float
+    coverage: float | None
+    quality_scope: str | None
+    intervals: list[SignalInterval]
+
+
+class SourceProduction(BaseModel):
+    """Сводка по сменам станков из производственной области пользователя."""
+
+    shift_count: int
+    machine_count: int
+    signal_warnings: list[SignalWarning]
+
+
+class SourceDetail(BaseModel):
+    """Метаданные источника и разрешённые сведения о строках CSV и работе станков."""
+
+    slug: str
+    title: str
+    kind: str
+    files: list[ImportedFile]
+    duplicate_records: int | None
+    records_by_schema: dict[str, int] | None
+    production: SourceProduction | None

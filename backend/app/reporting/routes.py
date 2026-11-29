@@ -19,13 +19,22 @@ from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
 from app.reporting import overview as shift_overview
 from app.reporting import shift_analysis
-from app.reporting.schemas import CyclePage, CyclePageQuery, EpisodeList, StreamTarget, TimeWindow
+from app.reporting.schemas import CyclePage, CyclePageQuery, EpisodeList, SourceDetail, StreamTarget, TimeWindow
+from app.reporting.source_detail import source_detail
 from app.reporting.subscriptions import Snapshot, read_snapshot
 from app.shifts import queries as shift_queries
 from app.sources import queries as source_queries
 
 router = APIRouter(prefix=API_PREFIX)
 REVISION_CHECK_SECONDS = 2
+
+
+@router.get("/organizations/{org_slug}/sources/{source}", response_model=SourceDetail)
+def source_card(source: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Карточка источника. Состав загрузки, число доступных строк и интервалы без связи."""
+    if not ctx.can_any("sources.metadata.read"):
+        raise forbidden("Нет доступа к источникам.")
+    return source_detail(db, ctx, source_queries.get_source(db, ctx, source))
 
 
 @router.get("/organizations/{org_slug}/shifts")

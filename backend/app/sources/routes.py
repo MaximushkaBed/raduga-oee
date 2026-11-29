@@ -9,18 +9,18 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context, refresh_org_context
-from app.core import errors, timezone
+from app.core import errors
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
-from app.db.models.sources import DataSource, ImportBatch, RawRecord
+from app.db.models.sources import DataSource, RawRecord
 from app.db.session import get_db
 from app.observability import log_event
-from app.sources import ingestion
+from app.sources import catalog, ingestion
 from app.sources import queries as source_queries
 
 log = logging.getLogger(__name__)
@@ -38,35 +38,15 @@ def sources(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db
         raise forbidden("Нет доступа к источникам.")
     out = []
     for src in db.scalars(select(DataSource).where(DataSource.organization_id == ctx.org.id)):
-        batches = db.scalars(
-            select(ImportBatch).where(ImportBatch.source_id == src.id).order_by(ImportBatch.created_at.desc())
-        ).all()
         out.append(
             {
                 "slug": src.slug,
                 "title": src.title,
                 "kind": src.kind,
-                "batches": [
-                    {
-                        "id": batch.id,
-                        "status": batch.status,
-                        "created_at": timezone.iso(batch.created_at),
-                        "committed_at": timezone.iso(batch.committed_at),
-                        "files": [file["filename"] for file in batch.report.get("files", [])],
-                        "new_records": batch.report.get("new_records"),
-                    }
-                    for batch in batches
-                ],
+                "batches": catalog.batch_summaries(db, ctx, src),
             }
         )
     return {"data": out}
-
-
-def _payload_identifier(field: str):
-    """При поиске используем очищенный идентификатор, в ответе сохраняем исходную ячейку."""
-    # btrim без второго аргумента удаляет только пробел; CSV-парсер использует str.strip().
-    whitespace = "\t\n\v\f\r \x1c\x1d\x1e\x1f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-    return func.btrim(RawRecord.payload[field].as_string(), whitespace)
 
 
 @router.get("/organizations/{org_slug}/sources/{source}/records")
@@ -76,6 +56,7 @@ def raw_records(
     limit: Annotated[int, Query(ge=1, le=RAW_RECORDS_LIMIT)] = RAW_RECORDS_LIMIT,
     cursor: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
     batch_id: str | None = None,
+    filename: str | None = None,
     record_key: str | None = None,
     record_id: str | None = None,
     shift: str | None = None,
@@ -90,13 +71,15 @@ def raw_records(
     if record_key:
         query = query.where(RawRecord.record_key == record_key)
     # Область и фильтры применяем до ограничения страницы, иначе чужие записи вытесняют доступные.
-    query = query.where(_payload_identifier("machine_id").in_(ctx.machines_with("sources.raw.read")))
+    query = query.where(source_queries.payload_identifier("machine_id").in_(ctx.machines_with("sources.raw.read")))
     if shift:
-        query = query.where(_payload_identifier("shift_id") == shift.strip())
+        query = query.where(source_queries.payload_identifier("shift_id") == shift.strip())
     if record_id:
-        query = query.where(_payload_identifier("record_id") == record_id.strip())
+        query = query.where(source_queries.payload_identifier("record_id") == record_id.strip())
     if batch_id is not None:
         query = query.where(RawRecord.batch_id == batch_id)
+    if filename is not None:
+        query = query.where(RawRecord.filename == filename)
     if cursor is not None:
         # Номера строк в разных CSV повторяются. Курсор обозначает последнюю видимую строку
         # в порядке (номер, id). После отзыва прав эта граница тоже становится недоступна.
