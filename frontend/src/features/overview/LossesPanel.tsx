@@ -32,6 +32,9 @@ export function LossesPanel({ losses }: { losses: Losses | null }) {
   return (
     <div className="losses">
       <h3>Структура потерь</h3>
+      {/* metrics.losses (metrics.py::compute), база — теоретический максимум planned_seconds / t_изд (shifts):
+          остановки = STOP / t_изд (state_observations), замедления = RUN / t_изд − produced, брак = rejected
+          (quality_summaries); это другая база, чем недовыпуск к заданию */}
       <div className="muted small">К максимуму {int(losses.max_units)} шт</div>
       <LossBar l={losses} />
       <dl>

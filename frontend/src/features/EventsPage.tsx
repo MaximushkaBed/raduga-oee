@@ -147,6 +147,9 @@ export function EventsPage() {
         </div>
         {mt && (
           <div className="head-kpis">
+            {/* metrics.stop_seconds — длительность STOP из state_observations в плановом окне смены (shifts);
+                решение мастера переносит минуты между причинами, но общий простой и OEE не меняет (ADR-0006).
+                metrics.oee — как на экране 01 (metrics.py::compute) */}
             <div>
               <span>Простой</span>
               <b>{minutes(mt.stop_seconds)}</b>
