@@ -6,12 +6,18 @@ import { int, minutes, pct, STATE_TITLES } from '../../shared/format'
 import type { LiveMetrics, RunInfo, ScenarioSpec } from '../../shared/types'
 import { SHIFT_SECONDS } from './constants'
 
-/** Подписи статусов прогона. */
-export const RUN_STATUS: Record<string, string> = {
+/** Подписи статусов прогона: воспроизведение одной смены (живой эмулятор) и список прогонов. */
+export const RUN_STATUS: Record<RunInfo['status'], string> = {
   running: 'Идёт',
   paused: 'Пауза',
   completed: 'Смена завершена',
   failed: 'Ошибка',
+}
+
+/** Прогон по сценарию идёт несколько дней (экраны 06 и 07): завершается сценарий, а не одна смена. */
+export const SCENARIO_RUN_STATUS: Record<RunInfo['status'], string> = {
+  ...RUN_STATUS,
+  completed: 'Сценарий завершён',
 }
 
 /** Сколько реального времени займёт смена при выбранной скорости. */

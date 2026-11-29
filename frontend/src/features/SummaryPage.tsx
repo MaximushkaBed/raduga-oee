@@ -15,7 +15,7 @@ import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { useAsync } from '../shared/useAsync'
-import { Empty, ErrorBox, Loading } from './common'
+import { Empty, PageState } from './common'
 import { AttentionAside } from './summary/AttentionAside'
 import { withDay } from './summary/compare'
 import { Comparison } from './summary/Comparison'
@@ -40,18 +40,7 @@ export function SummaryPage() {
   // новый день — новые смены, поэтому выбор для сравнения сбрасываем
   const setDay = (day: string) => setSearch(withDay(search, day), { replace: true })
 
-  if (error)
-    return (
-      <Shell crumbs={['Обзор']}>
-        <ErrorBox error={error} />
-      </Shell>
-    )
-  if (!o)
-    return (
-      <Shell crumbs={['Обзор']}>
-        <Loading />
-      </Shell>
-    )
+  if (error || !o) return <PageState crumbs={['Обзор']} error={error} />
   if (!o.context.date)
     return (
       <Shell crumbs={['Обзор']}>

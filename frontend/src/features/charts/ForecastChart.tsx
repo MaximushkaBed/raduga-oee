@@ -5,8 +5,8 @@
  * и равный шаг читается проще. Будущие дни показаны только подписями оси — значений там нет:
  * на виртуальный момент прогона эти смены ещё не наступили.
  */
-import { int } from '../shared/format'
-import type { ForecastInfo, ForecastView } from '../shared/types'
+import { int } from '../../shared/format'
+import type { ForecastInfo, ForecastView } from '../../shared/types'
 
 const W = 860
 const H = 300

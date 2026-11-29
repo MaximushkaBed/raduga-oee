@@ -1,5 +1,5 @@
 /*
- * Экраны 06 и 07 — симуляция и прогноз (ScenarioRunView, ForecastPage): шапка и тёмная панель итогов.
+ * Экраны 06 и 07 — симуляция и прогноз (emulator/ScenarioRunView, ForecastPage; общая шапка — emulator/RunHead): шапка и тёмная панель итогов.
  */
 .run-head {
   display: flex;

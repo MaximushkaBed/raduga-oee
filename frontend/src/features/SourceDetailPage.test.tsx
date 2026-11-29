@@ -10,7 +10,6 @@ import { renderApp } from '../test/render-app'
 import { errorReply, makeCaps, reply, type MockRoutes } from '../test/test-utils'
 import {
   duplicatesText,
-  filesWord,
   groupFiles,
   qualityScopeText,
   type ImportedFile,
@@ -88,10 +87,9 @@ describe('sourceFiles', () => {
     expect(duplicatesText(null)).toBeNull()
     expect(duplicatesText(734)).toBe('Повторные записи: 734 (не добавлены второй раз)')
   })
-  it('qualityScopeText и filesWord', () => {
+  it('qualityScopeText', () => {
     expect(qualityScopeText('whole_shift')).toBeNull()
     expect(qualityScopeText('observed_cycles_only')).toMatch(/только по зарегистрированным циклам/)
-    expect([1, 2, 5, 11, 21, 22].map(filesWord)).toEqual(['файл', 'файла', 'файлов', 'файлов', 'файл', 'файла'])
   })
 })
 

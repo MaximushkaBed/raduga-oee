@@ -110,7 +110,7 @@ describe('ForecastPage: выпущенный прогноз и его прове
     expect(tableRow('D15').slice(4)).toEqual(['—', '—', ' Отложен: данные неполные'])
     // отложенная проверка — не проверка и не ожидание
     expect(screen.getByText('0 проверено')).toBeInTheDocument()
-    expect(screen.getByText('1 ожидают')).toBeInTheDocument()
+    expect(screen.getByText('1 ожидает')).toBeInTheDocument()
   })
 
   it('основание прогноза и исключённые неполные смены; один результат не выдаётся за точность модели', async () => {
@@ -156,7 +156,7 @@ describe('ForecastPage: выпущенный прогноз и его прове
 
   it.each([
     ['running', 'Идёт'],
-    ['completed', 'Завершён'],
+    ['completed', 'Сценарий завершён'],
     ['failed', 'Ошибка'],
   ] as const)('статус прогона %s — «%s»', async (status, text) => {
     renderForecast(fc15, [fc15], makeScenarioRun({ status }, { day_now: 15 }))

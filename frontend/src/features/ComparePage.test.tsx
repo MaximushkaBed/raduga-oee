@@ -101,7 +101,7 @@ describe('ComparePage: данные расчёта', () => {
 
   it('отрицательный прирост — без знака «+»', async () => {
     renderCompare(reply(makeComparison({ delta_good: -12 })))
-    expect(await screen.findByText('-12 годных изделия')).toBeInTheDocument()
+    expect(await screen.findByText('-12 годных изделий')).toBeInTheDocument()
   })
 
   it('источник не из списка организации — показывается его slug', async () => {
@@ -154,7 +154,7 @@ describe('ComparePage: изменение условия', () => {
     await user.click(await screen.findByRole('button', { name: '✎ Изменить условия' }))
     await user.selectOptions(screen.getByRole('combobox', { name: 'Целевой цикл' }), '35')
 
-    expect(await screen.findByText('+70 годных изделия')).toBeInTheDocument()
+    expect(await screen.findByText('+70 годных изделий')).toBeInTheDocument()
     expect(cmpRow('Годные изделия')).toEqual(['Годные изделия', '1 368', '1 438'])
     expect(screen.getByRole('combobox', { name: 'Целевой цикл' })).toHaveValue('35')
     // выбор переживает перезагрузку и «назад»: он в адресе, остальные параметры сохранены

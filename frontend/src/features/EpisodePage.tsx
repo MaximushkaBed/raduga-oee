@@ -21,7 +21,7 @@ import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { IconBack } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
-import { ErrorBox, Loading } from './common'
+import { PageState } from './common'
 import { parseWindow, windowParam, type WindowKey } from './episode/cycleWindow'
 import { EpisodeCyclesPanel } from './episode/EpisodeCyclesPanel'
 import { EpisodeHeader } from './episode/EpisodeHeader'
@@ -65,18 +65,7 @@ export function EpisodePage() {
     'Циклы',
   ]
 
-  if (error)
-    return (
-      <Shell crumbs={crumbs}>
-        <ErrorBox error={error} />
-      </Shell>
-    )
-  if (!d)
-    return (
-      <Shell crumbs={crumbs}>
-        <Loading />
-      </Shell>
-    )
+  if (error || !d) return <PageState crumbs={crumbs} error={error} />
 
   return (
     <Shell crumbs={crumbs}>

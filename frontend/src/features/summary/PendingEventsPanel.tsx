@@ -2,7 +2,7 @@
 import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
 import { IconArrow } from '../../shared/icons'
-import { plural } from './plural'
+import { plural } from '../../shared/plural'
 import type { Summary } from './types'
 
 /**

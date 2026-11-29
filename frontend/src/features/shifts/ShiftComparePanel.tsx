@@ -7,7 +7,7 @@ import { api, orgUrl } from '../../shared/api'
 import type { Analysis } from '../../shared/types'
 import { useAsync } from '../../shared/useAsync'
 import { ErrorBox, Loading } from '../common'
-import { CompareTable } from '../summary/CompareTable'
+import { CompareTable } from '../compare/CompareTable'
 
 export function ShiftComparePanel({
   org,

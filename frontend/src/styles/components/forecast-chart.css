@@ -1,5 +1,5 @@
 /*
- * График прогноза на тёмной панели и его легенда (features/ForecastChart.tsx).
+ * График прогноза на тёмной панели и его легенда (features/charts/ForecastChart.tsx).
  * Цвета тёмной панели заданы прямо здесь и в screens/scenario-run.css: в tokens.css для них токенов нет.
  */
 .fchart {

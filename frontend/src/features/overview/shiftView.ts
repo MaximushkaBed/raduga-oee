@@ -6,6 +6,7 @@
 import { qs } from '../../shared/api'
 import { CATEGORY_TITLES, int, minutes, pct } from '../../shared/format'
 import type { Metrics } from '../../shared/types'
+import { plural } from '../../shared/plural'
 
 export type Tab = 'cycles' | 'states' | 'output'
 
@@ -76,7 +77,7 @@ export const rejectShareText = (rejected: number | null, produced: number | null
  */
 export const episodeSitesPhrase = (n: number): string => {
   if (n === 4) return 'четырёх участках'
-  return `${n} участк${n % 10 === 1 && n % 100 !== 11 ? 'е' : 'ах'}`
+  return `${n} ${plural(n, 'участке', 'участках', 'участках')}`
 }
 
 /**

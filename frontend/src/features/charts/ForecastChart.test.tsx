@@ -5,8 +5,8 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ForecastChart, ForecastLegend } from './ForecastChart'
-import { makeForecast, makeForecastView, observation, scheduleDays } from '../test/fixtures'
-import type { ForecastView } from '../shared/types'
+import { makeForecast, makeForecastView, observation, scheduleDays } from '../../test/fixtures'
+import type { ForecastView } from '../../shared/types'
 
 const days = scheduleDays(21)
 

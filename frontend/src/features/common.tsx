@@ -1,4 +1,6 @@
 /** Общие состояния экранов: загрузка, ошибка, пусто. */
+import type { ReactNode } from 'react'
+import { Shell } from '../app/Shell'
 import type { ApiError } from '../shared/api'
 
 /** Индикатор загрузки; `role="status"` — чтобы экранный чтец его объявил. */
@@ -42,4 +44,20 @@ export function Empty({ title, text }: { title: string; text: string }) {
       <p className="muted">{text}</p>
     </div>
   )
+}
+
+/**
+ * Экран целиком в ошибке или в загрузке — с теми же крошками, что и у готового экрана.
+ * `onRetry` передают только там, где повтор имеет смысл (кнопка «Повторить» в ErrorBox).
+ */
+export function PageState({
+  crumbs,
+  error,
+  onRetry,
+}: {
+  crumbs: ReactNode[]
+  error: ApiError | null
+  onRetry?: () => void
+}) {
+  return <Shell crumbs={crumbs}>{error ? <ErrorBox error={error} onRetry={onRetry} /> : <Loading />}</Shell>
 }

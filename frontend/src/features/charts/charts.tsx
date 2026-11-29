@@ -9,8 +9,8 @@
  * контейнера. Время по оси X — миллисекунды эпохи, подписи — местное время Алматы (`shared/format`).
  */
 import { useId, useMemo } from 'react'
-import type { Analysis, Episode, StateRow } from '../shared/types'
-import { int, ms, range, STATE_TITLES, time, timeSec } from '../shared/format'
+import type { Analysis, Episode, StateRow } from '../../shared/types'
+import { int, ms, range, STATE_TITLES, time, timeSec } from '../../shared/format'
 
 /** Ширина viewBox всех графиков смены; высота у каждого своя. */
 const W = 820

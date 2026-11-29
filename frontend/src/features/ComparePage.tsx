@@ -13,9 +13,10 @@ import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { int, minutes, pct } from '../shared/format'
+import { plural } from '../shared/plural'
 import { IconArrow, IconBack } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
-import { ErrorBox, Loading } from './common'
+import { PageState } from './common'
 
 /** Ответ сравнения: исходные (`original`) и расчётные (`scenario`) показатели, что сохранено (`kept`). */
 interface Cmp {
@@ -51,18 +52,7 @@ export function ComparePage() {
   )
   const [edit, setEdit] = useState(false)
 
-  if (error)
-    return (
-      <Shell crumbs={['Сценарии', 'Без замедлений']}>
-        <ErrorBox error={error} />
-      </Shell>
-    )
-  if (!c)
-    return (
-      <Shell crumbs={['Сценарии', 'Без замедлений']}>
-        <Loading />
-      </Shell>
-    )
+  if (error || !c) return <PageState crumbs={['Сценарии', 'Без замедлений']} error={error} />
 
   const back = `/shifts/${c.shift.id}${qs({ source })}`
   // варианты целевого цикла: от идеального до фактического медленного с шагом 1 с;
@@ -155,7 +145,8 @@ export function ComparePage() {
             <div>
               <b>
                 {c.delta_good >= 0 ? '+' : ''}
-                {int(c.delta_good)} годных изделия
+                {int(c.delta_good)}{' '}
+                {plural(Math.round(c.delta_good), 'годное изделие', 'годных изделия', 'годных изделий')}
               </b>
               <span>При неизменных остановках и доле брака</span>
             </div>

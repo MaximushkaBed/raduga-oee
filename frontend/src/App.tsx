@@ -1,13 +1,20 @@
 /**
- * Маршруты приложения. Номера экранов — по `spec/docs/screens_and_copy.md`:
- * `/overview` — 16 сводка руководителя, `/shifts/:id` — 01 обзор смены, `/shifts/:id/cycles` — 04 замедление,
- * `/events/:id` — 03 разбор остановки, `/scenarios/new` — 05, `/scenarios/runs/:id` — эмулятор / 06 симуляция,
- * `/forecasts/:id` — 07 прогноз, `/sources/:slug` — 08 источник, `/scenarios/compare` — 11 «что, если», `/settings/members` — 17 участники.
+ * Маршруты приложения. Номера экранов — по `spec/docs/screens_and_copy.md`.
  *
- * Все разделы, кроме входа и приглашения, требуют сессии. Видимость разделов в меню — по `/capabilities`,
- * но доступ к данным всё равно решает сервер (ADR-0007).
+ * - Без сессии: `/login` — вход, `/invite/:token` — приглашение.
+ * - Смены: `/overview` — 16 сводка руководителя, `/shifts` — 02 смены, `/shifts/:id` — 01 обзор смены,
+ *   `/shifts/:id/cycles` — 04 замедление.
+ * - События: `/events` — первое событие очереди, `/events/:id` — 03 разбор остановки.
+ * - Сценарии: `/scenarios` — список и прогоны, `/scenarios/new` — 05 новый сценарий,
+ *   `/scenarios/runs/:id` — живой эмулятор или 06 симуляция, `/scenarios/compare` — 11 «что, если».
+ * - Прогноз: `/forecasts` — список, `/forecasts/:id` — 07 прогноз.
+ * - Данные: `/sources` — источники и импорт CSV, `/sources/:slug` — 08 источник.
+ * - Настройки: `/settings/members` — 17 участники и доступ.
+ *
+ * Все разделы, кроме входа и приглашения, требуют сессии (один layout-маршрут с `RequireAuth`).
+ * Видимость разделов в меню — по `/capabilities`, но доступ к данным всё равно решает сервер (ADR-0007).
  */
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useSession } from './app/session'
 import { startPath } from './app/landing'
@@ -17,7 +24,8 @@ import { SummaryPage } from './features/SummaryPage'
 import { MembersPage } from './features/MembersPage'
 import { InvitePage } from './features/InvitePage'
 import { ScenarioNewPage } from './features/ScenarioNewPage'
-import { ForecastPage, ForecastsPage } from './features/ForecastPage'
+import { ForecastPage } from './features/ForecastPage'
+import { ForecastsPage } from './features/ForecastsPage'
 import { ComparePage } from './features/ComparePage'
 import { EventsIndex, EventsPage } from './features/EventsPage'
 import { ShiftsPage } from './features/ShiftsPage'
@@ -61,144 +69,39 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route path="/settings" element={<Navigate to="/settings/members" replace />} />
+      {/* один охранник на все разделы с сессией; страницы рендерятся в его Outlet */}
       <Route
-        path="/settings/members"
         element={
           <RequireAuth>
-            <MembersPage />
+            <Outlet />
           </RequireAuth>
         }
-      />
-      <Route
-        path="/"
-        element={
-          <RequireAuth>
-            <Landing />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/overview"
-        element={
-          <RequireAuth>
-            <SummaryPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/shifts"
-        element={
-          <RequireAuth>
-            <ShiftsPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/shifts/:shiftId"
-        element={
-          <RequireAuth>
-            <OverviewPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/shifts/:shiftId/cycles"
-        element={
-          <RequireAuth>
-            <EpisodePage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/events"
-        element={
-          <RequireAuth>
-            <EventsIndex />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/events/:eventId"
-        element={
-          <RequireAuth>
-            <EventsPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/scenarios"
-        element={
-          <RequireAuth>
-            <ScenariosPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/scenarios/new"
-        element={
-          <RequireAuth>
-            <ScenarioNewPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/scenarios/compare"
-        element={
-          <RequireAuth>
-            <ComparePage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/forecasts"
-        element={
-          <RequireAuth>
-            <ForecastsPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/forecasts/:forecastId"
-        element={
-          <RequireAuth>
-            <ForecastPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/scenarios/runs/:runId"
-        element={
-          <RequireAuth>
-            <RunPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/sources"
-        element={
-          <RequireAuth>
-            <SourcesPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="/sources/:sourceSlug"
-        element={
-          <RequireAuth>
-            <SourceDetailPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        path="*"
-        element={
-          <RequireAuth>
+      >
+        <Route path="/settings/members" element={<MembersPage />} />
+        <Route path="/" element={<Landing />} />
+        <Route path="/overview" element={<SummaryPage />} />
+        <Route path="/shifts" element={<ShiftsPage />} />
+        <Route path="/shifts/:shiftId" element={<OverviewPage />} />
+        <Route path="/shifts/:shiftId/cycles" element={<EpisodePage />} />
+        <Route path="/events" element={<EventsIndex />} />
+        <Route path="/events/:eventId" element={<EventsPage />} />
+        <Route path="/scenarios" element={<ScenariosPage />} />
+        <Route path="/scenarios/new" element={<ScenarioNewPage />} />
+        <Route path="/scenarios/compare" element={<ComparePage />} />
+        <Route path="/forecasts" element={<ForecastsPage />} />
+        <Route path="/forecasts/:forecastId" element={<ForecastPage />} />
+        <Route path="/scenarios/runs/:runId" element={<RunPage />} />
+        <Route path="/sources" element={<SourcesPage />} />
+        <Route path="/sources/:sourceSlug" element={<SourceDetailPage />} />
+        <Route
+          path="*"
+          element={
             <Shell crumbs={[]}>
               <Empty title="Страница не найдена" text="Проверьте адрес или вернитесь к обзору." />
             </Shell>
-          </RequireAuth>
-        }
-      />
+          }
+        />
+      </Route>
     </Routes>
   )
 }

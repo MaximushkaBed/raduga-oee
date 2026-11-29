@@ -7,7 +7,7 @@
  * `downtime_machine_seconds` — сумма `stop_seconds` (STOP из state_observations) по всем сменам дня.
  */
 import { minutes } from '../../shared/format'
-import { plural } from './plural'
+import { plural } from '../../shared/plural'
 import type { Totals } from './types'
 
 export function SummaryKpis({ t }: { t: Totals }) {

@@ -7,12 +7,12 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { renderApp } from '../test/render-app'
-import { errorReply, makeCaps, reply, type MockHandler, type MockReply } from '../test/test-utils'
-import { at, makeForecastView, observation } from '../test/fixtures'
-import { forecastFor } from '../test/data/forecast'
-import { makeScenarioRun } from '../test/data/scenarios'
-import type { ForecastView, RunInfo, ScenarioInfo } from '../shared/types'
+import { renderApp } from '../../test/render-app'
+import { errorReply, makeCaps, reply, type MockHandler, type MockReply } from '../../test/test-utils'
+import { at, makeForecastView, observation } from '../../test/fixtures'
+import { forecastFor } from '../../test/data/forecast'
+import { makeScenarioRun } from '../../test/data/scenarios'
+import type { ForecastView, RunInfo, ScenarioInfo } from '../../shared/types'
 
 const ORG = '/api/v1/organizations/demo'
 const POLL_MS = 800

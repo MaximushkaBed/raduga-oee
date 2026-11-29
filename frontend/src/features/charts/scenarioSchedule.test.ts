@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { scheduleDays } from './scenarioSchedule'
-import { makeScenarioRun } from '../test/data/scenarios'
+import { makeScenarioRun } from '../../test/data/scenarios'
 
 const run = (start_date: string, days_total: number) => makeScenarioRun({}, { start_date, days_total })
 

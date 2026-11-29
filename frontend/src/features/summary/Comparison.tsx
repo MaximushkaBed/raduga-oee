@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { api, ApiError, orgUrl } from '../../shared/api'
 import type { Analysis } from '../../shared/types'
 import { canCompare, defaultComparePair, withComparePair } from './compare'
-import { CompareTable } from './CompareTable'
+import { CompareTable } from '../compare/CompareTable'
 import { ShiftSelect } from './ShiftSelect'
 import type { Summary } from './types'
 

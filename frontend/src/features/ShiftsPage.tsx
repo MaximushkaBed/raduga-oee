@@ -14,20 +14,12 @@ import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { date, int, minutes, pct } from '../shared/format'
+import { plural } from '../shared/plural'
 import type { ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
 import { ShiftComparePanel } from './shifts/ShiftComparePanel'
 import { COMPARE_MAX, parseSelection, toggleSelection, withSelection } from './shifts/selection'
-
-/** Форма слова после числа по правилам русского языка: 1 станок, 2 станка, 5 станков, 11 станков, 21 станок. */
-function plural(n: number, one: string, few: string, many: string) {
-  const d10 = n % 10
-  const d100 = n % 100
-  if (d10 === 1 && d100 !== 11) return one
-  if (d10 >= 2 && d10 <= 4 && (d100 < 12 || d100 > 14)) return few
-  return many
-}
 
 /** Таблица смен источника; строка ведёт на обзор смены (экран 01) с тем же источником. */
 export function ShiftsPage() {

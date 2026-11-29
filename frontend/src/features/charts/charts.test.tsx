@@ -16,7 +16,7 @@ import {
   SHIFT_END,
   SHIFT_START,
   state,
-} from '../test/fixtures'
+} from '../../test/fixtures'
 
 type Point = [number, number]
 

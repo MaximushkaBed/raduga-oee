@@ -1,5 +1,5 @@
 /** Расписание 21-дневного сценария для оси графиков прогона (экраны 06, 07). Без JSX — проверяется юнит-тестами. */
-import type { RunInfo } from '../shared/types'
+import type { RunInfo } from '../../shared/types'
 import type { ChartDay } from './ForecastChart'
 
 const DAY_MS = 86_400_000

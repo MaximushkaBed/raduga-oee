@@ -20,14 +20,14 @@ import { api, orgUrl, qs } from '../shared/api'
 import type { Analysis, RunInfo, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
-import { ErrorBox, Loading } from './common'
+import { PageState } from './common'
 import { TEMPLATE_SOURCE } from './emulator/constants'
 import { EmulatorLauncher } from './emulator/EmulatorLauncher'
 import { ReplayRunView } from './emulator/ReplayRunView'
 import { RunsTable } from './emulator/RunsTable'
 import { ScenarioList } from './emulator/ScenarioList'
 import { useRunCommands } from './emulator/useRunCommands'
-import { ScenarioRunView } from './ScenarioRunView'
+import { ScenarioRunView } from './emulator/ScenarioRunView'
 
 /** Опрос живого прогона: при ×600 и выше события идут потоком, график должен успевать за ними. */
 const RUN_POLL_MS = 800
@@ -77,20 +77,17 @@ export function RunPage() {
   useLiveUpdates(org, { run_id: runId! }, live, RUN_POLL_MS, () =>
     Promise.all([run.reload(true), analysis.reload(true)]),
   )
-  const { busy, err, cmd, restart } = useRunCommands(org!, runId, run.data, run.setData, () => analysis.reload(true))
+  const tpl = run.data?.template
+  const { busy, err, cmd, restart } = useRunCommands(
+    org!,
+    runId,
+    run.setData,
+    // тот же шаблон и скорость; у прогона по сценарию свой перезапуск — в ScenarioRunView
+    tpl ? { path: '/runs', body: { template_shift_id: tpl.shift_id, speed: run.data!.speed } } : null,
+    () => analysis.reload(true),
+  )
 
-  if (run.error)
-    return (
-      <Shell crumbs={['Сценарии']}>
-        <ErrorBox error={run.error} />
-      </Shell>
-    )
-  if (!run.data)
-    return (
-      <Shell crumbs={['Сценарии']}>
-        <Loading />
-      </Shell>
-    )
+  if (run.error || !run.data) return <PageState crumbs={['Сценарии']} error={run.error} />
   const r = run.data
   if (r.kind === 'scenario') return <ScenarioRunView r={r} org={org!} setRun={run.setData} />
   return (

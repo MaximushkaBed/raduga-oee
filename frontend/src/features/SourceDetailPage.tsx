@@ -17,12 +17,12 @@ import { useSession } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { date, int, minutes, pct, range } from '../shared/format'
 import { IconBack } from '../shared/icons'
+import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
-import { ErrorBox, Loading } from './common'
+import { PageState } from './common'
 import { RawRecordsPanel } from './source/RawRecordsPanel'
 import {
   duplicatesText,
-  filesWord,
   groupFiles,
   kindTitle,
   qualityScopeText,
@@ -67,18 +67,8 @@ export function SourceDetailPage() {
     </Link>,
     sourceSlug ?? '',
   ]
-  if (card.error)
-    return (
-      <Shell crumbs={crumbs}>
-        <ErrorBox error={card.error} onRetry={() => void card.reload()} />
-      </Shell>
-    )
-  if (!card.data)
-    return (
-      <Shell crumbs={crumbs}>
-        <Loading />
-      </Shell>
-    )
+  if (card.error || !card.data)
+    return <PageState crumbs={crumbs} error={card.error} onRetry={() => void card.reload()} />
 
   const src = card.data
   const groups = groupFiles(src.files)
@@ -161,7 +151,7 @@ export function SourceDetailPage() {
                     {g.schema && <code className="muted"> {g.schema}</code>}
                     <span className="muted small">
                       {' '}
-                      · {g.files.length} {filesWord(g.files.length)}
+                      · {g.files.length} {plural(g.files.length, 'файл', 'файла', 'файлов')}
                       {records != null && ` · записей ${int(records)}`}
                     </span>
                   </summary>

@@ -2,11 +2,11 @@
  * Выбор станка и даты в шапке экрана 01. Загружает `GET /shifts?source=…` и переходит на
  * существующую смену, а не собирает адрес из выбранных значений.
  */
-import { api, orgUrl, qs } from '../shared/api'
-import { date } from '../shared/format'
-import type { Analysis, ShiftSummary } from '../shared/types'
-import { useAsync } from '../shared/useAsync'
-import { useSession } from '../app/session'
+import { api, orgUrl, qs } from '../../shared/api'
+import { date } from '../../shared/format'
+import type { Analysis, ShiftSummary } from '../../shared/types'
+import { useAsync } from '../../shared/useAsync'
+import { useSession } from '../../app/session'
 
 /**
  * Выбор станка и даты выбирает существующую доступную смену; источник не переключается молча —

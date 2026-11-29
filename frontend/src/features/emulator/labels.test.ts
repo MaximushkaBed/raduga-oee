@@ -12,6 +12,7 @@ import {
   machineStateLabel,
   RUN_STATUS,
   runTemplateTitle,
+  SCENARIO_RUN_STATUS,
   scenarioConditions,
   speedHint,
 } from './labels'
@@ -78,6 +79,10 @@ describe('isRunFinished', () => {
 
   it('у каждого статуса есть подпись; ошибка не выдаётся за завершение', () => {
     expect(RUN_STATUS).toEqual({ running: 'Идёт', paused: 'Пауза', completed: 'Смена завершена', failed: 'Ошибка' })
+  })
+
+  it('у прогона по сценарию завершается сценарий, остальные подписи — как у смены', () => {
+    expect(SCENARIO_RUN_STATUS).toEqual({ ...RUN_STATUS, completed: 'Сценарий завершён' })
   })
 })
 

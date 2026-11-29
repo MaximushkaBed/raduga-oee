@@ -20,7 +20,7 @@ import { Shell } from '../app/Shell'
 import { useSession } from '../app/session'
 import { api, orgUrl } from '../shared/api'
 import { useAsync } from '../shared/useAsync'
-import { ErrorBox, Loading } from './common'
+import { PageState } from './common'
 import { InviteEditor } from './members/InviteEditor'
 import { Invitations } from './members/Invitations'
 import { MemberEditor } from './members/MemberEditor'
@@ -47,18 +47,7 @@ export function MembersPage() {
   const setParam = (k: string, v: string | null) => setSearch(withMembersParam(search, k, v), { replace: true })
 
   const crumbs = ['Настройки', tab === 'org' ? 'Организация' : 'Участники']
-  if (members.error)
-    return (
-      <Shell crumbs={crumbs}>
-        <ErrorBox error={members.error} />
-      </Shell>
-    )
-  if (!members.data)
-    return (
-      <Shell crumbs={crumbs}>
-        <Loading />
-      </Shell>
-    )
+  if (members.error || !members.data) return <PageState crumbs={crumbs} error={members.error} />
   const d = members.data
   const selected = d.members.find((x) => x.id === selectedId) ?? null
   const myRoles = membership?.assignments.map((a) => a.role_title) ?? []

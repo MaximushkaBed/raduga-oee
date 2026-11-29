@@ -6,8 +6,7 @@ import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
 import { IconArrow } from '../../shared/icons'
 import type { Analysis, RunInfo } from '../../shared/types'
-import { CyclesChart, StateBar, StateLegend } from '../charts'
-import { shiftChartProps } from '../chartProps'
+import { CyclesChart, shiftChartProps, StateBar, StateLegend } from '../charts'
 import { RunComparison } from './RunComparison'
 
 /** Графики смены, счётчики остановок и эпизодов, после завершения — сверка с исходной сменой. */

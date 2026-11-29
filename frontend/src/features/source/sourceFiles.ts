@@ -92,12 +92,3 @@ export function qualityScopeText(scope: string | null): string | null {
   if (!scope || scope === 'whole_shift') return null
   return 'сводка качества — только по зарегистрированным циклам'
 }
-
-/** Форма слова «файл» после числа. */
-export function filesWord(n: number): string {
-  const d10 = n % 10
-  const d100 = n % 100
-  if (d10 === 1 && d100 !== 11) return 'файл'
-  if (d10 >= 2 && d10 <= 4 && (d100 < 12 || d100 > 14)) return 'файла'
-  return 'файлов'
-}

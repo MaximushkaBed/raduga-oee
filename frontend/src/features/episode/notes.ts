@@ -6,6 +6,7 @@
  * чужое — нельзя; исходные данные станка не меняются (ADR-0003).
  */
 import { time, timeSec } from '../../shared/format'
+import { plural } from '../../shared/plural'
 import type { CycleRow } from '../charts'
 import type { EpisodeEvidence } from './types'
 
@@ -72,10 +73,7 @@ export function episodeEvidenceWhen(r: EpisodeEvidence): string {
 
 /** «1 гнездо» / «2 гнезда» / «5 гнезд» для чипа контекста смены — по правилам русского склонения. */
 export function cavitiesLabel(n: number): string {
-  const mod10 = n % 10
-  const mod100 = n % 100
-  const ending = mod100 >= 11 && mod100 <= 14 ? '' : mod10 === 1 ? 'о' : mod10 >= 2 && mod10 <= 4 ? 'а' : ''
-  return `${n} гнезд${ending}`
+  return `${n} ${plural(n, 'гнездо', 'гнезда', 'гнезд')}`
 }
 
 /** Строки таблицы циклов: первые `SHOWN` или все. */

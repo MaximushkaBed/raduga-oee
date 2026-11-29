@@ -3,9 +3,8 @@
  * Линия циклов рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL); «нет связи» — штриховка с подписью (ADR-0012).
  */
 import type { Analysis } from '../../shared/types'
-import { CyclesChart, OutputChart, StateBar, StateLegend } from '../charts'
-import { shiftChartProps } from '../chartProps'
-import { plural } from '../summary/plural'
+import { CyclesChart, OutputChart, shiftChartProps, StateBar, StateLegend } from '../charts'
+import { plural } from '../../shared/plural'
 import { type Tab, TABS } from './shiftView'
 import { StatesTab } from './StatesTab'
 

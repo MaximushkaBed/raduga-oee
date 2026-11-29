@@ -137,13 +137,13 @@ flowchart TB
 ```mermaid
 flowchart TB
     main["main.tsx<br/>роутер → сессия → приложение"]
-    app["App.tsx<br/>адреса экранов, RequireAuth,<br/>стартовый экран по правам"]
+    app["App.tsx<br/>адреса экранов, RequireAuth (один layout-маршрут),<br/>стартовый экран по правам"]
     session["app/session.ts + SessionProvider<br/>кто вошёл, текущая организация,<br/>что ему можно (/capabilities)"]
     shell["app/Shell + OrgSwitcher<br/>меню по правам, крошки,<br/>переключатель организации"]
     pages["features/*Page.tsx<br/>страница = загрузка данных + раскладка"]
     parts["features/&lt;экран&gt;/<br/>компоненты экрана и чистые .ts-модули<br/>(проверка форм, тела запросов, подписи)"]
-    charts["features/charts.tsx, ForecastChart.tsx<br/>SVG-графики"]
-    shared["shared/<br/>api.ts · types.ts · useAsync · useLiveUpdates · format.ts"]
+    charts["features/charts/<br/>SVG-графики и данные для них"]
+    shared["shared/<br/>api.ts · types.ts · useAsync · useLiveUpdates · format.ts · plural.ts"]
     styles["styles/<br/>tokens → base → layout → components → screens"]
 
     main --> app --> pages
@@ -159,14 +159,14 @@ flowchart TB
 |---|---|---|
 | `shared/api.ts`, `types.ts` | Единственная точка HTTP: cookie-сессия, разбор ошибок `{error:{code,message}}` в `ApiError`; типы каждого ответа | Не знает об экранах; токенов в коде нет (httpOnly-cookie, [ADR-0007](adr/0007-server-side-authorization-with-scopes.md)) |
 | `shared/useAsync`, `useLiveUpdates` | Загрузка с отбрасыванием устаревших ответов; живые экраны перечитываются по уведомлениям SSE, без потока — «тихим» опросом | Транспорт обновлений спрятан в одном хуке, экраны знают только цель подписки и что перечитать ([ADR-0014](adr/0014-live-updates-polling-before-sse.md)) |
-| `shared/format.ts` | Числа, проценты, даты `ru-RU` в `Asia/Almaty`; `null` → «—» | Не округляет до записи — сервер отдаёт точные значения |
+| `shared/format.ts`, `plural.ts` | Числа, проценты, даты `ru-RU` в `Asia/Almaty`; `null` → «—»; склонение слова по числу — одно правило на все экраны | Не округляет до записи — сервер отдаёт точные значения |
 | `app/` | Сессия, текущая организация, меню и шапка по разрешениям | Не защищает данные: скрытый пункт меню — только отображение, доступ решает сервер |
-| `features/*Page.tsx` | Сборка экрана: какие запросы, состояния загрузки / ошибки / пусто | Не считает производственные показатели ([ADR-0004](adr/0004-deterministic-metrics-in-code.md)) |
+| `features/*Page.tsx` | Сборка экрана: какие запросы, состояния загрузки / ошибки / пусто (`PageState`, `Empty` из `features/common.tsx`) | Не считает производственные показатели ([ADR-0004](adr/0004-deterministic-metrics-in-code.md)) |
 | `features/<экран>/*.ts` | Чистая логика экрана без JSX: тела запросов, проверка форм, подписи | Покрывается юнит-тестами отдельно от отрисовки |
-| `charts.tsx`, `ForecastChart.tsx` | SVG: ступеньки циклов с разрывами, штриховка «нет связи», полосы эпизодов, диапазон прогноза | Не соединяет точки через остановку и не рисует `null` как 0 ([ADR-0012](adr/0012-spa-served-by-api-with-svg-charts.md)) |
+| `features/charts/` (`charts.tsx`, `ForecastChart.tsx`) | SVG: ступеньки циклов с разрывами, штриховка «нет связи», полосы эпизодов, диапазон прогноза | Не соединяет точки через остановку и не рисует `null` как 0 ([ADR-0012](adr/0012-spa-served-by-api-with-svg-charts.md)) |
 | `styles/` | Токены цветов, база, оболочка, общие элементы, стили экранов; порядок импорта = порядок каскада | Цвета — только переменные из `tokens.css` |
 
-Зависимости идут сверху вниз: `features` → `app` → `shared`; `shared` не импортирует ничего из экранов. Поэтому новый экран — это новый файл в `features/` и строка в `App.tsx`, а правка одного экрана не задевает другие.
+Зависимости идут сверху вниз: `features` → `app` → `shared`; `shared` не импортирует ничего из экранов. Части, нужные нескольким экранам, лежат в своих каталогах и не тянут чужой экран: графики — `features/charts/`, таблица сравнения смен (экраны 02 и 16) — `features/compare/`, шапка прогона по сценарию (06 и 07) — `features/emulator/RunHead.tsx`. Поэтому новый экран — это новый файл в `features/` и строка в `App.tsx`, а правка одного экрана не задевает другие.
 
 Вход в HTTP API — `app/main.py`. В нём перечислены роутеры. Например, запись решения по остановке проходит через `investigations/routes.py` и `schemas.py` в `decisions.save_decision`. Команда владеет транзакцией, блокирует остановку и проверяет ревизию. Пока блокировка удерживается, `decision_queries.py` читает подтверждённую ревизию и сводку для ответа. Составные экраны смены и дня собирает `reporting/`.
 

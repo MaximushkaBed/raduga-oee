@@ -24,7 +24,7 @@ import { IconBack } from '../shared/icons'
 import type { Analysis, EventDetail, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
-import { Empty, ErrorBox, Loading } from './common'
+import { Empty, ErrorBox, Loading, PageState } from './common'
 import { EventDetailView } from './events/EventDetailView'
 import { EventQueue } from './events/EventQueue'
 import { DEFAULT_FILTER } from './events/labels'
@@ -32,6 +32,16 @@ import { queueScope, scopeParams } from './events/scope'
 
 /** Опрос события, пока выполняется анализ ИИ: мастер ждёт ответа на экране, поэтому интервал короткий. */
 const ASSESSMENT_POLL_MS = 1500
+
+/**
+ * Очередь области (`shift` или `date`) с фильтром `status`; если она пуста — та же область со всеми
+ * статусами, чтобы `/events` открыл событие, а не пустой экран.
+ */
+async function queueOrAll(org: string, scope: Record<string, string | null>, status: string): Promise<EventRow[]> {
+  const load = (s: string) => api.get<{ data: EventRow[] }>(orgUrl(org, `/events${qs({ ...scope, status: s })}`))
+  const ev = await load(status)
+  return ev.data.length ? ev.data : (await load('all')).data
+}
 
 /**
  * `/events` без выбранного события: перенаправляет на первое событие очереди. Смена — из `?shift=`,
@@ -47,37 +57,16 @@ export function EventsIndex() {
   const status = search.get('status') ?? DEFAULT_FILTER
   const { data, error } = useAsync(async () => {
     // очередь за день (из сводки руководителя): все доступные смены дня, смена не нужна
-    if (day) {
-      const ev = await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, date: day, status })}`))
-      const all = ev.data.length
-        ? ev.data
-        : (await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, date: day, status: 'all' })}`))).data
-      return { shift: null, events: all }
-    }
+    if (day) return { shift: null, events: await queueOrAll(org!, { source, date: day }, status) }
     let shift = shiftParam
     if (!shift) {
       const shifts = await api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source })}`))
       shift = (shifts.data.find((s) => s.pending_events > 0) ?? shifts.data[0])?.id ?? null
     }
     if (!shift) return { shift: null, events: [] as EventRow[] }
-    const ev = await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift, status })}`))
-    const all = ev.data.length
-      ? ev.data
-      : (await api.get<{ data: EventRow[] }>(orgUrl(org!, `/events${qs({ source, shift, status: 'all' })}`))).data
-    return { shift, events: all }
+    return { shift, events: await queueOrAll(org!, { source, shift }, status) }
   }, [org, source, shiftParam, day, status])
-  if (error)
-    return (
-      <Shell crumbs={['События']}>
-        <ErrorBox error={error} />
-      </Shell>
-    )
-  if (!data)
-    return (
-      <Shell crumbs={['События']}>
-        <Loading />
-      </Shell>
-    )
+  if (error || !data) return <PageState crumbs={['События']} error={error} />
   if (!data.events.length)
     return (
       <Shell crumbs={['События']}>
@@ -124,14 +113,17 @@ export function EventsPage() {
   const running = detail.data?.assessment?.status === 'running'
   useLiveUpdates(org, { event_id: eventId! }, running, ASSESSMENT_POLL_MS, () => detail.reload(true))
   // Когда анализ закончился, обновляем очередь и шапку: в них тоже видна предложенная категория.
+  // В зависимостях — reload-функции: они меняются только с областью запроса, а объекты useAsync — каждый рендер.
   const wasRunning = useRef(false)
+  const reloadQueue = queue.reload
+  const reloadShift = shift.reload
   useEffect(() => {
     if (wasRunning.current && !running) {
-      void queue.reload(true)
-      void shift.reload(true)
+      void reloadQueue(true)
+      void reloadShift(true)
     }
     wasRunning.current = running
-  }, [running, queue, shift])
+  }, [running, reloadQueue, reloadShift])
 
   const refreshAll = async () => {
     await Promise.all([detail.reload(true), queue.reload(true), shift.reload(true)])

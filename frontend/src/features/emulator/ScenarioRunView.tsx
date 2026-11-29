@@ -9,24 +9,17 @@
  * - «что влияет на прогноз» объясняется по поступившим событиям, а не по параметрам генератора;
  * - управлять прогоном может только его владелец (`can_control`), остальные видят отчёт.
  */
-import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Shell } from '../app/Shell'
-import { api, ApiError, orgUrl, qs } from '../shared/api'
-import { date, dateTime, int, timeSec } from '../shared/format'
-import { IconArrow, IconSpark } from '../shared/icons'
-import { retryOnConflict } from '../shared/retryOnConflict'
-import type { ForecastView, RunInfo } from '../shared/types'
-import { useAsync } from '../shared/useAsync'
-import { ForecastChart, ForecastLegend } from './ForecastChart'
-import { scheduleDays } from './scenarioSchedule'
-
-const RUN_STATUS: Record<string, string> = {
-  running: 'Идёт',
-  paused: 'Пауза',
-  completed: 'Сценарий завершён',
-  failed: 'Ошибка',
-}
+import { useEffect } from 'react'
+import { Link } from 'react-router-dom'
+import { Shell } from '../../app/Shell'
+import { api, orgUrl, qs } from '../../shared/api'
+import { dateTime, int } from '../../shared/format'
+import { IconArrow, IconSpark } from '../../shared/icons'
+import type { ForecastView, RunInfo } from '../../shared/types'
+import { useAsync } from '../../shared/useAsync'
+import { ForecastChart, ForecastLegend, scheduleDays } from '../charts'
+import { RunHead } from './RunHead'
+import { useRunCommands } from './useRunCommands'
 
 /** Сколько реального времени осталось до конца прогона при текущей скорости. */
 function wallEstimate(r: RunInfo) {
@@ -41,11 +34,13 @@ function wallEstimate(r: RunInfo) {
  * @param setRun кладёт ответ команды в состояние родителя, чтобы не ждать следующего опроса.
  */
 export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; setRun: (r: RunInfo) => void }) {
-  const navigate = useNavigate()
   const view = useAsync(() => api.get<ForecastView>(orgUrl(org, `/runs/${r.id}/forecast-view`)), [org, r.id])
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
   const s = r.scenario!
+  // тот же сценарий, seed и дата начала — события повторятся один в один
+  const { busy, err, cmd, restart } = useRunCommands(org, r.id, setRun, {
+    path: `/scenarios/${s.version_id}/runs`,
+    body: { speed: r.speed, seed: s.seed, start_date: s.start_date },
+  })
   const spec = s.spec
   const days = scheduleDays(r)
   const v = view.data
@@ -56,36 +51,6 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
   useEffect(() => {
     void reload(true)
   }, [s.days_done, r.status, reload])
-
-  async function cmd(action: string, speed?: number) {
-    setBusy(true)
-    setErr(null)
-    try {
-      // при гонке с фоновым движком сервер просит повторить команду — см. retryOnConflict
-      setRun(await retryOnConflict(() => api.post<RunInfo>(orgUrl(org, `/runs/${r.id}/commands`), { action, speed })))
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Команда не выполнена.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  /** Тот же сценарий, seed и дата начала — события повторятся один в один. */
-  async function restart() {
-    setBusy(true)
-    try {
-      const nr = await api.post<RunInfo>(orgUrl(org, `/scenarios/${s.version_id}/runs`), {
-        speed: r.speed,
-        seed: s.seed,
-        start_date: s.start_date,
-      })
-      navigate(`/scenarios/runs/${nr.id}`)
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Не удалось запустить.')
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const cur = v?.current
   const controls = r.can_control && r.status !== 'completed' && r.status !== 'failed'
@@ -110,20 +75,14 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             {r.machine} · {s.name} · версия {s.version} · seed {s.seed}
           </div>
         </div>
-        <div className="run-head">
-          <b>
-            День {s.day_now} из {s.days_total}
-          </b>
-          <span className={`run-status run-${r.status}`}>
-            <i /> {RUN_STATUS[r.status]}
-          </span>
-          <span className="muted">
-            {date(r.virtual_now.slice(0, 10))} · {timeSec(r.virtual_now)}
-          </span>
-          <Link className="btn btn-ghost" to="/scenarios/new">
-            + Новый сценарий
-          </Link>
-        </div>
+        <RunHead
+          r={r}
+          end={
+            <Link className="btn btn-ghost" to="/scenarios/new">
+              + Новый сценарий
+            </Link>
+          }
+        />
       </div>
 
       <section className="scen-run">
@@ -238,7 +197,7 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
               </div>
             ) : r.can_control ? (
               <div className="controls-row">
-                <button type="button" className="btn btn-primary" onClick={restart} disabled={busy}>
+                <button type="button" className="btn btn-primary" onClick={() => void restart()} disabled={busy}>
                   Новый прогон с теми же условиями
                 </button>
               </div>

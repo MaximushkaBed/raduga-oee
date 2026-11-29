@@ -10,7 +10,7 @@ import { makeAnalysis } from '../test/fixtures'
 import { incompleteShift, makeShift } from '../test/data/shifts'
 import { renderApp } from '../test/render-app'
 import { errorReply, makeCaps, renderWithApp, reply, type MockReply } from '../test/test-utils'
-import { ShiftPicker } from './ShiftPicker'
+import { ShiftPicker } from './overview/ShiftPicker'
 
 const SHIFTS = '/api/v1/organizations/demo/shifts'
 /** Неразрывный пробел — разделитель тысяч в ru-RU. */

@@ -11,7 +11,7 @@
  *
  * Здесь только загрузка данных, состояние адреса и раскладка; панели и подписи — в `overview/`.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
@@ -19,7 +19,7 @@ import { api, orgUrl, qs } from '../shared/api'
 import type { Analysis } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
-import { ErrorBox, Loading } from './common'
+import { PageState } from './common'
 import { DataAlerts } from './overview/DataAlerts'
 import { OeeFormula } from './overview/OeeFormula'
 import { OverviewAside } from './overview/OverviewAside'
@@ -27,7 +27,7 @@ import { OverviewKpis } from './overview/OverviewKpis'
 import { ShiftChartsPanel } from './overview/ShiftChartsPanel'
 import { episodeUrl, LIVE_POLL_MS, parseEpisode, parseTab, type Tab, withTab } from './overview/shiftView'
 import { StopsPanel } from './overview/StopsPanel'
-import { ShiftPicker } from './ShiftPicker'
+import { ShiftPicker } from './overview/ShiftPicker'
 
 // ячейки остановки раньше жили в этом модуле; реэкспорт сохраняет его прежний публичный набор
 export { AiCell, DecisionCell } from './overview/EventCells'
@@ -40,7 +40,8 @@ export function OverviewPage() {
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const tab = parseTab(search)
-  const [episode, setEpisode] = useState<number | null>(parseEpisode(search))
+  // выбранный эпизод берём прямо из адреса: «назад» с экрана 04 и переход на другую смену его сохраняют
+  const episode = parseEpisode(search)
   const [showFormula, setShowFormula] = useState(false)
   const {
     data: a,
@@ -51,26 +52,12 @@ export function OverviewPage() {
   // идущая смена (эмулятор или поток): перечитываем по `telemetry.changed` из SSE, без потока — опросом (ADR-0014)
   useLiveUpdates(org, { shift_id: shiftId! }, isOpen, LIVE_POLL_MS, () => reload(true))
 
-  // выбранный эпизод следует за адресом (возврат с экрана 04, переход на другую смену)
-  useEffect(() => setEpisode(parseEpisode(search)), [shiftId, search])
-
   // replace: переключение вкладок не засоряет историю браузера
   const setTab = (nextTab: Tab) => setSearch(withTab(search, nextTab), { replace: true })
   // выбор янтарного участка открывает экран 04; источник передаём дальше, чтобы он не сменился молча
   const selectEpisode = (i: number) => navigate(episodeUrl(shiftId!, source, i))
 
-  if (error)
-    return (
-      <Shell crumbs={['Обзор']}>
-        <ErrorBox error={error} />
-      </Shell>
-    )
-  if (!a)
-    return (
-      <Shell crumbs={['Обзор']}>
-        <Loading />
-      </Shell>
-    )
+  if (error || !a) return <PageState crumbs={['Обзор']} error={error} />
 
   const mt = a.metrics
 

@@ -8,6 +8,7 @@
  * (ADR-0006): правка из другой вкладки даст 409, а не затрёт чужие изменения.
  */
 import type { Draft, ScenarioSpec } from '../../shared/types'
+import { plural } from '../../shared/plural'
 import type { Baseline } from './types'
 
 /** Значения формы «Основные параметры» до формирования черновика. */
@@ -53,9 +54,9 @@ export function canFormScenario(busy: boolean, machine: string, baseline: Baseli
   return !busy && !!machine && !!baseline?.ideal_cycle_s
 }
 
-/** Подпись варианта длительности: «21 день», остальные — «N дней». */
+/** Подпись варианта длительности: «7 дней», «21 день». */
 export function daysLabel(d: number): string {
-  return `${d} ${d === 21 ? 'день' : 'дней'}`
+  return `${d} ${plural(d, 'день', 'дня', 'дней')}`
 }
 
 /** Локальные правки черновика в редакторе. */
