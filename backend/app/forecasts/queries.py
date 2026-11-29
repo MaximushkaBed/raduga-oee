@@ -16,7 +16,7 @@ from app.core.timezone import _local_date, iso
 from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.shifts import Shift
 from app.db.models.simulation import SimulationRun
-from app.forecasts import forecasting
+from app.forecasts import baseline, forecasting
 from app.simulation.runs import get_run, run_dict, run_machine
 
 
@@ -104,9 +104,9 @@ def forecast_view(db: Session, ctx: OrgContext, run: SimulationRun) -> dict:
             "pending": sum(1 for f in issued if f["evaluation"] is None),
             "mean_abs_error": mean_abs_error,
         },
-        "history_needed": max(0, forecasting.MIN_HISTORY - len(complete)),
-        "min_history": forecasting.MIN_HISTORY,
-        "model_version": forecasting.MODEL_VERSION,
+        "history_needed": max(0, baseline.MIN_HISTORY - len(complete)),
+        "min_history": baseline.MIN_HISTORY,
+        "model_version": baseline.MODEL_VERSION,
         "factors": forecasting.factors(db, run.source_id, run.virtual_now),
     }
 

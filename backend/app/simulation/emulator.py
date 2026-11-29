@@ -11,7 +11,8 @@
 Виртуальные часы никогда не опережают принятые события: продвижение часов и приём пачки событий
 выполняются в одной транзакции, поэтому будущего просто нет в БД. Скорость и частота тиков не меняют
 итог (specs/backend/modules/experiments.md). Показатели модуль не считает,
-содержимое сценарных смен строит generator.py, прогноз — forecasting.py.
+содержимое сценарных смен строит generator.py, прогноз — forecasting.py: при закрытии смены эмулятор
+передаёт ему явную отсечку и план следующей смены из опубликованного расписания.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.models.sources import DataSource, RawRecord
 from app.db.session import session_factory
 from app.db.types import utcnow
+from app.forecasts import forecasting
+from app.forecasts.baseline import ShiftPlan
 from app.sources import parser, streaming
 
 ENGINE_VERSION = "replay-v1"
@@ -257,6 +260,17 @@ def create_scenario_run(
     return run
 
 
+def next_shift_plan(db: Session, run: SimulationRun, at: datetime) -> ShiftPlan | None:
+    """Из расписания версии берём только окно и задание. Фактический выпуск остаётся неизвестным."""
+    from app.simulation import generator
+
+    version = db.get(ScenarioVersion, run.scenario_version_id)
+    for planned in generator.schedule(version.spec, run.start_date):
+        if planned.start >= at:
+            return ShiftPlan(planned.shift_id, planned.start, planned.end, version.spec["baseline"]["target_good"])
+    return None
+
+
 def _ingest(db: Session, run: SimulationRun, batch: list[TimedEvent]) -> None:
     """Отдаёт пачку в общий приём потока от имени источника прогона, с виртуальным available_at."""
     if not batch:
@@ -282,9 +296,8 @@ def advance(db: Session, run: SimulationRun, target: datetime) -> int:
     batch = evs[run.cursor : end_idx]
     if run.kind == "scenario":
         # Пачка режется на границах закрытия смен: прогноз выпускается и проверяется в свой момент,
-        # видя только то, что уже принято к этой отсечке (ADR-0011).
-        from app.forecasts import forecasting
-
+        # видя только то, что уже принято к этой отсечке (ADR-0011). Прогнозу передаются явные
+        # отсечка и план следующей смены; о сценарии и генераторе он не знает.
         chunk_start = 0
         for i, e in enumerate(batch):
             # Резать можно только после последнего события данного момента, иначе сводка ОТК,
@@ -295,7 +308,14 @@ def advance(db: Session, run: SimulationRun, target: datetime) -> int:
             ):
                 _ingest(db, run, batch[chunk_start : i + 1])
                 run.virtual_now = max(run.virtual_now, e.available_at)  # часы на момент закрытия смены, не дальше
-                forecasting.on_shift_closed(db, run, e.available_at)
+                forecasting.on_shift_closed(
+                    db,
+                    run.organization_id,
+                    run.id,
+                    run.source_id,
+                    cutoff=e.available_at,
+                    next_plan=next_shift_plan(db, run, e.available_at),
+                )
                 chunk_start = i + 1
         _ingest(db, run, batch[chunk_start:])
     else:

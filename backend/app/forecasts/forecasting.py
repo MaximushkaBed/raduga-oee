@@ -4,16 +4,21 @@
 до отсечки. Неполные смены (нет связи, неполная сводка ОТК) в обучение не входят, а если неполной
 оказалась целевая смена — проверка откладывается (deferred), ошибка не выдумывается.
 Диапазон — по разбросу остатков истории (≈90%), это не откалиброванная вероятность.
-Параметры генератора сценария в признаки не входят: прогноз видит только наблюдения.
+
+Границы модуля: он не знает ни генератора, ни сценариев, ни моделей симулятора. Вызывающий явно
+передаёт план следующей смены (ShiftPlan), отсечку и историю наблюдений, а прогноз привязывает к своему
+run_id. Поэтому параметры генератора в признаки попасть не могут: прогноз видит только принятые факты
+источника и заранее известный план (ADR-0011). Идентификаторы смен — произвольные строки: ось тренда —
+порядок смен во времени, а не цифры в идентификаторе.
 
 Выпущенный прогноз (Forecast) неизменен; проверка (ForecastEvaluation) — отдельная запись после
 окончания целевой смены (см. specs/backend/modules/experiments.md).
 Показатели смен модуль не считает сам — берёт из metrics.compute. Горизонт — одна смена вперёд.
+Commit делает вызывающий: выпуск и проверка идут в его транзакции вместе с приёмом событий.
 """
 
 from __future__ import annotations
 
-import math
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -21,19 +26,9 @@ from sqlalchemy.orm import Session
 
 from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.shifts import Cycle, Shift
-from app.db.models.simulation import ScenarioVersion, SimulationRun
+from app.forecasts.baseline import MODEL_VERSION, ShiftPlan, predict
 from app.shifts import metrics
 from app.shifts.queries import shift_input
-
-MODEL_VERSION = "baseline-trend-v1"
-MIN_HISTORY = 3  # меньше трёх полных смен — прогноз не выпускается
-WINDOW = 7  # тренд строится по стольким последним полным сменам
-
-# Полуширина диапазона: max(Z × стандартная ошибка прогноза, доля от прогноза, минимум в штуках).
-# Нижние пороги не дают «уверенного» узкого диапазона на почти идеальной синтетике.
-RANGE_Z = 1.645  # двусторонние ≈90% при нормальных остатках
-RANGE_MIN_SHARE = 0.02
-RANGE_MIN_UNITS = 10
 
 # Пороги «Что влияет на прогноз»: сравниваются первые и последние смены истории.
 FACTORS_MIN_HISTORY = 4
@@ -44,26 +39,22 @@ STOPS_GROWTH_MIN_S = 300  # …и больше чем на 5 минут за с�
 STABLE_GOOD_SHARE = 0.02  # годные изменились меньше чем на 2% — выпуск стабилен
 
 
-def _ordinal(external_id: str) -> int:
-    """Номер смены из идентификатора (D04 → 4) — ось x тренда; без цифр — 0."""
-    digits = "".join(ch for ch in external_id if ch.isdigit())
-    return int(digits) if digits else 0
-
-
 def history(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
-    """Смены источника, закончившиеся не позже отсечки, с итогами metrics.compute.
+    """Смены источника, закончившиеся не позже отсечки, с итогами metrics.compute, по времени начала.
 
-    Неполные смены тоже возвращаются (complete=False и причины): predict их пропускает,
-    а экран показывает их как исключённые.
+    Неполные смены тоже возвращаются (complete=False и причины) и занимают свой номер: predict их
+    пропускает, но разрыв на оси сохраняется; экран показывает их как исключённые.
     """
     out = []
-    for sh in db.scalars(select(Shift).where(Shift.source_id == source_id, Shift.end <= cutoff).order_by(Shift.start)):
+    shifts = db.scalars(
+        select(Shift).where(Shift.source_id == source_id, Shift.end <= cutoff).order_by(Shift.start, Shift.id)
+    )
+    for sh in shifts:
         calc = metrics.compute(shift_input(db, sh, with_cycles=False))
         out.append(
             {
                 "shift": sh.external_id,
                 "shift_id": sh.id,
-                "ordinal": _ordinal(sh.external_id),
                 "start": sh.start,
                 "end": sh.end,
                 "target_good": sh.target_good,
@@ -76,68 +67,34 @@ def history(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
     return out
 
 
-def predict(hist: list[dict], target_ordinal: int) -> dict | None:
-    """Прогноз годных (шт) на смену target_ordinal по МНК-тренду; None — полных смен меньше MIN_HISTORY.
+def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> None:
+    """Проверка выпущенных прогнозов прогона run_id, чья целевая смена уже закончилась к моменту at.
 
-    Возвращает значение, диапазон, число наблюдений и основания (какие смены вошли и какие исключены).
+    Факт — смена источника source_id с тем же внешним идентификатором, чьё окно пересекается с плановым
+    окном прогноза и которая закрыта к at. Ошибка — абсолютная, в штуках (процентная не используется: возможен нулевой выпуск).
+    Сам прогноз не меняется; результат — отдельная запись ForecastEvaluation. Без commit.
     """
-    complete_hist = [h for h in hist if h["complete"]][-WINDOW:]
-    if len(complete_hist) < MIN_HISTORY:
-        return None
-    xs = [h["ordinal"] for h in complete_hist]
-    ys = [h["good"] for h in complete_hist]
-    n = len(xs)
-    mean_x, mean_y = sum(xs) / n, sum(ys) / n
-    sxx = sum((x - mean_x) ** 2 for x in xs)
-    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=False)) / sxx if sxx else 0.0
-    intercept = mean_y - slope * mean_x
-    pred = intercept + slope * target_ordinal
-    resid = [y - (intercept + slope * x) for x, y in zip(xs, ys, strict=False)]
-    # Оценка σ остатков с n − 2 степенями свободы (две оценены: наклон и сдвиг).
-    residual_sd = math.sqrt(sum(r * r for r in resid) / (n - 2)) if n > 2 else 0.0
-    # Стандартная ошибка прогноза нового наблюдения: σ·√(1 + 1/n + (x₀ − x̄)² / Sxx).
-    leverage = (target_ordinal - mean_x) ** 2 / sxx if sxx else 0
-    pred_se = residual_sd * math.sqrt(1 + 1 / n + leverage)
-    half_width = max(RANGE_Z * pred_se, RANGE_MIN_SHARE * max(pred, 0), RANGE_MIN_UNITS)
-    pred = max(pred, 0)  # отрицательный выпуск невозможен; диапазон уже посчитан от исходной оценки
-    return {
-        "predicted_good": int(round(pred)),
-        "range_low": int(max(0, round(pred - half_width))),
-        "range_high": int(round(pred + half_width)),
-        "n_observations": n,
-        "basis": {
-            "method": f"Линейный тренд годных по {n} последним полным сменам до отсечки",
-            "inputs": [h["shift"] for h in complete_hist],
-            "slope_per_shift": slope,
-            "residual_sd": residual_sd,
-            "excluded_incomplete": [h["shift"] for h in hist if not h["complete"]],
-        },
-    }
-
-
-def _plans(db: Session, run: SimulationRun):
-    """Плановое расписание смен прогона: план известен заранее, будущие факты — нет."""
-    from app.simulation import generator
-
-    version = db.get(ScenarioVersion, run.scenario_version_id)
-    return generator.schedule(version.spec, run.start_date)
-
-
-def evaluate_due(db: Session, run: SimulationRun, at: datetime) -> None:
-    """Проверка выпущенных прогнозов, чья целевая смена уже закончилась к моменту at.
-
-    Ошибка — абсолютная, в штуках (процентная не используется: возможен нулевой выпуск).
-    Сам прогноз не меняется; результат — отдельная запись ForecastEvaluation.
-    """
-    from app.shifts.queries import shift_input
-
     pending = db.scalars(
         select(Forecast)
         .outerjoin(ForecastEvaluation, ForecastEvaluation.forecast_id == Forecast.id)
-        .where(Forecast.run_id == run.id, ForecastEvaluation.id.is_(None), Forecast.target_end <= at)
+        .where(Forecast.run_id == run_id, ForecastEvaluation.id.is_(None), Forecast.target_end <= at)
     ).all()
     for fc in pending:
-        sh = db.scalar(select(Shift).where(Shift.source_id == run.source_id, Shift.external_id == fc.target_shift))
+        # Сверка ещё и по окну: при произвольных идентификаторах одно имя может встретиться у разных
+        # смен источника (например, «Утро» в разные дни). Пересечение, а не равенство начала, — факт
+        # вправе немного разойтись с планом.
+        sh = db.scalar(
+            select(Shift)
+            .where(
+                Shift.source_id == source_id,
+                Shift.external_id == fc.target_shift,
+                Shift.start < fc.target_end,
+                Shift.end > fc.target_start,
+                Shift.end <= at,
+            )
+            .order_by(Shift.start, Shift.id)
+            .limit(1)
+        )
         if sh is None:
             continue
         calc = metrics.compute(shift_input(db, sh, with_cycles=False))
@@ -165,31 +122,41 @@ def evaluate_due(db: Session, run: SimulationRun, at: datetime) -> None:
     db.flush()
 
 
-def issue_next(db: Session, run: SimulationRun, at: datetime) -> Forecast | None:
-    """После закрытия смены выпускает прогноз на ближайшую следующую по расписанию (одна смена вперёд).
+def _issued(db: Session, run_id: str, plan: ShiftPlan) -> Forecast | None:
+    """Уже выпущенный прогноз прогона на эту смену (уникальность в БД — run_id + target_shift)."""
+    return db.scalar(select(Forecast).where(Forecast.run_id == run_id, Forecast.target_shift == plan.external_id))
 
-    Момент выпуска = отсечка входов = at; повторный вызов возвращает уже выпущенный прогноз,
-    а не пересчитывает его. None — расписание закончилось или истории мало.
+
+def issue_next(
+    db: Session,
+    organization_id: str,
+    run_id: str,
+    plan: ShiftPlan,
+    hist: list[dict],
+    cutoff: datetime,
+) -> Forecast | None:
+    """Выпускает прогноз на смену plan по истории hist с отсечкой cutoff (одна смена вперёд). Без commit.
+
+    Момент выпуска = отсечка входов = cutoff. Целевая смена не может начаться раньше отсечки — иначе
+    часть её факта уже была бы известна (ValueError). Наблюдения, закончившиеся после отсечки,
+    отбрасываются: будущее не просачивается даже при ошибке вызывающего (ADR-0009). Повторный вызов
+    возвращает уже выпущенный прогноз, а не пересчитывает его. None — истории мало.
     """
-    target = next((p for p in _plans(db, run) if p.start >= at), None)
-    if target is None:
-        return None
-    exists = db.scalar(select(Forecast).where(Forecast.run_id == run.id, Forecast.target_shift == target.shift_id))
+    exists = _issued(db, run_id, plan)
     if exists is not None:
         return exists
-    version = db.get(ScenarioVersion, run.scenario_version_id)
-    p = predict(history(db, run.source_id, at), _ordinal(target.shift_id))
+    p = predict(hist, plan, cutoff)
     if p is None:
         return None  # мало истории: прогноз не выпускается
     fc = Forecast(
-        organization_id=run.organization_id,
-        run_id=run.id,
-        issued_at=at,
-        cutoff=at,
-        target_shift=target.shift_id,
-        target_start=target.start,
-        target_end=target.end,
-        target_good=int(version.spec["baseline"]["target_good"]),
+        organization_id=organization_id,
+        run_id=run_id,
+        issued_at=cutoff,
+        cutoff=cutoff,
+        target_shift=plan.external_id,
+        target_start=plan.start,
+        target_end=plan.end,
+        target_good=plan.target_good,
         model_version=MODEL_VERSION,
         **p,
     )
@@ -198,10 +165,23 @@ def issue_next(db: Session, run: SimulationRun, at: datetime) -> Forecast | None
     return fc
 
 
-def on_shift_closed(db: Session, run: SimulationRun, at: datetime) -> None:
-    """Вызывается эмулятором в момент закрытия смены: сначала проверка прошлых прогнозов, затем новый."""
-    evaluate_due(db, run, at)
-    issue_next(db, run, at)
+def on_shift_closed(
+    db: Session,
+    organization_id: str,
+    run_id: str,
+    source_id: str,
+    cutoff: datetime,
+    next_plan: ShiftPlan | None,
+) -> Forecast | None:
+    """Момент закрытия смены: сначала проверка прошлых прогнозов, затем прогноз на next_plan. Без commit.
+
+    История берётся из источника source_id строго до cutoff. next_plan=None — плановых смен больше нет,
+    выпускать нечего. Возвращает выпущенный (или выпущенный ранее) прогноз либо None.
+    """
+    evaluate_due(db, run_id, source_id, cutoff)
+    if next_plan is None:
+        return None
+    return issue_next(db, organization_id, run_id, next_plan, history(db, source_id, cutoff), cutoff)
 
 
 def factors(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
