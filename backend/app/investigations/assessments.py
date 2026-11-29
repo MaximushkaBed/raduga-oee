@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -72,46 +72,43 @@ def assessment_dict(db: Session, a: CauseAssessment | None, event: StopEvent) ->
     }
 
 
-def interrupt_stale_assessments(db: Session, older_than: timedelta | None = ASSESSMENT_LEASE) -> int:
-    """Помечает ошибкой interrupted оценки, зависшие в статусе running; возвращает их число.
-
-    Анализ выполняется в фоне процесса API и теряется при перезапуске. Без этой отметки запись вечно
-    оставалась бы running, а повторный запуск возвращал бы её же. older_than=None — все running
-    (вызывается при старте сервера: анализы прошлого процесса уже не продолжатся).
-    """
-    query = select(CauseAssessment).where(CauseAssessment.status == "running")
+def interrupt_stale_assessments(
+    db: Session, *, event_id: str | None = None, older_than: timedelta | None = ASSESSMENT_LEASE
+) -> int:
+    """Прервать зависшие оценки одной остановки. При запуске сервера восстанавливаются все остановки."""
+    statement = update(CauseAssessment).where(CauseAssessment.status == "running")
+    if event_id is not None:
+        statement = statement.where(CauseAssessment.event_id == event_id)
     if older_than is not None:
-        query = query.where(CauseAssessment.created_at < utcnow() - older_than)
-    interrupted = 0
-    for a in db.scalars(query):
-        a.status = "error"
-        a.error_code = "interrupted"
-        a.error_message = "Анализ прерван (перезапуск сервера или превышено время ожидания). Запустите повторно."
-        a.finished_at = utcnow()
-        interrupted += 1
-    if interrupted:
+        statement = statement.where(CauseAssessment.created_at < utcnow() - older_than)
+    ids = db.scalars(
+        statement.values(
+            status="error",
+            error_code="interrupted",
+            finished_at=utcnow(),
+            error_message="Анализ прерван (перезапуск сервера или превышено время ожидания). Запустите повторно.",
+        ).returning(CauseAssessment.id)
+    ).all()
+    if ids:
         db.commit()
-    return interrupted
+    return len(ids)
 
 
-def start_assessment(db: Session, ctx: OrgContext, e: StopEvent) -> CauseAssessment:
-    """Создаёт запись оценки в статусе running; сам вызов модели — execute_assessment в фоне.
-
-    Требует ai.ask на станок (иначе 403). Если по событию уже идёт анализ, возвращается он же:
-    повторное нажатие не порождает второй платный вызов. В записи фиксируются провайдер, модель,
-    версия промпта, хеш входа и список переданных record_id.
-    """
-    ctx.require("ai.ask", e.shift.machine.external_id)
-    interrupt_stale_assessments(db)
+def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> tuple[CauseAssessment, bool]:
+    """Вернуть оценку и признак создания. Только создавший её запрос ставит фоновую задачу."""
+    ctx.require("ai.ask", event.shift.machine.external_id)
+    interrupt_stale_assessments(db, event_id=event.id)
+    # Сериализуем проверку и вставку даже при первом анализе, когда строки оценки ещё нет.
+    db.refresh(event, with_for_update={"of": StopEvent})
     running = db.scalar(
-        select(CauseAssessment).where(CauseAssessment.event_id == e.id, CauseAssessment.status == "running")
+        select(CauseAssessment).where(CauseAssessment.event_id == event.id, CauseAssessment.status == "running")
     )
     if running is not None:
-        return running
-    inp = assessment_input(db, e)
+        return running, False
+    inp = assessment_input(db, event)
     settings = get_settings()
     assessment = CauseAssessment(
-        event_id=e.id,
+        event_id=event.id,
         status="running",
         provider=settings.ai_provider,
         model=settings.ai_model,
@@ -122,48 +119,63 @@ def start_assessment(db: Session, ctx: OrgContext, e: StopEvent) -> CauseAssessm
     )
     db.add(assessment)
     db.commit()
-    return assessment
+    return assessment, True
 
 
 def execute_assessment(assessment_id: str) -> None:
     """Выполняет анализ в фоне (BackgroundTasks) и сохраняет результат или ошибку в ту же запись.
 
-    Работает в собственной сессии БД: сессия запроса к этому моменту уже закрыта. Ответ модели
+    Читает свидетельства и записывает результат в отдельных транзакциях. Ответ модели
     проходит проверку по контракту в ai.run_assessment; любой сбой даёт статус error с кодом,
     а не «тихую» подстановку категории.
     """
-    db = session_factory()()
-    try:
+    with session_factory()() as db:
         assessment = db.get(CauseAssessment, assessment_id)
         if assessment is None or assessment.status != "running":
-            return  # уже помечена прерванной или выполнена — повторно не вызываем модель
+            return
         event = db.get(StopEvent, assessment.event_id)
         inp = assessment_input(db, event)
-        if inp.input_hash() != assessment.input_hash:
-            # Свидетельства изменились между запросом и выполнением: фиксируем то, что реально ушло в модель.
-            assessment.input_hash = inp.input_hash()
-            assessment.input_record_ids = [rec["record_id"] for rec in inp.records]
-        try:
-            res = ai.run_assessment(inp)
-            assessment.status = res.status
-            assessment.category = res.category
-            assessment.explanation = res.explanation
-            assessment.evidence_ids = res.evidence_ids
-            assessment.conflict = res.conflict
-            assessment.raw_output = res.raw_output
-            assessment.served_model = res.served_model
-            assessment.request_id = res.request_id
-        except ModelError as err:
-            assessment.status = "error"
-            assessment.error_code = err.code
-            assessment.error_message = err.message
-            assessment.raw_output = err.raw_output
-            assessment.request_id = err.request_id
-        except Exception as err:  # noqa: BLE001 - любая иная ошибка фиксируется как ошибка анализа
-            assessment.status = "error"
-            assessment.error_code = "internal_error"
-            assessment.error_message = f"Внутренняя ошибка анализа: {type(err).__name__}"
-        assessment.finished_at = utcnow()
-        db.commit()
-    finally:
-        db.close()
+
+    # Сетевой вызов может длиться десятки секунд. В это время соединение с PostgreSQL свободно.
+    try:
+        result = ai.run_assessment(inp)
+        values = {
+            "status": result.status,
+            "category": result.category,
+            "explanation": result.explanation,
+            "evidence_ids": result.evidence_ids,
+            "conflict": result.conflict,
+            "raw_output": result.raw_output,
+            "served_model": result.served_model,
+            "request_id": result.request_id,
+        }
+    except ModelError as err:
+        values = {
+            "status": "error",
+            "error_code": err.code,
+            "error_message": err.message,
+            "raw_output": err.raw_output,
+            "request_id": err.request_id,
+        }
+    except Exception as err:
+        values = {
+            "status": "error",
+            "error_code": "internal_error",
+            "error_message": f"Внутренняя ошибка анализа: {type(err).__name__}",
+        }
+
+    with session_factory().begin() as db:
+        # За время вызова оценка могла истечь. Поздний ответ не возвращает её в работу.
+        db.execute(
+            update(CauseAssessment)
+            .where(
+                CauseAssessment.id == assessment_id,
+                CauseAssessment.status == "running",
+            )
+            .values(
+                **values,
+                input_hash=inp.input_hash(),
+                input_record_ids=[r["record_id"] for r in inp.records],
+                finished_at=utcnow(),
+            )
+        )

@@ -44,9 +44,7 @@ def events(
 def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Карточка остановки со свидетельствами и историей. Право evidence.read на станок."""
     stop_event = stop_events.get_event(db, ctx, event_id)
-    assessments.interrupt_stale_assessments(
-        db
-    )  # интерфейс опрашивает событие: зависший анализ не должен крутиться вечно
+    assessments.interrupt_stale_assessments(db, event_id=stop_event.id)
     return stop_events.event_detail(db, ctx, stop_event)
 
 
@@ -56,8 +54,9 @@ def assess(
 ):
     """Запуск анализа причины ИИ (202, результат — опросом события). Право ai.ask на станок."""
     stop_event = stop_events.get_event(db, ctx, event_id, permission="production.read")
-    assessment = assessments.start_assessment(db, ctx, stop_event)
-    background.add_task(assessments.execute_assessment, assessment.id)
+    assessment, created = assessments.start_assessment(db, ctx, stop_event)
+    if created:
+        background.add_task(assessments.execute_assessment, assessment.id)
     return {
         "assessment_id": assessment.id,
         "status": assessment.status,

@@ -1,5 +1,8 @@
 """Вертикальный путь S01 через API, ИИ на fixture-клиенте и права (A01–A09, R01–R08)."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 
 from app.investigations import ai
@@ -80,6 +83,38 @@ def test_assessment_with_model_fixture(as_user, fake_model):
     assert e["assessment"]["status"] == "proposed" and e["assessment"]["category"] == "failure"
     assert e["assessment"]["prompt_version"] == ai.PROMPT_VERSION
     assert {x["record_id"] for x in fm.generate.call_args.kwargs["payload"]["records"]} == {"S01-A0", "S01-N0"}
+
+
+def test_repeated_assessment_request_reuses_running_task(as_user, fake_model):
+    """Второй мастер получает id текущего анализа, пока первый ещё ждёт ответ модели."""
+    clients = [as_user("sergey"), as_user("sergey")]
+    _, event = _d0(clients[0])
+    url = f"{ORG}/events/{event['id']}/assessments"
+    entered, release = Event(), Event()
+
+    def delayed_reply(payload):
+        entered.set()
+        assert release.wait(10)
+        return {
+            "status": "proposed",
+            "category": "failure",
+            "explanation": "Поломка по сообщению станка.",
+            "evidence_ids": [payload["records"][0]["record_id"]],
+            "conflict": False,
+        }
+
+    model = fake_model(delayed_reply)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(clients[0].post, url)
+        try:
+            assert entered.wait(10)
+            second = pool.submit(clients[1].post, url).result(timeout=5)
+        finally:
+            release.set()
+        original = first.result(timeout=5)
+    assert original.status_code == second.status_code == 202
+    assert original.json()["assessment_id"] == second.json()["assessment_id"]
+    model.generate.assert_called_once()
 
 
 def test_unknown_evidence_id_is_rejected(as_user, fake_model):
@@ -184,3 +219,30 @@ def test_other_company_is_isolated(as_user):
         ).status_code
         == 404
     )
+
+
+def test_late_model_reply_cannot_overwrite_interrupted_assessment(as_user, fake_model):
+    """После прерывания анализа ответ модели уже не может изменить историю остановки."""
+    from app.db.session import session_factory
+    from app.investigations.assessments import interrupt_stale_assessments
+
+    client = as_user("sergey")
+    _, event = _d0(client)
+
+    def interrupted_reply(payload):
+        with session_factory()() as db:
+            assert interrupt_stale_assessments(db, event_id=event["id"], older_than=None) == 1
+        return {
+            "status": "proposed",
+            "category": "failure",
+            "explanation": "Ответ пришёл после прерывания.",
+            "evidence_ids": [payload["records"][0]["record_id"]],
+            "conflict": False,
+        }
+
+    fake_model(interrupted_reply)
+    url = f"{ORG}/events/{event['id']}"
+    assert client.post(f"{url}/assessments").status_code == 202
+    assessment = client.get(url).json()["assessment"]
+    assert assessment["status"] == "error" and assessment["error"]["code"] == "interrupted"
+    assert assessment["category"] is None

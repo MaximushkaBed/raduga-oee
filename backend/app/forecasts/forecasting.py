@@ -23,6 +23,7 @@ from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.shifts import Cycle, Shift
 from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.shifts import metrics
+from app.shifts.queries import shift_input
 
 MODEL_VERSION = "baseline-trend-v1"
 MIN_HISTORY = 3  # меньше трёх полных смен — прогноз не выпускается
@@ -55,9 +56,6 @@ def history(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
     Неполные смены тоже возвращаются (complete=False и причины): predict их пропускает,
     а экран показывает их как исключённые.
     """
-    # Локальный импорт: services и forecasting ссылаются друг на друга (services.forecast_view → forecasting).
-    from app.shifts.queries import shift_input
-
     out = []
     for sh in db.scalars(select(Shift).where(Shift.source_id == source_id, Shift.end <= cutoff).order_by(Shift.start)):
         calc = metrics.compute(shift_input(db, sh, with_cycles=False))
