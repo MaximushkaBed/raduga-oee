@@ -1,5 +1,6 @@
 """Репетиция миграции на отдельной пустой PostgreSQL с учебными сменами S01–S10."""
 
+import hashlib
 import os
 
 import psycopg
@@ -48,10 +49,16 @@ def main():
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     base, target = "603fc663d4e7", "da71c08b4f21"
-    command.upgrade(cfg, base)
+    # Приложение записывает данные в свою версию схемы. Старую схему для учения получаем откатом.
+    command.upgrade(cfg, "head")
     seed_demo("local-db-schema-drill")
     import_fixtures()
     with psycopg.connect(dsn, autocommit=True) as conn:
+        archive_query = "SELECT id, sha256, content_bytes FROM source_files ORDER BY id"
+        original_files = conn.execute(archive_query).fetchall()
+        assert len(original_files) == 14
+        assert all(hashlib.sha256(content).hexdigest() == digest for _, digest, content in original_files)
+        command.downgrade(cfg, base)
         conn.execute("INSERT INTO organizations(id,slug,title) VALUES('test-org','second','Учебная организация')")
         change = "UPDATE shifts SET organization_id='test-org' WHERE external_id='S01'"
         conn.execute(change)
@@ -105,7 +112,10 @@ def main():
         assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == target
         assert with_new_decision == fingerprint(conn)
         assert conn.execute("SELECT count(*) FROM cycles").fetchone() == (8081,)
-        print("Сбой DDL и повтор, upgrade/downgrade/upgrade, 8 081 цикл и новая ревизия сохранены.")
+        command.upgrade(cfg, "head")
+        assert conn.execute(archive_query).fetchall() == original_files
+        assert conn.execute("SELECT count(*) FROM master_decisions WHERE id='after-upgrade'").fetchone() == (1,)
+        print("Сохранены исходные байты 14 файлов, 8 081 цикл и решение после обновления.")
 
 
 if __name__ == "__main__":

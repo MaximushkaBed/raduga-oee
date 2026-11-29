@@ -31,6 +31,8 @@ SCHEMAS: dict[str, list[str]] = {
     "quality": ["machine_id", "shift_id", "scope", "produced", "rejected"],
     "planned_breaks": ["machine_id", "shift_id", "start", "end"],
 }
+# Схема файла, который не удалось разобрать (пустой, не UTF-8, неизвестный заголовок).
+UNKNOWN_SCHEMA = "unknown"
 STATES = {"RUN", "STOP", "BREAK", "NO_SIGNAL"}
 QUALITY_SCOPES = {"whole_shift", "observed_cycles_only"}
 # Естественный ключ записи (ADR-0003): по нему повтор отличается от новой записи и от конфликта.
@@ -63,6 +65,7 @@ class Analysis:
     """Результат разбора и проверки пакета: файлы, строки, ошибки, предупреждения и счётчики по схемам.
 
     new_rows — только строки, которых ещё нет в источнике; именно их вставляет commit.
+    files содержит метаданные всех вложений в исходном порядке, включая нераспознанные.
     """
 
     files: list[dict] = field(default_factory=list)
@@ -91,9 +94,14 @@ class Analysis:
         return sum(v["conflict"] for v in self.counts.values())
 
 
+def sha256_bytes(data: bytes) -> str:
+    """SHA-256 байтов, шестнадцатеричной строкой."""
+    return hashlib.sha256(data).hexdigest()
+
+
 def sha256(text: str) -> str:
     """SHA-256 текста в UTF-8, шестнадцатеричной строкой."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return sha256_bytes(text.encode("utf-8"))
 
 
 def canonical_payload(payload: dict) -> str:
@@ -214,45 +222,51 @@ def parse_files(files: list[tuple[str, bytes]], an: Analysis) -> None:
     Состояние БД здесь не учитывается — это делает analyze.
     """
     for filename, data in files:
+        entry = {
+            "filename": filename,
+            "schema": UNKNOWN_SCHEMA,
+            "sha256": sha256_bytes(data),
+            "size_bytes": len(data),
+            "rows": 0,
+        }
+        an.files.append(entry)
         try:
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError:
             add_error(an, filename, None, None, "encoding_not_utf8")
             continue
-        reader = csv.reader(io.StringIO(text))
+        if "\x00" in text:
+            add_error(an, filename, None, None, "nul_byte")
+            continue
+        reader = csv.reader(io.StringIO(text, newline=""))
         try:
-            header = [h.strip() for h in next(reader)]
-        except StopIteration:
-            add_error(an, filename, None, None, "empty_file")
-            continue
-        schema = detect_schema(header)
-        if schema is None:
-            add_error(an, filename, 1, None, "unknown_header")
-            continue
-        an.files.append(
-            {
-                "filename": filename,
-                "schema": schema,
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "rows": 0,
-                "_text": text,  # для SourceFile: commit перепроверяет тот же текст, что видел preview
-            }
-        )
-        # Нумерация как в редакторе: строка 1 — заголовок, первая запись — строка 2.
-        for i, values in enumerate(reader, start=2):
-            if not any(v.strip() for v in values):
+            first_row = next(reader, None)
+            if first_row is None:
+                add_error(an, filename, None, None, "empty_file")
                 continue
-            if len(values) != len(header):
-                add_error(an, filename, i, None, "column_count")
+            header = [h.strip() for h in first_row]
+            schema = detect_schema(header)
+            if schema is None:
+                add_error(an, filename, 1, None, "unknown_header")
                 continue
-            raw = dict(zip(header, values, strict=False))
-            parsed = parse_row(schema, raw, an, filename, i)
-            an.files[-1]["rows"] += 1
-            an.counts[schema]["rows"] += 1
-            if parsed is None:
-                continue
-            key = "|".join(str(raw[f]).strip() for f in KEY_FIELDS[schema])
-            an.rows.append(Row(schema, filename, i, raw, parsed, key, sha256(canonical_payload(raw))))
+            entry["schema"] = schema
+            # Нумерация как в редакторе: строка 1 — заголовок, первая запись — строка 2.
+            for i, values in enumerate(reader, start=2):
+                if not any(v.strip() for v in values):
+                    continue
+                if len(values) != len(header):
+                    add_error(an, filename, i, None, "column_count")
+                    continue
+                raw = dict(zip(header, values, strict=False))
+                parsed = parse_row(schema, raw, an, filename, i)
+                entry["rows"] += 1
+                an.counts[schema]["rows"] += 1
+                if parsed is None:
+                    continue
+                key = "|".join(str(raw[f]).strip() for f in KEY_FIELDS[schema])
+                an.rows.append(Row(schema, filename, i, raw, parsed, key, sha256(canonical_payload(raw))))
+        except csv.Error:
+            add_error(an, filename, reader.line_num, None, "invalid_csv")
 
 
 def machine_ids(files: list[tuple[str, bytes]]) -> set[str]:
@@ -268,12 +282,17 @@ def machine_ids(files: list[tuple[str, bytes]]) -> set[str]:
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError:
             continue
-        reader = csv.reader(io.StringIO(text))
-        header = [h.strip() for h in next(reader, [])]
-        if detect_schema(header) is None:
+        if "\x00" in text:
             continue
-        column = header.index("machine_id")
-        for values in reader:
-            if len(values) == len(header) and values[column].strip():
-                found.add(values[column].strip())
+        try:
+            reader = csv.reader(io.StringIO(text, newline=""))
+            header = [h.strip() for h in next(reader, [])]
+            if detect_schema(header) is None:
+                continue
+            column = header.index("machine_id")
+            for values in reader:
+                if len(values) == len(header) and values[column].strip():
+                    found.add(values[column].strip())
+        except csv.Error:
+            continue
     return found

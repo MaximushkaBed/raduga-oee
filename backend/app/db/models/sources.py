@@ -6,10 +6,12 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -58,19 +60,34 @@ class ImportBatch(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     committed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     report: Mapped[dict] = mapped_column(JSON, default=dict)  # файлы, смены, ошибки (файл, строка, поле, код)
-    files: Mapped[list[SourceFile]] = relationship(back_populates="batch", lazy="selectin")
+    files: Mapped[list[SourceFile]] = relationship(
+        back_populates="batch", order_by=lambda: (SourceFile.position.asc().nulls_last(), SourceFile.id)
+    )
 
 
 class SourceFile(Base):
-    """Загруженный файл пакета целиком — чтобы принятие проверяло ровно то, что было в предпросмотре."""
+    """Переданный файл пакета байт в байт — чтобы принятие проверяло ровно то, что было в предпросмотре.
+
+    Хранятся все файлы пакета, включая пустые, не в UTF-8 и с неизвестным заголовком: по ним вместе
+    сверяется контрольная сумма пакета. Содержимое не попадает в отчёт и в JSON API.
+    """
 
     __tablename__ = "source_files"
+    __table_args__ = (
+        CheckConstraint("(content_bytes IS NULL) <> (legacy_text IS NULL)", name="ck_source_files_archive_content"),
+        Index("ix_source_files_batch_position", "batch_id", "position"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id"))
+    # Порядок файлов в запросе: от него зависят порядок отчёта и то, чья строка-повтор внутри пакета станет новой.
+    position: Mapped[int | None] = mapped_column(Integer)
     filename: Mapped[str] = mapped_column(String(256))
-    schema: Mapped[str] = mapped_column(String(32))  # тип файла: shifts, states, cycles, messages, notes, …
-    sha256: Mapped[str] = mapped_column(String(64))
-    content: Mapped[str] = mapped_column(Text)
+    # тип файла: shifts, states, cycles, messages, notes, …; unknown — файл не распознан
+    schema: Mapped[str] = mapped_column(String(32))
+    sha256: Mapped[str] = mapped_column(String(64))  # SHA-256 исходных байтов
+    content_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # Если старый текст не дал исходный SHA-256, оставляем его для ручной сверки.
+    legacy_text: Mapped[str | None] = mapped_column(Text)
     batch: Mapped[ImportBatch] = relationship(back_populates="files")
 
 

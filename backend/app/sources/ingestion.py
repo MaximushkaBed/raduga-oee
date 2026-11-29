@@ -18,10 +18,9 @@ Preview ничего не добавляет в аналитику. Разбор
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -35,7 +34,7 @@ from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, Quality
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
 from app.db.session import begin_sqlite_write
 from app.db.types import utcnow
-from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256
+from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
 
 # Без этих записей итоги новой смены посчитать нельзя: пакет с такой сменой не принимается.
 REQUIRED_FOR_NEW_SHIFT = ("states", "quality", "cycles")
@@ -214,37 +213,40 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
     return an
 
 
-def batch_checksum(files: list[tuple[str, bytes]]) -> str:
+def _batch_checksum(digests: Iterable[str]) -> str:
     """Контрольная сумма пакета по содержимому файлов, не зависящая от их порядка и имён."""
-    return sha256("\n".join(sorted(hashlib.sha256(d).hexdigest() for _, d in files)))
+    return sha256("\n".join(sorted(digests)))
 
 
 def create_preview(
     db: Session, org: Organization, source: DataSource, files: list[tuple[str, bytes]], user_id: str | None
 ) -> ImportBatch:
-    """Шаг 1: сохраняет пакет со статусом preview, текстом файлов и отчётом проверки.
+    """Шаг 1: сохраняет пакет со статусом preview, исходными байтами всех файлов и отчётом проверки.
 
-    В аналитику ничего не попадает; текст файлов хранится, чтобы commit проверил то же самое.
+    В аналитику ничего не попадает. Байты хранятся только в SourceFile, чтобы commit проверил то же самое;
+    в отчёт (JSON) содержимое файлов не попадает.
     """
     an = analyze(db, org, source, files)
-    report = an.report()
-    # Текст файлов хранится только в SourceFile. В отчёт (JSON-колонка) он не попадает: изменение словаря
-    # после записи колонка не отслеживает, поэтому убираем поле до присваивания, а не после.
-    report["files"] = [{k: v for k, v in f.items() if k != "_text"} for f in report["files"]]
     batch = ImportBatch(
         organization_id=org.id,
         source_id=source.id,
         status="preview",
-        checksum=batch_checksum(files),
+        checksum=_batch_checksum(entry["sha256"] for entry in an.files),
         created_by=user_id,
-        report=report,
+        report=an.report(),
     )
     db.add(batch)
     db.flush()
-    for f in an.files:
+    # Сопоставление по позиции, а не по имени: в пакете могут быть одноимённые файлы.
+    for position, ((filename, data), entry) in enumerate(zip(files, an.files, strict=True)):
         db.add(
             SourceFile(
-                batch_id=batch.id, filename=f["filename"], schema=f["schema"], sha256=f["sha256"], content=f["_text"]
+                batch_id=batch.id,
+                position=position,
+                filename=filename,
+                schema=entry["schema"],
+                sha256=entry["sha256"],
+                content_bytes=data,
             )
         )
     db.commit()
@@ -284,16 +286,23 @@ def _lock_source_and_batch(db: Session, org: Organization, batch_id: str) -> tup
     return source, batch
 
 
-def _manifest_hashes(report: dict, stored: list[SourceFile]) -> None:
-    """Возвращает в отчёт commit SHA-256 файлов из манифеста preview.
+def _verify_stored_files(batch: ImportBatch, stored: list[SourceFile]) -> None:
+    """Отклоняет пакет, если сохранённые байты не совпадают с тем, что проверял preview.
 
-    Сессия хранит текст без BOM, и повторное кодирование дало бы другой хеш, чем у загруженных байтов
-    (ТЗ production.md, «Исходные байты»). Файлы разбираются в том же порядке, в каком сохранены, поэтому
-    сопоставление по позиции; имя файла сверяется на случай расхождения.
+    Сверяются SHA-256 каждого файла и контрольная сумма всего пакета. Так отклоняется и preview старого
+    формата, где хранился только текст распознанных файлов, — даже если это подмножество само по себе
+    дало бы допустимый импорт.
     """
-    for entry, source_file in zip(report["files"], stored, strict=False):
-        if entry["filename"] == source_file.filename:
-            entry["sha256"] = source_file.sha256
+    if any(file.content_bytes is None for file in stored):
+        code = "source_original_unavailable"
+    elif any(sha256_bytes(file.content_bytes) != file.sha256 for file in stored):
+        code = "file_hash_mismatch"
+    elif _batch_checksum(file.sha256 for file in stored) != batch.checksum:
+        code = "batch_checksum_mismatch"
+    else:
+        return
+    error = {"filename": None, "row": None, "field": None, "code": code}
+    raise ImportError_(json.dumps({"errors": [error]}))
 
 
 def commit_import(
@@ -308,8 +317,9 @@ def commit_import(
     1. найти источник пакета в организации и взять FOR UPDATE на строку data_source, затем на пакет;
     2. после захвата перечитать пакет и вызвать authorize с множеством станков всех строк пакета,
        включая совпадающие, — до выдачи сохранённого результата (authorize бросает исключение при отказе);
-    3. уже принятый пакет — вернуть сохранённый отчёт первого commit с replayed=True, ничего не записывая;
-    4. новый пакет — сверить ключи с принятыми фактами по текущему состоянию БД и вставить только новые
+    3. сверить SHA-256 сохранённых байтов каждого файла и контрольную сумму пакета;
+    4. для принятого пакета вернуть сохранённый отчёт первого commit с replayed=True;
+    5. новый пакет — сверить ключи с принятыми фактами по текущему состоянию БД и вставить только новые
        строки. Совпадающие факты дают «0 новых» в собственном отчёте пакета, тот же ключ с иным
        содержимым — ImportError_ с координатами conflict_existing_key, и ничего не записано.
 
@@ -319,9 +329,10 @@ def commit_import(
     try:
         source, batch = _lock_source_and_batch(db, org, batch_id)
         stored = list(batch.files)
-        files = [(f.filename, f.content.encode("utf-8")) for f in stored]
+        files = [(f.filename, f.content_bytes) for f in stored if f.content_bytes is not None]
         if authorize is not None:
             authorize(machine_ids(files))
+        _verify_stored_files(batch, stored)
         if batch.status == "committed":
             report = batch.report
             # Записывать нечего; commit завершает транзакцию и снимает блокировку источника.
@@ -330,9 +341,6 @@ def commit_import(
             return CommitResult(batch, report, replayed=True)
         an = analyze(db, org, source, files)
         report = an.report()
-        for f in report["files"]:
-            f.pop("_text", None)
-        _manifest_hashes(report, stored)
         if an.errors:
             raise ImportError_(json.dumps({"errors": an.errors[:MAX_REPORTED_ERRORS]}, ensure_ascii=False))
         _insert_new_rows(db, org, source, batch, an)

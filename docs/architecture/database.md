@@ -1,4 +1,4 @@
-# Физическая схема БД `da71c08b4f21`
+# Физическая схема БД `8d41ad0b62ce`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -507,10 +507,14 @@
 | `filename` | `character varying(256)` | нет | — |
 | `schema` | `character varying(32)` | нет | — |
 | `sha256` | `character varying(64)` | нет | — |
-| `content` | `text` | нет | — |
+| `legacy_text` | `text` | да | — |
+| `content_bytes` | `bytea` | да | — |
+| `position` | `integer` | да | — |
 
+- `ck_source_files_archive_content` — `CHECK (((content_bytes IS NULL) <> (legacy_text IS NULL)))`
 - `source_files_batch_id_fkey` — `FOREIGN KEY (batch_id) REFERENCES import_batches(id)`
 - `source_files_pkey` — `PRIMARY KEY (id)`
+- `CREATE INDEX ix_source_files_batch_position ON public.source_files USING btree (batch_id, "position")`
 
 ## state_observations
 
