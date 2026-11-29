@@ -25,7 +25,8 @@ export function ErrorBox({ error, onRetry }: { error: ApiError; onRetry?: () => 
     <div className="state-box alert alert-error" role="alert">
       {text}
       {onRetry && (
-        <button className="btn btn-ghost" onClick={onRetry}>
+        // type="button": ErrorBox бывает внутри формы, и без него «Повторить» отправил бы её
+        <button type="button" className="btn btn-ghost" onClick={onRetry}>
           Повторить
         </button>
       )}

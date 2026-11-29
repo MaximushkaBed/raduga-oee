@@ -1,0 +1,47 @@
+/*
+ * Единственная точка входа стилей (подключается в main.tsx).
+ *   tokens.css, base.css — цвета, шрифт, сброс и служебные классы;
+ *   layout/      — оболочка, колонки, общий адаптив;
+ *   components/  — элементы, общие для нескольких экранов (кнопки, таблицы, вкладки, графики, алерты);
+ *   screens/     — стили конкретных экранов (номера — как в spec/docs).
+ * Порядок импортов повторяет порядок правил прежнего единого index.css, поэтому компоненты и экраны
+ * чередуются. Не сортируйте список: у многих правил одинаковая специфичность, и после перестановки
+ * поздний адаптив (@media) или модификатор перестанет перекрывать базовое правило.
+ * Правило, которое что-то перекрывает, кладите в файл, импортированный позже перекрываемого.
+ */
+@import './tokens.css';
+@import './base.css';
+@import './layout/shell.css';
+
+@import './components/page-head.css';
+@import './components/buttons.css';
+@import './components/panel.css';
+@import './components/alerts.css';
+@import './components/kpis.css';
+@import './layout/columns.css';
+@import './components/tabs.css';
+@import './components/charts.css';
+@import './components/chart-legend.css';
+@import './screens/overview.css';
+@import './components/table.css';
+@import './components/badges.css';
+
+@import './screens/events.css';
+@import './screens/login.css';
+@import './screens/import.css';
+@import './layout/responsive.css';
+
+@import './components/alert-info.css';
+@import './components/segmented.css';
+@import './screens/emulator.css';
+@import './screens/episode.css';
+@import './screens/summary.css';
+@import './screens/members.css';
+
+@import './screens/scenario-new.css';
+@import './screens/scenario-run.css';
+@import './components/forecast-chart.css';
+@import './screens/forecast.css';
+@import './screens/compare.css';
+@import './screens/scenarios-responsive.css';
+@import './screens/events-review.css';

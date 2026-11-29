@@ -1,0 +1,211 @@
+/**
+ * Экран 02 «Смены» и выбор смены в шапке экрана 01. Главное правило ТЗ: неизвестное — «—», а не 0.
+ * У неполной смены (нет связи) годные — только по зарегистрированной части (помечены «*»), а выполнение
+ * и OEE неизвестны: показать их нулём значило бы выдать догадку за провал смены.
+ */
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { makeAnalysis } from '../test/fixtures'
+import { incompleteShift, makeShift } from '../test/data/shifts'
+import { renderApp } from '../test/render-app'
+import { errorReply, makeCaps, renderWithApp, reply, type MockReply } from '../test/test-utils'
+import { ShiftPicker } from './ShiftPicker'
+
+const SHIFTS = '/api/v1/organizations/demo/shifts'
+/** Неразрывный пробел — разделитель тысяч в ru-RU. */
+const NBSP = String.fromCharCode(0xa0)
+
+/** Через маршруты приложения: страница монтируется уже с загруженной сессией, как у пользователя. */
+function renderShifts(route = '/shifts?source=training-01', shifts: MockReply = reply({ data: [] })) {
+  const user = userEvent.setup()
+  const view = renderApp(route, { routes: { [`GET ${SHIFTS}`]: shifts } })
+  return { user, ...view }
+}
+
+const cells = (name: string) =>
+  within(screen.getByRole('row', { name: new RegExp(name) }))
+    .getAllByRole('cell')
+    .map((c) => c.textContent)
+
+describe('ShiftsPage: таблица смен', () => {
+  it('полная смена: годные / задание, выполнение и OEE в процентах, данные полные', async () => {
+    renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
+    await screen.findByRole('row', { name: /S01/ })
+    expect(cells('S01')).toEqual([
+      'S01',
+      '1 ноября 2026 г.',
+      'TPA-01',
+      'Крышка 38 мм',
+      `1${NBSP}368 / 1${NBSP}500`,
+      '91,2%',
+      '76,0%',
+      'Полные',
+      'разобраны',
+    ])
+    expect(screen.queryByText(/Годные только по зарегистрированной части/)).not.toBeInTheDocument()
+  })
+
+  it('неполная смена: годные со «*», выполнение и OEE «—», а не 0; сноска объясняет звёздочку', async () => {
+    renderShifts('/shifts?source=training-01', reply({ data: [makeShift(), incompleteShift()] }))
+    await screen.findByRole('row', { name: /S03/ })
+    const [, , , , good, fulfillment, oee, data, events] = cells('S03')
+    expect(good).toBe(`1${NBSP}102* / 1${NBSP}500`)
+    expect(fulfillment).toBe('—')
+    expect(oee).toBe('—')
+    expect(data).toBe('Частичные · 50 мин без связи')
+    expect(events).toBe('2 на проверке')
+    expect(screen.getByText(/Годные только по зарегистрированной части/)).toHaveTextContent(
+      'полный OEE и выполнение задания неизвестны',
+    )
+  })
+
+  it('неизвестные годные — тоже «—», а не 0', async () => {
+    renderShifts('/shifts?source=training-01', reply({ data: [incompleteShift({ good: null })] }))
+    await screen.findByRole('row', { name: /S03/ })
+    expect(cells('S03')[4]).toBe(`—* / 1${NBSP}500`)
+  })
+
+  it('итоги: число смен и станков с правильным окончанием, сколько с неполными данными', async () => {
+    renderShifts(
+      '/shifts?source=training-01',
+      reply({ data: [makeShift(), incompleteShift(), makeShift({ id: 's2', external_id: 'S02' })] }),
+    )
+    expect(await screen.findByText(/с неполными данными/)).toHaveTextContent(
+      '3 смены · 2 станка · 1 с неполными данными',
+    )
+  })
+
+  it('один станок и одна смена — «1 смена · 1 станок»', async () => {
+    renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
+    expect(await screen.findByText(/с неполными данными/)).toHaveTextContent(
+      '1 смена · 1 станок · 0 с неполными данными',
+    )
+  })
+
+  it('пустой список — нулевые итоги без сноски', async () => {
+    renderShifts()
+    expect(await screen.findByText(/с неполными данными/)).toHaveTextContent('0 смен · 0 станков')
+    expect(screen.queryByText(/Годные только/)).not.toBeInTheDocument()
+  })
+
+  it('источник из адреса уходит в запрос — переход «назад» не переключает его молча', async () => {
+    const { fetch } = renderShifts('/shifts?source=plant-import')
+    await screen.findByText(/с неполными данными/)
+    expect(fetch.callsTo('GET', SHIFTS)[0].url).toBe(`${SHIFTS}?source=plant-import`)
+  })
+
+  it('без source в адресе — источник по умолчанию из /capabilities', async () => {
+    const { fetch } = renderShifts('/shifts')
+    await screen.findByText(/с неполными данными/)
+    expect(fetch.callsTo('GET', SHIFTS)[0].url).toBe(`${SHIFTS}?source=training-01`)
+  })
+
+  it('отсечка until: в запросе и в подзаголовке местным временем из ISO', async () => {
+    const until = '2026-11-07T16:00:00+05:00'
+    const { fetch } = renderShifts(`/shifts?source=training-01&until=${encodeURIComponent(until)}`)
+    expect(await screen.findByText(/история с отсечкой/)).toHaveTextContent('история с отсечкой 07.11 16:00')
+    expect(fetch.callsTo('GET', SHIFTS)[0].search.get('until')).toBe(until)
+  })
+
+  it('клик по строке ведёт на обзор смены с тем же источником', async () => {
+    const { user } = renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
+    const link = await screen.findByRole('link', { name: 'S01' })
+    // настоящий адрес у ссылки — для «открыть в новой вкладке»
+    expect(link).toHaveAttribute('href', '/shifts/shift-s01?source=training-01')
+    await user.click(screen.getByRole('row', { name: /S01/ }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/shifts/shift-s01?source=training-01')
+  })
+
+  it('клик по самой ссылке тоже переходит внутри приложения, без перезагрузки страницы', async () => {
+    const { user } = renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
+    await user.click(await screen.findByRole('link', { name: 'S01' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/shifts/shift-s01?source=training-01')
+  })
+
+  it('ошибка — общий текст 404 без подробностей; пока грузится — индикатор', async () => {
+    renderShifts('/shifts?source=training-01', { ...errorReply(404, 'not_found', 'Источник x не найден'), delay: 30 })
+    await waitFor(() => expect(screen.getByText('Загрузка…')).toBeInTheDocument())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Объект не найден или недоступен в вашей области.')
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+})
+
+describe('ShiftPicker: выбор станка и даты', () => {
+  const shifts = [
+    makeShift({ id: 'a-02', machine: 'TPA-01', date: '2026-11-02' }),
+    makeShift({ id: 'a-01', machine: 'TPA-01', date: '2026-11-01' }),
+    makeShift({ id: 'b-01', machine: 'TPA-02', date: '2026-11-01' }),
+    makeShift({ id: 'b-03', machine: 'TPA-02', date: '2026-11-03' }),
+  ]
+  const current = { ...makeAnalysis().context, machine: 'TPA-01', date: '2026-11-01' }
+
+  function renderPicker(source = 'training-01', data: MockReply = reply({ data: shifts })) {
+    const onPick = vi.fn()
+    const user = userEvent.setup()
+    const view = renderWithApp(<ShiftPicker org="demo" source={source} current={current} onPick={onPick} />, {
+      caps: makeCaps(['production.read'], {
+        sources: [
+          { slug: 'training-01', title: 'Учебный набор', kind: 'training' },
+          { slug: 'plant-import', title: 'Импорт CSV цеха', kind: 'import' },
+        ],
+      }),
+      routes: { [`GET ${SHIFTS}`]: data },
+    })
+    return { user, onPick, ...view }
+  }
+
+  const machineSelect = () => screen.getByRole('combobox', { name: 'Станок' })
+  const dateSelect = () => screen.getByRole('combobox', { name: 'Дата смены' })
+  const options = (el: HTMLElement) =>
+    within(el)
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+
+  it('станки — без повторов и по порядку; даты — только текущего станка, по порядку', async () => {
+    renderPicker()
+    await screen.findByRole('option', { name: 'TPA-02' })
+    expect(options(machineSelect())).toEqual(['TPA-01', 'TPA-02'])
+    expect(options(dateSelect())).toEqual(['1 ноября 2026 г.', '2 ноября 2026 г.'])
+    expect(machineSelect()).toHaveValue('TPA-01')
+    expect(dateSelect()).toHaveValue('2026-11-01')
+  })
+
+  it('смена даты выбирает существующую смену этого станка', async () => {
+    const { user, onPick } = renderPicker()
+    await screen.findByRole('option', { name: '2 ноября 2026 г.' })
+    await user.selectOptions(dateSelect(), '2 ноября 2026 г.')
+    expect(onPick).toHaveBeenCalledWith('a-02')
+  })
+
+  it('смена станка сохраняет дату, если на нём есть смена в этот день', async () => {
+    const { user, onPick } = renderPicker()
+    await screen.findByRole('option', { name: 'TPA-02' })
+    await user.selectOptions(machineSelect(), 'TPA-02')
+    expect(onPick).toHaveBeenCalledWith('b-01')
+  })
+
+  it('на новом станке нет этой даты — берётся его первая смена, адрес не собирается из догадок', async () => {
+    const twoDays = [shifts[0], makeShift({ id: 'b-05', machine: 'TPA-02', date: '2026-11-05' })]
+    const { user, onPick } = renderPicker('training-01', reply({ data: twoDays }))
+    await screen.findByRole('option', { name: 'TPA-02' })
+    await user.selectOptions(machineSelect(), 'TPA-02')
+    expect(onPick).toHaveBeenCalledWith('b-05')
+  })
+
+  it('источник — плашка с названием из разрешений; неизвестный — своим кодом', async () => {
+    const first = renderPicker('plant-import')
+    expect(await screen.findByTitle('Источник данных')).toHaveTextContent('Импорт CSV цеха')
+    await waitFor(() => expect(first.fetch.callsTo('GET', SHIFTS)[0].url).toBe(`${SHIFTS}?source=plant-import`))
+    first.unmount()
+
+    renderPicker('lab-42')
+    await waitFor(() => expect(screen.getByTitle('Источник данных')).toHaveTextContent('lab-42'))
+  })
+
+  it('пока список не загружен или не загрузился — пустые списки, без падения', async () => {
+    const { fetch } = renderPicker('training-01', errorReply(500, 'error', 'Сбой'))
+    await waitFor(() => expect(fetch.callsTo('GET', SHIFTS)).toHaveLength(1))
+    expect(within(machineSelect()).queryAllByRole('option')).toEqual([])
+  })
+})

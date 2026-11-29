@@ -1,0 +1,114 @@
+/*
+ * Экраны 06 и 07: таймлайн прогона, боковая колонка «ключ — значение», факторы, чек-лист действий.
+ * В конце — мелкие отступы, которые пришли вместе со сценариями для эмулятора, обзора и сравнения.
+ */
+.timeline-card {
+  border: 1px solid var(--divider);
+  border-radius: 16px;
+  padding: 18px 20px;
+  margin-top: 14px;
+  background: var(--surface);
+  display: grid;
+  gap: 8px;
+}
+.progress.big {
+  height: 12px;
+}
+.controls-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.segmented button.active.lime {
+  background: var(--lime);
+  color: var(--ink);
+}
+.scen-side {
+  border-left: 1px solid var(--divider);
+  padding-left: 24px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.kv {
+  margin: 0;
+}
+.kv div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--divider);
+}
+.kv dt {
+  color: var(--muted);
+}
+.kv dd {
+  margin: 0;
+  text-align: right;
+}
+.chips-ro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chips-ro span {
+  background: #ecede7;
+  border-radius: 16px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.factors {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.factors li {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  font-weight: 600;
+}
+.factors .arrow {
+  color: var(--warning);
+  font-size: 18px;
+}
+.fc-kpis .kpi-value.mid {
+  font-size: 28px;
+}
+.check-progress {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.pill-ok {
+  background: var(--lime);
+  border-radius: 10px;
+  padding: 3px 10px;
+}
+.actions-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+.actions-list li {
+  display: grid;
+}
+.row-actions {
+  display: flex;
+  gap: 14px;
+}
+.what-if {
+  margin-left: 14px;
+}
+.back-btn {
+  margin-bottom: 12px;
+}
+.source-chip.inline {
+  padding: 2px 10px;
+}

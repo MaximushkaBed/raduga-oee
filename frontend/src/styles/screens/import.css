@@ -1,0 +1,16 @@
+/*
+ * Экран 08 — источники (SourcesPage): строка загрузки CSV и предпросмотр перед импортом.
+ */
+.import-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.file-btn input {
+  display: none;
+}
+.preview {
+  margin-top: 12px;
+}

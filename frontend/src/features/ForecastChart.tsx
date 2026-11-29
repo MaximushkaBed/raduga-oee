@@ -59,11 +59,13 @@ export function ForecastChart({
   view.observations.forEach((o) => o.good != null && values.push(o.good))
   view.forecasts.forEach((f) => values.push(f.range_low, f.range_high))
   const lo = Math.floor((Math.min(...values) * Y_FLOOR) / 100) * 100
-  const hi = Math.ceil((Math.max(...values) * Y_HEADROOM) / 100) * 100
+  // минимальный размах — одна сотня: при задании 0 и без значений lo = hi, и шаг подписей оси был бы
+  // нулевым (бесконечный цикл ниже)
+  const hi = Math.max(Math.ceil((Math.max(...values) * Y_HEADROOM) / 100) * 100, lo + 100)
   const lastIndex = Math.max(days.length - 1, 1)
   const sx = (i: number) => pad.l + (i / lastIndex) * (W - pad.l - pad.r)
-  // `|| 1` защищает от деления на ноль, если все значения совпали
-  const sy = (v: number) => pad.t + (1 - (v - lo) / (hi - lo || 1)) * (H - pad.t - pad.b)
+  // hi > lo всегда (см. выше), деления на ноль нет
+  const sy = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b)
   const complete = view.observations.filter((o) => o.complete && o.good != null)
   const linePts = complete.map((o) => `${sx(idx.get(o.shift) ?? 0).toFixed(1)},${sy(o.good!).toFixed(1)}`).join(' ')
   // «Сейчас» — у последней наступившей смены

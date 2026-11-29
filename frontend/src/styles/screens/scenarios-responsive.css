@@ -1,0 +1,20 @@
+/*
+ * Адаптив экранов сценариев и прогноза (05, 06, 07, 11). Стоит после всех их правил, как в исходном каскаде.
+ */
+@media (max-width: 1180px) {
+  .scen-layout,
+  .scen-run {
+    grid-template-columns: 1fr;
+  }
+  .scen-side {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .cond-grid,
+  .two-cols {
+    grid-template-columns: 1fr;
+  }
+  .dark-kpis b {
+    font-size: 24px;
+  }
+}

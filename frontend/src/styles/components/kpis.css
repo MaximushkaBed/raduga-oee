@@ -1,0 +1,52 @@
+/*
+ * Ряд крупных показателей (OEE, доступность, производительность, качество) и раскрытая формула.
+ * Ряд .kpis есть на обзоре, событиях, эмуляторе, сводке и прогнозе; формула — только на обзоре станка.
+ */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--divider);
+  padding: 16px 0;
+}
+.kpi {
+  padding: 0 24px;
+  border-left: 1px solid var(--divider);
+  display: grid;
+}
+.kpi:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+.kpi-label {
+  font-weight: 550;
+}
+.kpi-value {
+  font-size: 52px;
+  font-weight: 780;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.kpi-sub {
+  color: var(--muted);
+}
+.kpi-button {
+  all: unset;
+  display: grid;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.kpi-button:hover .kpi-sub {
+  color: var(--cobalt);
+}
+.kpi-button:disabled {
+  cursor: default;
+}
+.formula {
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  padding: 14px 18px;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}

@@ -1,0 +1,73 @@
+/**
+ * Панель «Остановки» экрана 01: таблица остановок смены (строка ведёт на экран 03), итоги времени
+ * и простой по причинам из решений мастера.
+ */
+import { Link, useNavigate } from 'react-router-dom'
+import { qs } from '../../shared/api'
+import { date, minutes, range } from '../../shared/format'
+import { IconArrow, IconChevron } from '../../shared/icons'
+import type { Analysis } from '../../shared/types'
+import { AiCell, DecisionCell } from './EventCells'
+import { downtimeReasonsText, eventUrl } from './shiftView'
+
+/** Ссылка в первой ячейке дублирует клик по строке — чтобы переход был доступен с клавиатуры. */
+export function StopsPanel({ a, source }: { a: Analysis; source: string }) {
+  const navigate = useNavigate()
+  const mt = a.metrics
+  // секунды простоя по причинам из решений мастера; `total` — сумма, `pending` — остановки ещё без решения
+  const cats = a.downtime_by_category_seconds
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>
+          Остановки <span className="count">{a.events.length}</span>
+        </h2>
+        <Link to={`/events${qs({ source, shift: a.context.shift_id, status: 'all' })}`} className="link">
+          Все события <IconArrow />
+        </Link>
+      </div>
+      {a.events.length === 0 ? (
+        <p className="muted">Остановок в смене нет.</p>
+      ) : (
+        <table className="table clickable">
+          <thead>
+            <tr>
+              <th>Интервал</th>
+              <th>Длительность</th>
+              <th>Вероятная причина</th>
+              <th>Решение</th>
+              <th aria-label="Открыть" />
+            </tr>
+          </thead>
+          <tbody>
+            {a.events.map((e) => (
+              <tr key={e.id} onClick={() => navigate(eventUrl(e.id, source, a.context.shift_id))}>
+                <td>
+                  <Link to={eventUrl(e.id, source, a.context.shift_id)}>{range(e.start, e.end)}</Link>
+                </td>
+                <td>{minutes(e.duration_seconds)}</td>
+                <td>
+                  <AiCell e={e} />
+                </td>
+                <td>
+                  <DecisionCell e={e} />
+                </td>
+                <td className="chev">
+                  <IconChevron />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="footnote">
+        {minutes(mt.planned_seconds)} план · {minutes(mt.run_seconds)} работа · {minutes(mt.stop_seconds)} простой
+        {mt.no_signal_seconds > 0 && <> · {minutes(mt.no_signal_seconds)} нет связи</>}
+        {cats.total > 0 && <> · по причинам: {downtimeReasonsText(cats)}</>}
+      </div>
+      <div className="footnote">
+        {a.context.source_title} · {date(a.context.date)} · время местное (UTC+05:00)
+      </div>
+    </section>
+  )
+}

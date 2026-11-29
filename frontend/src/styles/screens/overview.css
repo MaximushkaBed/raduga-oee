@@ -1,0 +1,104 @@
+/*
+ * Обзор смены и сводка руководителя (экраны 01 и 16): карточка эпизода, блок «что требует внимания»
+ * и разложение потерь с цветными точками.
+ */
+.episode-card {
+  margin-top: 14px;
+  background: var(--warning-soft);
+  border-radius: var(--radius-panel);
+  padding: 14px 16px;
+}
+.episode-head {
+  display: flex;
+  justify-content: space-between;
+}
+.episode-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 16px;
+  margin: 10px 0;
+}
+.episode-stats div {
+  display: grid;
+}
+.episode-stats b {
+  font-size: 20px;
+}
+.episode-stats span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.states-tab {
+  display: grid;
+  gap: 10px;
+}
+
+.attention {
+  border-bottom: 1px solid var(--divider);
+  padding-bottom: 18px;
+}
+.eyebrow {
+  color: #c0852f;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.attention h3 {
+  font-size: 26px;
+  margin: 6px 0;
+  line-height: 1.15;
+}
+.attention p {
+  margin: 0 0 8px;
+  color: #464946;
+}
+.losses h3 {
+  margin-top: 18px;
+  font-size: 22px;
+}
+.lossbar {
+  display: flex;
+  height: 16px;
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 14px 0;
+  gap: 2px;
+}
+.dot-stop {
+  background: var(--stopped);
+}
+.dot-slow {
+  background: var(--warning);
+}
+.dot-scrap {
+  background: var(--scrap);
+}
+.losses dl {
+  margin: 0;
+}
+.losses dl div {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.losses dt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.losses dd {
+  margin: 0;
+}
+.losses .total {
+  border-top: 1px solid var(--divider);
+  margin-top: 10px;
+  padding-top: 12px;
+  font-weight: 700;
+}
+.dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: inline-block;
+}

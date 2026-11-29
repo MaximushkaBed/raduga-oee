@@ -19,6 +19,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Тело ошибки по контракту API: `{ error: { code, message, details } }`. */
+interface ErrorBody {
+  code?: string
+  message?: string
+  details?: unknown
+}
+
 /** Выполняет запрос; JSON-тело сериализуется само, `FormData` (загрузка CSV) уходит как есть. */
 async function request<T>(
   method: string,
@@ -42,12 +49,28 @@ async function request<T>(
   }
   // пустое тело (например, 204) — это null, а не ошибка разбора JSON
   const text = await res.text()
-  const data = text ? JSON.parse(text) : null
+  const data = parseJson(text)
   if (!res.ok) {
-    const err = data?.error ?? {}
-    throw new ApiError(res.status, err.code ?? 'error', err.message ?? `Ошибка ${res.status}`, err.details)
+    const err: ErrorBody = (data.ok ? (data.value as { error?: ErrorBody } | null)?.error : undefined) ?? {}
+    // `||`, а не `??`: сервер может прислать пустой message, и экран показал бы пустую ошибку
+    throw new ApiError(res.status, err.code || 'error', err.message || `Ошибка ${res.status}`, err.details)
   }
-  return data as T
+  if (!data.ok) throw new ApiError(res.status, 'bad_response', 'Сервер вернул ответ в неожиданном формате.')
+  return data.value as T
+}
+
+/**
+ * Разбирает тело ответа. Не-JSON — не исключение: необработанная ошибка сервера приходит текстом
+ * «Internal Server Error», а прокси отвечает HTML-страницей 502; экран должен увидеть `ApiError`
+ * со статусом ответа, а не `SyntaxError`.
+ */
+function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
+  if (!text) return { ok: true, value: null }
+  try {
+    return { ok: true, value: JSON.parse(text) }
+  } catch {
+    return { ok: false }
+  }
 }
 
 /** Методы API. `headers` нужны для `Idempotency-Key` при сохранении решения мастера. */

@@ -1,0 +1,23 @@
+/*
+ * Вкладки. Неактивная вкладка «скоро» (.tab.disabled) описана в screens/members.css рядом с экраном 17.
+ */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--divider);
+  margin: 14px 0 10px;
+}
+.tab {
+  background: none;
+  border: 0;
+  padding: 8px 14px;
+  cursor: pointer;
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 550;
+}
+.tab.active {
+  color: var(--ink);
+  border-bottom-color: var(--cobalt);
+}

@@ -1,0 +1,134 @@
+/**
+ * Блок «Решение мастера» на экране 03. ИИ только предлагает категорию; окончательное решение —
+ * мастер, и проверяет его право сервер (ADR-0007). Правила версий и идемпотентности — в
+ * `useDecisionSave` (ADR-0006).
+ */
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { qs } from '../../shared/api'
+import { dateTime } from '../../shared/format'
+import type { Decision, EventDetail, EventRow } from '../../shared/types'
+import { choiceDiffers, nextPendingEvent } from './decision'
+import { DecisionForm } from './DecisionForm'
+import { DecisionHistory } from './DecisionHistory'
+import { useDecisionSave } from './useDecisionSave'
+
+/**
+ * Решение мастера о причине остановки.
+ *
+ * - Без права `decide` — только просмотр сохранённого решения: неработающее подтверждение
+ *   не показывается (ТЗ).
+ * - Если ИИ предложил категорию, она предвыбрана: «Подтвердить» сохраняет её, «Изменить причину»
+ *   переводит фокус в выбор. Комментарий появляется, когда выбор отличается от предложения или решения.
+ * - `expected_version` и `Idempotency-Key` — см. `useDecisionSave`: при 409 предлагается «Обновить данные».
+ */
+export function DecisionBlock({
+  e,
+  org,
+  source,
+  onSaved,
+  queue,
+  onNext,
+  suggested,
+}: {
+  e: EventDetail
+  org: string
+  /** источник из адреса: «К обзору смены» не должен молча переключать его на первый */
+  source: string
+  onSaved: () => Promise<void>
+  queue: EventRow[]
+  onNext: (id: string) => void
+  suggested: string | null
+}) {
+  const current = e.decision
+  const [editing, setEditing] = useState(!current)
+  const [choice, setChoice] = useState<string | null>(current?.category ?? suggested)
+  const [comment, setComment] = useState('')
+  const [justSaved, setJustSaved] = useState(false)
+  const { saving, error, save } = useDecisionSave(org, e.id, e.version, onSaved)
+
+  // предложение ИИ может прийти позже монтирования (анализ закончился) — тогда предвыбираем его
+  useEffect(() => {
+    if (!current && choice === null && suggested) setChoice(suggested)
+  }, [suggested, current, choice])
+
+  const differs = choiceDiffers(choice, current, suggested)
+  const nextPending = useMemo(() => nextPendingEvent(queue, e.id), [queue, e.id])
+
+  if (!e.permissions.decide) return <DecisionReadOnly current={current} />
+
+  function submit() {
+    if (!choice) return
+    void save(choice, comment, () => {
+      setJustSaved(true)
+      setEditing(false)
+      setComment('')
+    })
+  }
+
+  return (
+    <div className="decision">
+      <h3>Решение мастера</h3>
+      {current && !editing ? (
+        <>
+          {justSaved && (
+            <div className="alert alert-ok" role="status">
+              Решение сохранено
+            </div>
+          )}
+          <p className="decision-current">
+            <b>{current.category_title}</b> · {current.author}, {dateTime(current.created_at)} · версия{' '}
+            {current.revision}
+            {current.comment && <> — «{current.comment}»</>}
+          </p>
+          <div className="actions">
+            {nextPending && (
+              <button type="button" className="btn btn-primary" onClick={() => onNext(nextPending.id)}>
+                Следующая на проверке
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)}>
+              Изменить решение
+            </button>
+            <Link className="btn btn-ghost" to={`/shifts/${e.shift_id}${qs({ source })}`}>
+              К обзору смены
+            </Link>
+          </div>
+        </>
+      ) : (
+        <DecisionForm
+          current={current}
+          suggested={suggested}
+          choice={choice}
+          onChoice={setChoice}
+          comment={comment}
+          onComment={setComment}
+          differs={differs}
+          saving={saving}
+          error={error}
+          onSave={submit}
+          onRefresh={() => void onSaved()}
+          onCancel={() => setEditing(false)}
+        />
+      )}
+      <DecisionHistory decisions={e.decision_history} assessments={e.assessment_history} />
+    </div>
+  )
+}
+
+/** Решение без права `decide`: только сохранённая причина или пояснение, кто может её подтвердить. */
+function DecisionReadOnly({ current }: { current: Decision | null }) {
+  return (
+    <div className="decision">
+      <h3>Решение мастера</h3>
+      {current ? (
+        <p>
+          <b>{current.category_title}</b> · {current.author}, {dateTime(current.created_at)}
+          {current.comment && <> — «{current.comment}»</>}
+        </p>
+      ) : (
+        <p className="muted">Решение не сохранено. Подтверждать причину может мастер этого участка.</p>
+      )}
+    </div>
+  )
+}

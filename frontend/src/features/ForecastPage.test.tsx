@@ -1,0 +1,218 @@
+/**
+ * Экран 07 «Прогноз» (`/forecasts/:id`) и список прогнозов (`/forecasts`). Правила: выпущенный прогноз
+ * показывается как есть, факт и ошибка до проверки неизвестны («—», не 0), неполная целевая смена —
+ * «Проверка отложена», а не ошибка, посчитанная по нулю; «Исходные наблюдения» — с отсечкой на момент выпуска.
+ */
+import { screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { renderApp } from '../test/render-app'
+import { errorReply, makeCaps, reply, type MockReply } from '../test/test-utils'
+import { deferred, evaluated, forecastFor, makeForecastDetail } from '../test/data/forecast'
+import { makeScenarioRun } from '../test/data/scenarios'
+import type { ForecastInfo, RunInfo } from '../shared/types'
+
+const ORG = '/api/v1/organizations/demo'
+const caps = makeCaps(['production.read', 'scenarios.read'])
+
+/** Пример экрана 07: прогноз на D15 проверен (факт 1 298, ошибка 32), на D16 и D17 — ожидаются. */
+const fc15 = forecastFor(15, { evaluation: evaluated(1298, 1330, true), target_shift_id: 'shift-d15' })
+const fc16 = forecastFor(16, { predicted_good: 1320, range_low: 1230, range_high: 1410 })
+const fc17 = forecastFor(17, { predicted_good: 1310, range_low: 1220, range_high: 1400 })
+
+function renderForecast(forecast: ForecastInfo, forecasts: ForecastInfo[] = [forecast], run?: RunInfo) {
+  return renderApp(`/forecasts/${forecast.id}`, {
+    caps,
+    routes: { [`GET ${ORG}/forecasts/${forecast.id}`]: reply(makeForecastDetail(forecast, { forecasts }, run)) },
+  })
+}
+
+/** Значение пункта «Проверка прогноза» по его подписи. */
+const check = (term: string) => screen.getByText(term, { selector: 'dt' }).nextElementSibling as HTMLElement
+
+/** Ячейки строки таблицы прогнозов по смене; неразрывные пробелы — как обычные. */
+function tableRow(shift: string) {
+  const row = screen.getByRole('link', { name: new RegExp(`^${shift} ·`) }).closest('tr')!
+  return within(row)
+    .getAllByRole('cell')
+    .map((c) => (c.textContent ?? '').replace(/\s/g, ' '))
+}
+
+describe('ForecastPage: выпущенный прогноз и его проверка', () => {
+  it('прогноз, проверка по факту и счётчики — числа с сервера', async () => {
+    renderForecast(fc15, [fc15, fc16, fc17])
+    expect(await screen.findByRole('heading', { name: 'Прогноз', level: 1 })).toBeInTheDocument()
+    expect(screen.getByText('Постепенное замедление · TPA-01', { selector: '.subtitle' })).toBeInTheDocument()
+    expect(screen.getByText('День 15 из 21')).toBeInTheDocument()
+    expect(screen.getByText('Пауза')).toBeInTheDocument()
+
+    expect(screen.getByText('Прогноз выпущен').nextElementSibling).toHaveTextContent('14 нояб., 16:00')
+    expect(screen.getByText('Смена', { selector: '.kpi-label' }).nextElementSibling).toHaveTextContent(
+      '15 ноября 2026 г.',
+    )
+    expect(screen.getByText('D15, задание 1 500')).toBeInTheDocument()
+    expect(screen.getByText('Прогноз выпуска').nextElementSibling).toHaveTextContent('1 330 шт')
+
+    expect(check('Прогноз')).toHaveTextContent('1 330 шт')
+    expect(check('Факт')).toHaveTextContent('1 298 шт')
+    expect(check('Ошибка')).toHaveTextContent('32 шт')
+    expect(check('Диапазон')).toHaveTextContent('1 240–1 420 шт')
+    expect(check('Результат')).toHaveTextContent('✓ В диапазоне')
+    expect(screen.getByText('1 проверен')).toBeInTheDocument()
+    expect(screen.getByText('2 ожидают')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Годные изделия по сменам: наблюдения и прогноз' })).toBeInTheDocument()
+  })
+
+  it('таблица прогнозов: каждая строка — отдельный выпущенный прогноз; у непроверенных факт и ошибка — «—»', async () => {
+    renderForecast(fc15, [fc15, fc16, fc17])
+    await screen.findByRole('heading', { name: 'Прогнозы по сменам' })
+    expect(tableRow('D15')).toEqual([
+      'D15 · 15.11',
+      '14 нояб., 16:00',
+      '1 330',
+      '1 240–1 420',
+      '1 298',
+      '32',
+      ' Проверен, в диапазоне',
+    ])
+    expect(tableRow('D16')).toEqual(['D16 · 16.11', '15 нояб., 16:00', '1 320', '1 230–1 410', '—', '—', ' Ожидается'])
+    // открытый прогноз выделен в таблице
+    expect(screen.getByRole('link', { name: 'D15 · 15.11' }).closest('tr')).toHaveClass('row-selected')
+    expect(screen.getByRole('link', { name: 'D16 · 16.11' })).toHaveAttribute('href', '/forecasts/fc-16')
+  })
+
+  it('прогноз ещё не проверен — факт и ошибка неизвестны («—», не 0), результат «ожидается»', async () => {
+    renderForecast(fc16, [fc15, fc16, fc17])
+    await screen.findByText('Проверка прогноза')
+    expect(check('Факт')).toHaveTextContent(/^—$/)
+    expect(check('Ошибка')).toHaveTextContent(/^—$/)
+    expect(check('Результат')).toHaveTextContent('ожидается')
+    expect(screen.getByText('Результат смены появится после её окончания')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Открыть результат смены/ })).not.toBeInTheDocument()
+  })
+
+  it('честный ноль годных — «0 шт», а не «—»: ноль известен, это не «нет данных»', async () => {
+    const zero = forecastFor(15, { evaluation: evaluated(0, 1330, false) })
+    renderForecast(zero)
+    await screen.findByText('Проверка прогноза')
+    expect(check('Факт')).toHaveTextContent('0 шт')
+    expect(check('Ошибка')).toHaveTextContent('1 330 шт')
+    expect(check('Результат')).toHaveTextContent('Вне диапазона')
+    expect(tableRow('D15')).toContain(' Проверен, вне диапазона')
+  })
+
+  it('неполная целевая смена — «Проверка отложена», без факта и ошибки; в счётчик проверенных не входит', async () => {
+    const def15 = forecastFor(15, { evaluation: deferred() })
+    renderForecast(def15, [def15, fc16])
+    await screen.findByText('Проверка прогноза')
+    expect(check('Результат')).toHaveTextContent('Проверка отложена: данные неполные')
+    expect(check('Факт')).toHaveTextContent(/^—$/)
+    expect(check('Ошибка')).toHaveTextContent(/^—$/)
+    expect(tableRow('D15').slice(4)).toEqual(['—', '—', ' Отложен: данные неполные'])
+    // отложенная проверка — не проверка и не ожидание
+    expect(screen.getByText('0 проверено')).toBeInTheDocument()
+    expect(screen.getByText('1 ожидают')).toBeInTheDocument()
+  })
+
+  it('основание прогноза и исключённые неполные смены; один результат не выдаётся за точность модели', async () => {
+    renderForecast(
+      forecastFor(15, {
+        basis: {
+          method: 'Linear_Trend',
+          inputs: ['D11', 'D12', 'D14'],
+          slope_per_shift: -8,
+          residual_sd: 35,
+          excluded_incomplete: ['D13'],
+        },
+      }),
+    )
+    const box = await screen.findByText(/Прогноз не изменялся после поступления новых фактов/)
+    expect(box).toHaveTextContent(
+      'Прогноз не изменялся после поступления новых фактов. Основание: linear_trend (D11, D12, D14). ' +
+        'Исключены неполные: D13. Один проверенный результат — не точность модели.',
+    )
+  })
+
+  it('без исключённых смен — без фразы «Исключены неполные»', async () => {
+    renderForecast(fc15)
+    const box = await screen.findByText(/Прогноз не изменялся/)
+    expect(box).not.toHaveTextContent('Исключены неполные')
+  })
+
+  it('«Исходные наблюдения» — смены прогона с отсечкой на момент выпуска; ссылки на результат смены и симуляцию', async () => {
+    renderForecast(fc15)
+    const link = await screen.findByRole('link', { name: /Исходные наблюдения/ })
+    const url = new URL(link.getAttribute('href')!, 'http://localhost')
+    expect(url.pathname).toBe('/shifts')
+    expect(url.searchParams.get('source')).toBe('scn-run-s')
+    expect(url.searchParams.get('until')).toBe(fc15.cutoff)
+    expect(screen.getByText('История до 14 нояб., 16:00')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Открыть результат смены/ })).toHaveAttribute(
+      'href',
+      '/shifts/shift-d15?source=scn-run-s',
+    )
+    for (const l of screen.getAllByRole('link', { name: /К симуляции/ }))
+      expect(l).toHaveAttribute('href', '/scenarios/runs/run-s')
+  })
+
+  it.each([
+    ['running', 'Идёт'],
+    ['completed', 'Завершён'],
+    ['failed', 'Ошибка'],
+  ] as const)('статус прогона %s — «%s»', async (status, text) => {
+    renderForecast(fc15, [fc15], makeScenarioRun({ status }, { day_now: 15 }))
+    const head = (await screen.findByText('День 15 из 21')).parentElement!
+    expect(within(head).getByText(text)).toBeInTheDocument()
+  })
+
+  it('прогноз не найден или вне области — общий текст 404', async () => {
+    renderApp('/forecasts/fc-x', {
+      caps,
+      routes: { [`GET ${ORG}/forecasts/fc-x`]: errorReply(404, 'not_found', 'Прогноз не найден.') },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Объект не найден или недоступен в вашей области.')
+  })
+})
+
+describe('ForecastsPage: прогнозы всех прогонов', () => {
+  function renderList(body: MockReply) {
+    return renderApp('/forecasts', { caps, routes: { [`GET ${ORG}/forecasts`]: body } })
+  }
+
+  it('панель на каждый прогон: прогнозы с проверкой, ссылка на симуляцию; мало истории — так и сказано', async () => {
+    const other = makeScenarioRun({ id: 'run-2', source: { slug: 'scn-run-2', title: 'Сценарий · прогон 2' } })
+    renderList(
+      reply({
+        data: [
+          { run: makeScenarioRun(), forecasts: [fc15, fc16, forecastFor(17, { evaluation: deferred() })] },
+          { run: other, forecasts: [] },
+        ],
+      }),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Постепенное замедление · Сценарий · прогон s' }),
+    ).toBeInTheDocument()
+    expect(tableRow('D15').at(-1)).toBe(' Проверен, в диапазоне')
+    expect(tableRow('D16').at(-1)).toBe(' Ожидается')
+    expect(tableRow('D17').slice(4)).toEqual(['—', '—', ' Отложен: данные неполные'])
+
+    const panel2 = screen
+      .getByRole('heading', { name: 'Постепенное замедление · Сценарий · прогон 2' })
+      .closest('section')!
+    expect(within(panel2).getByText('Прогнозов ещё нет: мало истории.')).toBeInTheDocument()
+    expect(within(panel2).getByRole('link', { name: /К симуляции/ })).toHaveAttribute('href', '/scenarios/runs/run-2')
+    expect(screen.getByRole('link', { name: '+ Новый сценарий' })).toHaveAttribute('href', '/scenarios/new')
+  })
+
+  it('прогнозов нет совсем — пустое состояние с подсказкой, что делать', async () => {
+    renderList(reply({ data: [] }))
+    expect(await screen.findByRole('heading', { name: 'Прогнозов пока нет' })).toBeInTheDocument()
+    expect(
+      screen.getByText('Создайте сценарий и запустите прогон: после трёх полных смен начнут выпускаться прогнозы.'),
+    ).toBeInTheDocument()
+  })
+
+  it('ошибка загрузки — текст сервера', async () => {
+    renderList(errorReply(500, 'error', 'База недоступна.'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('База недоступна.')
+  })
+})

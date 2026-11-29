@@ -1,0 +1,54 @@
+/*
+ * Экран 11 — «что, если» (ComparePage): строка условий, таблица «смена / сценарий» и блок выигрыша.
+ */
+.cond-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  padding: 12px 18px;
+  margin: 18px 0;
+  background: var(--surface);
+}
+.cmp-grid {
+  border-top: 0;
+}
+.cmp-table th,
+.cmp-table td {
+  font-size: 17px;
+  padding: 12px 14px;
+}
+.cmp-table .col-a {
+  background: #efefea;
+}
+.cmp-table .col-b {
+  background: #f4f9df;
+}
+.gain {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  background: #eef6d2;
+  border-radius: var(--radius-panel);
+  padding: 18px 24px;
+  margin: 16px 0;
+}
+.gain > div:first-child {
+  display: grid;
+}
+.gain b {
+  font-size: 30px;
+}
+.gain-plan {
+  border-left: 1px solid var(--divider);
+  padding-left: 24px;
+  font-size: 20px;
+}
+.gain-plan b {
+  font-size: 22px;
+}
+.cmp-side {
+  background: transparent;
+}

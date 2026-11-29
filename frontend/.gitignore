@@ -22,3 +22,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# отчёт покрытия тестов (npm run test:coverage)
+coverage
+
+# отчёты сквозных тестов Playwright (npm run test:e2e)
+test-results
+playwright-report
+blob-report
+playwright/.cache

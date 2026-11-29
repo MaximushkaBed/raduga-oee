@@ -73,16 +73,6 @@ export interface CyclesChartProps {
   label: string
 }
 
-/** Пропсы графика циклов для целой смены из ответа `/shifts/{id}/analysis`. */
-export const shiftChartProps = (a: Analysis): CyclesChartProps => ({
-  start: a.context.start,
-  end: a.context.end,
-  cycles: a.cycles,
-  ideal: a.metrics.ideal_cycle_s,
-  episodes: a.episodes,
-  label: `Длительность циклов смены ${a.context.shift}`,
-})
-
 /**
  * Длительность циклов по времени. Каждый цикл — горизонтальная ступенька от начала до завершения на
  * высоте своей длительности. Линия рвётся там, где циклов нет (STOP, BREAK, NO_SIGNAL): соединять
@@ -150,7 +140,16 @@ export function CyclesChart({
           tabIndex={onSelect ? 0 : undefined}
           role={onSelect ? 'button' : undefined}
           aria-label={onSelect ? `Замедление ${ep.index}: ${range(ep.start, ep.end)}` : undefined}
-          onKeyDown={onSelect ? (ev) => (ev.key === 'Enter' || ev.key === ' ') && onSelect(ep.index) : undefined}
+          onKeyDown={
+            onSelect
+              ? (ev) => {
+                  if (ev.key !== 'Enter' && ev.key !== ' ') return
+                  // как у настоящей <button>: пробел не прокручивает страницу
+                  ev.preventDefault()
+                  onSelect(ep.index)
+                }
+              : undefined
+          }
         />
       ))}
       <line x1={pad.l} x2={pad.l} y1={pad.t} y2={H - pad.b} className="axis" />
@@ -295,7 +294,8 @@ export function OutputChart({ a }: { a: Analysis }) {
   const x1 = ms(a.context.end)
   const target = a.metrics.target_good
   const total = a.cycles.reduce((s, c) => s + c.produced, 0)
-  const yMax = Math.max(target, total) * OUTPUT_Y_HEADROOM
+  // при задании 0 и без выпуска ось всё равно нужна: иначе sy() делит 0 на 0 и вся геометрия — NaN
+  const yMax = Math.max(target, total, 1) * OUTPUT_Y_HEADROOM
   const sx = (t: number) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r)
   const sy = (v: number) => pad.t + (1 - v / yMax) * (H - pad.t - pad.b)
   // середина оси Y, округлённая до сотен, — вторая подпись рядом с нулём
@@ -314,7 +314,7 @@ export function OutputChart({ a }: { a: Analysis }) {
       <text x={pad.l + 6} y={sy(target) - 6} className="tick">
         Задание · {int(target)} годных
       </text>
-      {[0, midTick].map((v) => (
+      {Array.from(new Set([0, midTick])).map((v) => (
         <text key={v} x={pad.l - 8} y={sy(v) + 4} textAnchor="end" className="tick">
           {int(v)}
         </text>

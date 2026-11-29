@@ -8,6 +8,7 @@
 import { useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from './session'
+import { OrgSwitcher } from './OrgSwitcher'
 import {
   IconBell,
   IconCalendar,
@@ -48,7 +49,7 @@ const BOTTOM: NavItem[] = [
  * @param crumbs хвост хлебных крошек после «Радуга» (строки или ссылки).
  */
 export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: ReactNode }) {
-  const { me, caps, logout } = useSession()
+  const { me, membership, caps, logout } = useSession()
   const navigate = useNavigate()
   const location = useLocation()
   const [menu, setMenu] = useState(false)
@@ -91,7 +92,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
           <IconLogo />
           <span>Радуга</span>
         </div>
-        <div className="brand-sub">{caps?.organization.title ?? 'Производство'}</div>
+        <OrgSwitcher />
         <nav className="nav" aria-label="Основная навигация">
           {MAIN.filter(allowed).map(renderItem)}
         </nav>
@@ -111,18 +112,21 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
             ))}
           </div>
           <div className="topbar-right">
-            {me?.organizations[0]?.assignments.length ? (
+            {membership?.assignments.length ? (
               <span className="role-chip" title="Ваши роли в организации">
                 {/* одна роль может быть назначена на несколько областей — показываем её один раз */}
-                {Array.from(new Set(me.organizations[0].assignments.map((a) => a.role_title))).join(' · ')}
+                {Array.from(new Set(membership.assignments.map((a) => a.role_title))).join(' · ')}
               </span>
             ) : null}
             <button
+              type="button"
               className="avatar"
               onClick={() => setMenu((v) => !v)}
               aria-haspopup="menu"
               aria-expanded={menu}
               title={me?.user.display_name}
+              // инициалы «СВ» экранный чтец прочёл бы буквами — называем кнопку по назначению
+              aria-label={`Меню профиля: ${me?.user.display_name ?? ''}`}
             >
               {initials}
             </button>
@@ -133,7 +137,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
                   <span>{caps?.organization.title}</span>
                 </div>
                 <div className="menu-roles">
-                  {me?.organizations[0]?.assignments.map((a, i) => (
+                  {membership?.assignments.map((a, i) => (
                     <div key={i}>
                       {a.role_title}
                       <span className="muted">
@@ -146,6 +150,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
                   ))}
                 </div>
                 <button
+                  type="button"
                   role="menuitem"
                   className="btn btn-ghost"
                   onClick={async () => {

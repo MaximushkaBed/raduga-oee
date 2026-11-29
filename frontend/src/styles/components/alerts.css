@@ -1,0 +1,33 @@
+/*
+ * Блок состояния (загрузка, пусто, ошибка — features/common.tsx) и алерты.
+ * .alert-info добавлен позже и лежит в components/alert-info.css, чтобы не сдвигать каскад.
+ */
+.state-box {
+  padding: 40px;
+  text-align: center;
+  color: var(--muted);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+.alert {
+  border-radius: var(--radius-input);
+  padding: 10px 14px;
+  margin: 10px 0;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.alert-error {
+  background: #fbe9e7;
+  color: #8f2f29;
+}
+.alert-warn {
+  background: var(--warning-soft);
+  color: #6f4a14;
+}
+.alert-ok {
+  background: #edf6dc;
+  color: #39591f;
+}

@@ -1,0 +1,87 @@
+/*
+ * Общий адаптив для оболочки, обзора, событий и таблиц: узкий экран (≤1180px) и телефон (≤760px).
+ * Блок стоит здесь, а не рядом с каждым правилом: он должен идти после всех правил,
+ * которые переопределяет, и перенос по файлам поменял бы порядок каскада.
+ */
+@media (max-width: 1180px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .grid-2 > .panel:first-child {
+    padding-right: 0;
+  }
+  .side {
+    border-left: 0;
+    padding: 20px 16px;
+    border-radius: var(--radius-panel);
+  }
+  .events-layout {
+    grid-template-columns: 1fr;
+  }
+  .queue {
+    border-right: 0;
+    border-bottom: 1px solid var(--divider);
+    padding-right: 0;
+  }
+  .detail {
+    padding-left: 0;
+  }
+}
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--divider);
+  }
+  .brand-sub {
+    display: none;
+  }
+  .nav,
+  .nav-bottom {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin: 0;
+    border: 0;
+    padding: 0;
+  }
+  .nav-item.disabled {
+    display: none;
+  }
+  .topbar,
+  .content {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .kpis {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px 0;
+  }
+  .kpi:nth-child(3) {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .kpi-value {
+    font-size: 38px;
+  }
+  h1 {
+    font-size: 26px;
+  }
+  .radios {
+    grid-template-columns: 1fr 1fr;
+  }
+  .table {
+    display: block;
+    overflow-x: auto;
+  }
+  .head-kpis div {
+    padding: 0 14px;
+  }
+}

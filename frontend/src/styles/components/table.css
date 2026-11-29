@@ -1,0 +1,42 @@
+/*
+ * Таблицы: компактная и кликабельная разновидности, числовые колонки. .ai-cell — ячейка с пометкой ИИ на обзоре.
+ */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 14px;
+}
+.table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--divider);
+}
+.table.compact td,
+.table.compact th {
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.table .num {
+  text-align: right;
+}
+.table.clickable tbody tr {
+  cursor: pointer;
+}
+.table.clickable tbody tr:hover {
+  background: #efefe9;
+}
+.table .chev {
+  width: 30px;
+  color: var(--muted);
+}
+.ai-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

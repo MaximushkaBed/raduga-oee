@@ -1,0 +1,72 @@
+/*
+ * SVG-графики из features/charts.tsx: график циклов, полосы эпизодов и лента состояний станка.
+ * Цвета состояний совпадают с легендой из components/chart-legend.css.
+ */
+.chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.chart .axis {
+  stroke: #b9bcb6;
+}
+.chart .tick {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.chart .tick.strong {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.chart .ideal-line {
+  stroke: #9a9d98;
+  stroke-dasharray: 4 4;
+}
+.chart .cycle-line {
+  fill: none;
+  stroke: var(--cobalt);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.episode-band {
+  fill: var(--warning);
+  opacity: 0.14;
+  cursor: pointer;
+}
+.episode-band:hover,
+.episode-band:focus {
+  opacity: 0.3;
+  outline: none;
+}
+.episode-band.selected {
+  opacity: 0.38;
+}
+.statebar-wrap {
+  margin-top: 16px;
+}
+.statebar {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin: 6px 0;
+}
+.statebar .tick {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.st-run {
+  fill: #cfe57b;
+}
+.st-stop {
+  fill: var(--stopped);
+}
+.st-break {
+  fill: var(--break);
+}
+.st-unknown {
+  stroke: #9a9d98;
+}
+.statebar rect.hl {
+  stroke: var(--ink);
+  stroke-width: 2;
+}

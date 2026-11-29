@@ -1,0 +1,238 @@
+/*
+ * Экран 03 — события и разбор остановки (EventsPage, features/events/): очередь эпизодов, фильтры-чипы,
+ * свидетельства, сырые записи, блок ИИ и форма решения. Статус needs_review — в screens/events-review.css.
+ */
+.head-kpis {
+  display: flex;
+}
+.head-kpis div {
+  display: grid;
+  padding: 0 26px;
+  border-left: 1px solid var(--divider);
+}
+.head-kpis span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.head-kpis b {
+  font-size: 34px;
+  font-weight: 750;
+}
+.events-layout {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  border-top: 1px solid var(--divider);
+}
+.queue {
+  border-right: 1px solid var(--divider);
+  padding: 18px 18px 18px 0;
+}
+.queue ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  border-radius: 20px;
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.chip.active {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+.queue-item {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: 10px;
+  color: var(--ink);
+  border-left: 3px solid transparent;
+}
+.queue-item:hover {
+  background: #efefe9;
+  text-decoration: none;
+}
+.queue-item.active {
+  background: var(--cobalt-soft);
+  border-left-color: var(--cobalt);
+}
+.qi-body {
+  display: grid;
+  flex: 1;
+}
+.ring {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--warning);
+  margin-top: 3px;
+  flex: none;
+}
+.ring-needs_clarification {
+  border-color: var(--stopped);
+}
+.ring-confirmed {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.detail {
+  padding: 18px 0 18px 26px;
+  min-width: 0;
+}
+.detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.detail-head h2 {
+  font-size: 30px;
+}
+.detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.evidence {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.evidence li {
+  display: flex;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--divider);
+  align-items: flex-start;
+}
+.ev-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #ecede7;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.ev-body {
+  display: grid;
+  flex: 1;
+}
+.raw {
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  border-radius: var(--radius-panel);
+  padding: 12px 16px;
+  margin-top: 12px;
+}
+.raw-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.raw th {
+  width: 140px;
+}
+.ai-block {
+  display: flex;
+  gap: 16px;
+  background: var(--cobalt-soft);
+  border-radius: var(--radius-panel);
+  padding: 16px 20px;
+  margin: 20px 0;
+}
+.ai-block.error {
+  background: #fbe9e7;
+}
+.ai-block p {
+  margin: 4px 0 6px;
+}
+.ai-block .btn {
+  margin-top: 8px;
+}
+.ai-icon {
+  color: var(--cobalt);
+  flex: none;
+}
+.ai-title {
+  font-size: 19px;
+  font-weight: 700;
+}
+.decision h3 {
+  font-size: 22px;
+}
+.radios {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 12px 0;
+}
+.radio {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 11px 14px;
+  cursor: pointer;
+}
+.radio.checked {
+  border-color: var(--cobalt);
+  box-shadow: 0 0 0 1px var(--cobalt);
+}
+.radio input {
+  accent-color: var(--cobalt);
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.comment {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.comment textarea {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-input);
+  padding: 8px 12px;
+  resize: vertical;
+}
+.actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.decision-current {
+  font-size: 17px;
+}
+.history {
+  margin-top: 18px;
+}
+.history summary {
+  cursor: pointer;
+  color: var(--cobalt);
+}
+.history ol {
+  margin: 8px 0;
+  padding-left: 22px;
+}

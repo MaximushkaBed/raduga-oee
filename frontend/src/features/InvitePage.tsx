@@ -92,7 +92,7 @@ export function InvitePage() {
                 <p>
                   Вы вошли как <b>{me.user.display_name}</b>.
                 </p>
-                <button className="btn btn-primary" onClick={acceptExisting} disabled={busy}>
+                <button type="button" className="btn btn-primary" onClick={acceptExisting} disabled={busy}>
                   Принять приглашение
                 </button>
               </>
@@ -130,7 +130,7 @@ export function InvitePage() {
                     autoComplete="new-password"
                   />
                 </label>
-                <button className="btn btn-primary" disabled={busy}>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
                   {busy ? 'Создание…' : 'Создать учётную запись и войти'}
                 </button>
                 <p className="muted small">

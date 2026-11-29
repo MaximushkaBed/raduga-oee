@@ -17,7 +17,7 @@ import type { ForecastInfo, ForecastView, RunInfo } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { Empty, ErrorBox, Loading } from './common'
 import { ForecastChart, ForecastLegend } from './ForecastChart'
-import { scheduleDays } from './ScenarioRunView'
+import { scheduleDays } from './scenarioSchedule'
 
 /** ISO → «ДД.ММ» прямо из строки: сервер отдаёт время уже в местном смещении +05:00. */
 const short = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`

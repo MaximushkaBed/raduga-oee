@@ -165,7 +165,7 @@ export function ComparePage() {
           </div>
           <p className="muted small">ⓘ {c.note}</p>
           <div className="actions">
-            <button className="btn btn-dark" onClick={() => setEdit((v) => !v)}>
+            <button type="button" className="btn btn-dark" onClick={() => setEdit((v) => !v)}>
               ✎ {edit ? 'Готово' : 'Изменить условия'}
             </button>
             <Link

@@ -15,6 +15,15 @@ import type { ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
 
+/** Форма слова после числа по правилам русского языка: 1 станок, 2 станка, 5 станков, 11 станков, 21 станок. */
+function plural(n: number, one: string, few: string, many: string) {
+  const d10 = n % 10
+  const d100 = n % 100
+  if (d10 === 1 && d100 !== 11) return one
+  if (d10 >= 2 && d10 <= 4 && (d100 < 12 || d100 > 14)) return few
+  return many
+}
+
 /** Таблица смен источника; строка ведёт на обзор смены (экран 01) с тем же источником. */
 export function ShiftsPage() {
   const { org } = useSession()
@@ -47,8 +56,8 @@ export function ShiftsPage() {
       {data && (
         <section className="panel">
           <div className="muted small summary-line">
-            {rows.length} смен · {machines.size} станк{machines.size === 1 ? '' : 'а'} · {incomplete} с неполными
-            данными
+            {rows.length} {plural(rows.length, 'смена', 'смены', 'смен')} · {machines.size}{' '}
+            {plural(machines.size, 'станок', 'станка', 'станков')} · {incomplete} с неполными данными
           </div>
           <table className="table clickable">
             <thead>

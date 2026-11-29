@@ -1,0 +1,61 @@
+/**
+ * Экран 01 «Обзор смены» и переход на 04 «Замедление цикла» на смене S01 из ТЗ.
+ *
+ * Контрольные числа — приёмка D02, D03 (spec/docs/acceptance.md): 1 368 годных из задания 1 500,
+ * брак 72, простой 50 мин, OEE 76 %. Числа считает только сервер (AGENTS.md), экран их показывает;
+ * решения мастера в других тестах эти итоги не меняют (A04: простой и OEE инвариантны).
+ */
+import { expect, SOURCE, test } from './fixtures'
+
+/** Тысячи в ru-RU разделяются неразрывным пробелом — сравниваем по любому пробелу. */
+const n = (text: string) => new RegExp(text.replace(' ', '\\s'))
+
+test.describe('Экран 01: обзор смены S01', () => {
+  test('контрольные числа ТЗ: 1 368 годных, OEE 76 %, брак 72 шт, простой 50 мин (D02, D03)', async ({
+    page,
+    loginAs,
+  }) => {
+    const api = await loginAs('anna')
+    const s01 = await api.shiftId('S01')
+    await page.goto(`/shifts/${s01}?source=${SOURCE}`)
+    await expect(page.getByRole('heading', { name: 'Обзор производства' })).toBeVisible()
+
+    const kpi = (label: string | RegExp) => page.locator('.kpi').filter({ hasText: label })
+    await expect(kpi('Годные изделия').locator('.kpi-value')).toHaveText(n('1 368'))
+    await expect(kpi('Годные изделия')).toContainText('132') // недовыпуск к заданию 1 500
+    await expect(kpi('OEE').locator('.kpi-value')).toHaveText('76%')
+    await expect(kpi('Брак').locator('.kpi-value')).toHaveText('72 шт')
+    await expect(kpi('Выполнение задания')).toContainText(n('1 500'))
+    await expect(page.getByText(/50 мин простой/)).toBeVisible()
+
+    // формула OEE раскрывается и показывает основания: A = 400/450, P = 0,9, Q = 0,95 (D03)
+    const oee = page.getByRole('button', { name: /OEE/ })
+    await expect(oee).toHaveAttribute('aria-expanded', 'false')
+    await oee.click()
+    await expect(oee).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByText(/400/).first()).toBeVisible()
+
+    // две остановки смены (D01), каждая — ссылка на разбор 03
+    await expect(page.getByRole('heading', { name: /Остановки/ })).toContainText('2')
+  })
+
+  test('клик по полосе эпизода замедления открывает экран 04 (D09)', async ({ page, loginAs }) => {
+    const api = await loginAs('anna')
+    const s01 = await api.shiftId('S01')
+    await page.goto(`/shifts/${s01}?source=${SOURCE}`)
+
+    const band = page.getByRole('button', { name: /^Замедление 1:/ })
+    await expect(band).toBeVisible()
+    await band.click()
+
+    await expect(page).toHaveURL(new RegExp(`/shifts/${s01}/cycles\\?.*episode=1`))
+    await expect(page.getByRole('heading', { name: 'Замедление цикла' })).toBeVisible()
+    // первый эпизод S01: 60 циклов по 40 с при идеальных 30 с, 10 мин потерь (D09)
+    await expect(page.getByText(/40 с/).first()).toBeVisible()
+    await expect(page.getByText(/60/).first()).toBeVisible()
+
+    // «назад» возвращает в обзор с тем же выбранным эпизодом
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: 'Обзор производства' })).toBeVisible()
+  })
+})

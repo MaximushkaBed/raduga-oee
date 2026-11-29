@@ -106,3 +106,8 @@ export const IconUpload = (p: SVGProps<SVGSVGElement>) => (
     <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
   </svg>
 )
+export const IconChevronDown = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base({ width: 16, height: 16, ...p })}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+)

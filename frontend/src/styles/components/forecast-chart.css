@@ -1,0 +1,108 @@
+/*
+ * График прогноза на тёмной панели и его легенда (features/ForecastChart.tsx).
+ * Цвета тёмной панели заданы прямо здесь и в screens/scenario-run.css: в tokens.css для них токенов нет.
+ */
+.fchart {
+  width: 100%;
+  height: auto;
+}
+.fchart .grid {
+  stroke: #343a36;
+}
+.fchart .tick {
+  fill: #b9beb6;
+  font-size: 12px;
+}
+.fchart .plan {
+  stroke: #9aa096;
+  stroke-dasharray: 5 5;
+}
+.fchart .band {
+  fill: rgba(213, 239, 102, 0.18);
+  stroke: none;
+}
+.fchart .obs {
+  fill: none;
+  stroke: #bfe4da;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.fchart .obs-dot {
+  fill: #bfe4da;
+}
+.fchart .obs-partial {
+  fill: none;
+  stroke: #bfe4da;
+  stroke-width: 2;
+  stroke-dasharray: 2 2;
+}
+.fchart .now {
+  stroke: #e9ece6;
+  stroke-dasharray: 3 4;
+}
+.fchart .now-pill {
+  fill: #e6f5ee;
+}
+.fchart .now-text {
+  fill: #202522;
+  font-size: 12px;
+  font-weight: 600;
+}
+.fchart .range-tick {
+  stroke: rgba(213, 239, 102, 0.6);
+  stroke-width: 2;
+}
+.fchart .fc-dot {
+  fill: #202522;
+  stroke: #d5ef66;
+  stroke-width: 2.5;
+}
+.fchart .fc-dot.hl {
+  fill: #d5ef66;
+}
+.fchart .fact-dot {
+  fill: var(--surface);
+}
+.flegend {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #d3d7cf;
+}
+.flegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.flegend i {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+}
+.lg-obs {
+  border-top: 3px solid #bfe4da;
+}
+.lg-fc {
+  width: 12px !important;
+  height: 12px !important;
+  border-radius: 50%;
+  border: 2.5px solid #d5ef66;
+}
+.lg-band {
+  height: 12px !important;
+  background: rgba(213, 239, 102, 0.3);
+  border-radius: 3px;
+}
+.lg-fact {
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.lg-partial {
+  width: 12px !important;
+  height: 12px !important;
+  border-radius: 50%;
+  border: 2px dashed #bfe4da;
+}

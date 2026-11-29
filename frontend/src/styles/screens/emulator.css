@@ -1,0 +1,134 @@
+/*
+ * Эмулятор смены (EmulatorPage): статус прогона, часы и прогресс, лента событий, сравнение с эталоном.
+ * .run-status и .progress переиспользуют экраны сценариев и прогноза.
+ */
+.emu-intro p {
+  max-width: 900px;
+}
+.run-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.run-status i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.run-running i {
+  background: #6cbf3c;
+  animation: pulse 1.2s infinite;
+}
+.run-paused i {
+  background: var(--warning);
+}
+.run-completed i {
+  background: var(--cobalt);
+}
+.run-failed i {
+  background: var(--stopped);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.emu-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 24px;
+  align-items: end;
+  border-top: 1px solid var(--divider);
+  padding: 18px 0;
+}
+.clock {
+  display: grid;
+  gap: 4px;
+}
+.clock b {
+  font-size: 56px;
+  font-weight: 780;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.progress {
+  height: 10px;
+  background: #e6e7e1;
+  border-radius: 5px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.progress span {
+  display: block;
+  height: 100%;
+  background: var(--lime-strong);
+  transition: width 0.6s linear;
+}
+.progress-scale {
+  display: flex;
+  justify-content: space-between;
+}
+.emu-controls {
+  display: grid;
+  gap: 10px;
+  justify-items: end;
+}
+.small-value {
+  font-size: 36px;
+}
+.feed-panel h3 {
+  margin-top: 0;
+}
+.feed {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  max-height: 520px;
+  overflow-y: auto;
+}
+.feed li {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--divider);
+  font-size: 14px;
+}
+.feed-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.feed-state_changes b {
+  color: var(--ink);
+}
+.feed-messages b {
+  color: var(--stopped);
+}
+.feed-notes b {
+  color: var(--cobalt);
+}
+.feed-quality b,
+.feed-shift_end b {
+  color: var(--ok);
+}
+.compare {
+  margin-top: 18px;
+}
+.compare h3 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 760px) {
+  .emu-top {
+    grid-template-columns: 1fr;
+  }
+  .emu-controls {
+    justify-items: start;
+  }
+  .clock b {
+    font-size: 42px;
+  }
+}

@@ -1,0 +1,71 @@
+/**
+ * Очередь остановок смены слева на экране 03: фильтр статуса и список строк. Ссылки на строки
+ * сохраняют источник, смену и фильтр из адреса, чтобы переход между событиями их не терял.
+ */
+import { Link } from 'react-router-dom'
+import { qs, type ApiError } from '../../shared/api'
+import { minutes, range } from '../../shared/format'
+import { IconSpark } from '../../shared/icons'
+import type { EventRow } from '../../shared/types'
+import { ErrorBox } from '../common'
+import { FILTERS, queueCategorySuffix, queueSubtitle, reviewTitle } from './labels'
+
+/** Список остановок с фильтром; выбранная строка подсвечена. */
+export function EventQueue({
+  status,
+  onFilter,
+  rows,
+  error,
+  source,
+  shiftId,
+  eventId,
+}: {
+  status: string
+  onFilter: (status: string) => void
+  /** `null` — очередь ещё грузится */
+  rows: EventRow[] | null
+  error: ApiError | null
+  source: string
+  shiftId: string | null
+  eventId: string | undefined
+}) {
+  return (
+    <section className="queue" aria-label="Очередь остановок">
+      <div className="chips" role="group" aria-label="Фильтр статуса">
+        {FILTERS.map(([k, label]) => (
+          <button
+            type="button"
+            key={k}
+            className={`chip${status === k ? ' active' : ''}`}
+            onClick={() => onFilter(k)}
+            aria-pressed={status === k}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {error && <ErrorBox error={error} />}
+      {rows && rows.length === 0 && <p className="muted small">Нет событий с этим статусом.</p>}
+      <ul>
+        {rows?.map((q) => (
+          <li key={q.id}>
+            <Link
+              to={`/events/${q.id}${qs({ source, shift: shiftId, status })}`}
+              className={`queue-item${q.id === eventId ? ' active' : ''}`}
+            >
+              <IconSpark width={18} height={18} className="muted" />
+              <span className="qi-body">
+                <b>
+                  {range(q.start, q.end)} · {minutes(q.duration_seconds)}
+                  {queueCategorySuffix(q)}
+                </b>
+                <span className="muted small">{queueSubtitle(q)}</span>
+              </span>
+              <span className={`ring ring-${q.review_status}`} aria-label={reviewTitle(q.review_status)} />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

@@ -1,0 +1,47 @@
+/**
+ * Боковая колонка экрана 01: «Требует внимания» (замедления со ссылками на 04 и 11) и структура потерь.
+ */
+import { Link } from 'react-router-dom'
+import { qs } from '../../shared/api'
+import { IconArrow } from '../../shared/icons'
+import type { Analysis } from '../../shared/types'
+import { LossesPanel } from './LossesPanel'
+import { episodeSitesPhrase } from './shiftView'
+
+/** Блок внимания есть только при эпизодах замедления; «Что, если…» (экран 11) — только при полных данных смены. */
+export function OverviewAside({
+  a,
+  source,
+  shiftId,
+  onSelectEpisode,
+}: {
+  a: Analysis
+  source: string
+  shiftId: string | undefined
+  onSelectEpisode: (i: number) => void
+}) {
+  const mt = a.metrics
+  return (
+    <aside className="panel side">
+      {a.episodes.length > 0 && (
+        <div className="attention">
+          <div className="eyebrow">Требует внимания</div>
+          <h3>{a.status === 'completed' ? 'В смене было замедление' : 'Станок работает. Темп снижается.'}</h3>
+          <p>
+            {Math.round(a.episodes[0].avg_duration_s)} с вместо {mt.ideal_cycle_s} с на{' '}
+            {episodeSitesPhrase(a.episodes.length)} смены, пока станок работал.
+          </p>
+          <button type="button" className="link" onClick={() => onSelectEpisode(a.episodes[0].index)}>
+            Разобрать замедления <IconArrow />
+          </button>
+          {mt.complete && (
+            <Link className="link what-if" to={`/scenarios/compare${qs({ source, shift: shiftId })}`}>
+              Что, если убрать замедления? <IconArrow />
+            </Link>
+          )}
+        </div>
+      )}
+      <LossesPanel losses={mt.losses} />
+    </aside>
+  )
+}

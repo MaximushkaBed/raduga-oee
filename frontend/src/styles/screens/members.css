@@ -1,0 +1,201 @@
+/*
+ * Экран 17 — участники и доступ (MembersPage, features/members/), страница приглашения (InvitePage).
+ * Поле формы .field отсюда же используют сценарии (screens/scenario-new.css).
+ */
+.members-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.members-layout.with-panel {
+  grid-template-columns: minmax(0, 1fr) 460px;
+}
+.members-table {
+  margin-top: 18px;
+}
+.members-table td {
+  padding: 14px 10px;
+}
+.row-selected {
+  background: #eef6d2 !important;
+}
+.pill-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 16px;
+  padding: 4px 12px;
+  background: #eef1e4;
+  font-size: 14px;
+}
+.pill-status i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lime-strong);
+}
+.pill-status.disabled {
+  background: #f3e3e1;
+}
+.pill-status.disabled i {
+  background: var(--stopped);
+}
+.tab.disabled {
+  color: #a3a6a2;
+  cursor: not-allowed;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.tab .soon {
+  font-size: 11px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  padding: 0 5px;
+}
+.side-panel {
+  border-left: 1px solid var(--divider);
+  padding: 4px 0 24px 28px;
+  margin-left: 24px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.side-head h2 {
+  font-size: 28px;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.field select,
+.field input {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-input);
+  padding: 10px 12px;
+  background: var(--surface);
+}
+.field select:disabled {
+  background: #f1f1ed;
+  color: var(--muted);
+}
+.readonly {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  background: #f1f1ed;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-input);
+  padding: 10px 12px;
+  font-size: 16px;
+}
+.readonly-input {
+  background: #f1f1ed !important;
+}
+.blocks {
+  display: grid;
+  gap: 14px;
+}
+.assign-block {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  padding: 14px;
+  background: var(--surface);
+}
+.machines {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.machines legend {
+  color: var(--muted);
+  font-size: 14px;
+  margin-bottom: 6px;
+  padding: 0;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: #6cbf3c;
+}
+.caps ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.caps li.ok {
+  color: var(--ink);
+}
+.caps li.ok::first-letter {
+  color: var(--ok);
+}
+.caps li.no {
+  color: var(--muted);
+}
+.link.danger {
+  color: var(--stopped);
+}
+.block-btn {
+  justify-self: start;
+}
+.ro-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.invite-card {
+  width: min(460px, 100%);
+}
+.invite-form {
+  display: grid;
+  gap: 12px;
+}
+.invite-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.invite-form input {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-input);
+  padding: 10px 12px;
+}
+@media (max-width: 1180px) {
+  .members-layout.with-panel {
+    grid-template-columns: 1fr;
+  }
+  .side-panel {
+    border-left: 0;
+    margin-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--divider);
+    padding-top: 18px;
+  }
+}

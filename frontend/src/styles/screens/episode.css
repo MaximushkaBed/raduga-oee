@@ -1,0 +1,151 @@
+/*
+ * Экран 04 — замедление цикла (EpisodePage): заголовок с бейджем, листалка эпизодов, ряд статистики,
+ * заметка оператора. .title-row, .chip-ro и .icon-btn используют и другие экраны.
+ */
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.badge-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--warning-soft);
+  color: #8a5a17;
+  border-radius: 20px;
+  padding: 5px 14px;
+  font-size: 14px;
+}
+.badge-warn i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.ink {
+  color: var(--ink);
+}
+.episode-head-right {
+  display: grid;
+  gap: 14px;
+  justify-items: end;
+}
+.chip-ro {
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  border-radius: var(--radius-input);
+  padding: 8px 14px;
+}
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-weight: 600;
+}
+.icon-btn {
+  padding: 9px 11px;
+}
+.ep-stats {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  border-top: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  padding: 16px 0;
+  margin-bottom: 4px;
+}
+.ep-stats div {
+  display: grid;
+  padding: 0 18px;
+  border-left: 1px solid var(--divider);
+}
+.ep-stats div:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+.ep-stats b {
+  font-size: 40px;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.ep-stats span {
+  color: var(--muted);
+}
+.ep-grid {
+  border-top: 0;
+}
+.ep-side {
+  background: transparent;
+}
+.ep-side h2 {
+  margin-top: 4px;
+}
+.cycles-head {
+  margin-top: 20px;
+}
+.more {
+  margin-top: 8px;
+}
+.all-episodes {
+  margin-top: 18px;
+}
+.episode-band.static {
+  cursor: default;
+}
+.note-form {
+  display: grid;
+  gap: 10px;
+}
+.note-times {
+  display: flex;
+  gap: 12px;
+}
+.note-times label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.note-times input {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-input);
+  padding: 8px 10px;
+}
+.inline-edit {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-input);
+  padding: 8px 12px;
+  margin: 6px 0;
+  width: 100%;
+}
+@media (max-width: 1180px) {
+  .ep-stats {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px 0;
+  }
+  .ep-stats div:nth-child(4) {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .episode-head-right {
+    justify-items: start;
+  }
+}
+@media (max-width: 760px) {
+  .ep-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ep-stats div {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .ep-stats b {
+    font-size: 30px;
+  }
+}

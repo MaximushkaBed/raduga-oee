@@ -40,7 +40,10 @@ interface Report {
   new_records: number
 }
 
-/** Коды ошибок и предупреждений проверки пакета → понятный текст; неизвестный код показывается как есть. */
+/**
+ * Коды ошибок и предупреждений проверки пакета (`backend/app/ingestion.py`, `api.py`) → понятный текст.
+ * Код с суффиксом после двоеточия (`state_overlap:S01`) ищется по части до двоеточия, суффикс — уточнение.
+ */
 const CODE_TITLES: Record<string, string> = {
   no_signal: 'есть интервалы без связи (данные неполные)',
   cycles_quality_mismatch: 'сумма выпуска по циклам не совпадает со сводкой качества',
@@ -51,6 +54,33 @@ const CODE_TITLES: Record<string, string> = {
   unknown_shift: 'смена не найдена ни в пакете, ни в источнике',
   invalid_datetime: 'время без смещения или в неверном формате',
   machine_outside_scope: 'станок вне вашей области импорта',
+  shift_already_imported:
+    'смена уже принята: дописывать в неё нельзя, загрузите обновлённые данные отдельным источником',
+  missing_states: 'для новой смены нет файла состояний (states)',
+  missing_quality: 'для новой смены нет сводки качества (quality)',
+  missing_cycles: 'для новой смены нет файла циклов (cycles)',
+  outside_shift_window: 'интервал состояния выходит за границы смены',
+  state_overlap: 'интервалы состояний пересекаются',
+  required: 'обязательное поле не заполнено',
+  invalid_number: 'ожидается число',
+  invalid_value: 'недопустимое значение',
+  must_be_positive: 'значение должно быть больше нуля',
+  must_be_non_negative: 'значение не может быть отрицательным',
+  unknown_state: 'неизвестное состояние (допустимы RUN, STOP, BREAK, NO_SIGNAL)',
+  unknown_scope: 'неизвестная область сводки качества',
+  rejected_exceeds_produced: 'брака больше, чем произведено',
+  end_not_after_start: 'конец интервала не позже начала',
+  encoding_not_utf8: 'файл не в кодировке UTF-8',
+  empty_file: 'файл пустой',
+  column_count: 'число значений в строке не совпадает с заголовком',
+}
+
+/** Текст для кода проверки. Неизвестный код не теряется: показывается после общей фразы. */
+function codeTitle(code: string): string {
+  const [base, detail] = code.split(':', 2)
+  const title = CODE_TITLES[base]
+  if (!title) return `строка не прошла проверку (код ${code})`
+  return detail ? `${title} (${detail})` : title
 }
 
 /** Список источников и форма импорта CSV. */
@@ -58,7 +88,12 @@ export function SourcesPage() {
   const { org, caps } = useSession()
   const list = useAsync(() => api.get<{ data: SourceInfo[] }>(orgUrl(org!, '/sources')), [org])
   const canImport = caps?.permissions['sources.import']?.any
-  const [source, setSource] = useState('training-01')
+  // Пока источник не выбран вручную — первый источник импорта CSV (kind = import), запасной — первый
+  // в списке. `GET /sources` не упорядочен по виду: «первый» мог оказаться потоком со станка, и учебный
+  // CSV ушёл бы туда. Жёсткое значение тоже нельзя — такого источника у организации может не быть.
+  const [picked, setSource] = useState<string | null>(null)
+  const sources = list.data?.data ?? []
+  const source = picked ?? (sources.find((s) => s.kind === 'import') ?? sources[0])?.slug ?? ''
   const [files, setFiles] = useState<File[]>([])
   const [preview, setPreview] = useState<{ batch_id: string; report: Report } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -139,7 +174,7 @@ export function SourcesPage() {
             <span className="muted small">
               {files.length ? files.map((f) => f.name).join(', ') : 'файлы не выбраны'}
             </span>
-            <button className="btn btn-primary" disabled={!files.length || busy} onClick={doPreview}>
+            <button type="button" className="btn btn-primary" disabled={!files.length || busy} onClick={doPreview}>
               Проверить
             </button>
           </div>
@@ -179,7 +214,7 @@ export function SourcesPage() {
               )}
               {preview.report.warnings.map((w, i) => (
                 <div key={i} className="alert alert-warn small">
-                  {w.shift} {w.machine}: {CODE_TITLES[w.code] ?? w.code}
+                  {w.shift} {w.machine}: {codeTitle(w.code)}
                 </div>
               ))}
               {/* первые 20 ошибок: при битом файле их бывают сотни, а смысл виден по первым */}
@@ -187,18 +222,19 @@ export function SourcesPage() {
                 <div key={i} className="alert alert-error small">
                   {er.filename ?? 'пакет'}
                   {er.row ? `, строка ${er.row}` : ''}
-                  {er.field ? `, поле ${er.field}` : ''}: {CODE_TITLES[er.code] ?? er.code}
+                  {er.field ? `, поле ${er.field}` : ''}: {codeTitle(er.code)}
                 </div>
               ))}
               <div className="actions">
                 <button
+                  type="button"
                   className="btn btn-primary"
                   disabled={!preview.report.can_commit || busy || preview.report.new_records === 0}
                   onClick={doCommit}
                 >
                   Принять пакет ({preview.report.new_records} новых записей)
                 </button>
-                <button className="btn btn-ghost" onClick={() => setPreview(null)}>
+                <button type="button" className="btn btn-ghost" onClick={() => setPreview(null)}>
                   Отменить
                 </button>
               </div>

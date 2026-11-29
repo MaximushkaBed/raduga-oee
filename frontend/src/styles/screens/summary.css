@@ -1,0 +1,77 @@
+/*
+ * Экран 16 — сводка руководителя (SummaryPage): три показателя, сравнение станков, выбор с иконкой.
+ * Чип роли .role-chip стоит в шапке оболочки (app/Shell.tsx), но появился вместе с этим экраном.
+ */
+.role-chip {
+  background: #ecede7;
+  border-radius: 20px;
+  padding: 7px 14px;
+  font-weight: 550;
+  font-size: 14px;
+}
+.kpis-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.summary-grid .table td {
+  padding: 14px 10px;
+}
+.summary-side .attention {
+  border-bottom: 0;
+  padding-bottom: 14px;
+}
+.summary-side .attention + .attention {
+  border-top: 1px solid var(--divider);
+  padding-top: 14px;
+}
+.summary-side {
+  background: transparent;
+}
+.eyebrow.ok {
+  color: var(--ok);
+}
+.pending-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 10px;
+  font-size: 18px;
+}
+.select-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  position: relative;
+}
+.select-icon svg {
+  position: absolute;
+  left: 12px;
+  pointer-events: none;
+  color: var(--muted);
+}
+.select-icon select {
+  padding-left: 38px;
+  min-width: 260px;
+}
+.compare-table {
+  margin-top: 12px;
+  max-width: 880px;
+}
+.compare-table th .link {
+  font-weight: 650;
+}
+@media (max-width: 760px) {
+  .kpis-3 {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .kpis-3 .kpi {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .select-icon select {
+    min-width: 0;
+  }
+  .role-chip {
+    display: none;
+  }
+}

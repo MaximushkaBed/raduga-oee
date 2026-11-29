@@ -15,32 +15,17 @@ import { Shell } from '../app/Shell'
 import { api, ApiError, orgUrl, qs } from '../shared/api'
 import { date, dateTime, int, timeSec } from '../shared/format'
 import { IconArrow, IconSpark } from '../shared/icons'
+import { retryOnConflict } from '../shared/retryOnConflict'
 import type { ForecastView, RunInfo } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
-import { ForecastChart, ForecastLegend, type ChartDay } from './ForecastChart'
+import { ForecastChart, ForecastLegend } from './ForecastChart'
+import { scheduleDays } from './scenarioSchedule'
 
 const RUN_STATUS: Record<string, string> = {
   running: 'Идёт',
   paused: 'Пауза',
   completed: 'Сценарий завершён',
   failed: 'Ошибка',
-}
-
-const DAY_MS = 86_400_000
-
-/**
- * Расписание сценария для оси графика: D01…DNN с местными датами, по одной смене в день.
- * Счёт от полудня по Алматы: `toISOString()` берёт дату в UTC, и от полудня +05:00 она не съезжает
- * на соседний день (от полуночи съехала бы на предыдущий).
- */
-export function scheduleDays(r: RunInfo): ChartDay[] {
-  const scenario = r.scenario!
-  const start = new Date(`${scenario.start_date}T12:00:00+05:00`)
-  return Array.from({ length: scenario.days_total }, (_, i) => {
-    const day = new Date(start.getTime() + i * DAY_MS)
-    const iso = day.toISOString().slice(0, 10)
-    return { shift: `D${String(i + 1).padStart(2, '0')}`, date: iso }
-  })
 }
 
 /** Сколько реального времени осталось до конца прогона при текущей скорости. */
@@ -76,7 +61,8 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
     setBusy(true)
     setErr(null)
     try {
-      setRun(await api.post<RunInfo>(orgUrl(org, `/runs/${r.id}/commands`), { action, speed }))
+      // при гонке с фоновым движком сервер просит повторить команду — см. retryOnConflict
+      setRun(await retryOnConflict(() => api.post<RunInfo>(orgUrl(org, `/runs/${r.id}/commands`), { action, speed })))
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Команда не выполнена.')
     } finally {
@@ -205,20 +191,21 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
             {controls ? (
               <div className="controls-row">
                 {r.status === 'running' ? (
-                  <button className="btn btn-dark" onClick={() => cmd('pause')} disabled={busy}>
+                  <button type="button" className="btn btn-dark" onClick={() => cmd('pause')} disabled={busy}>
                     ❚❚ Пауза
                   </button>
                 ) : (
-                  <button className="btn btn-dark" onClick={() => cmd('resume')} disabled={busy}>
+                  <button type="button" className="btn btn-dark" onClick={() => cmd('resume')} disabled={busy}>
                     ▶ Продолжить
                   </button>
                 )}
-                <button className="btn btn-ghost" onClick={() => cmd('next_shift')} disabled={busy}>
+                <button type="button" className="btn btn-ghost" onClick={() => cmd('next_shift')} disabled={busy}>
                   {busy ? 'Обработка…' : 'Следующая смена →'}
                 </button>
                 <div className="segmented" role="radiogroup" aria-label="Скорость">
                   {r.speeds.map((x) => (
                     <button
+                      type="button"
                       key={x}
                       role="radio"
                       aria-checked={r.speed === x}
@@ -234,7 +221,7 @@ export function ScenarioRunView({ r, org, setRun }: { r: RunInfo; org: string; s
               </div>
             ) : r.can_control ? (
               <div className="controls-row">
-                <button className="btn btn-primary" onClick={restart} disabled={busy}>
+                <button type="button" className="btn btn-primary" onClick={restart} disabled={busy}>
                   Новый прогон с теми же условиями
                 </button>
               </div>

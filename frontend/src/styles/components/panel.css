@@ -1,0 +1,28 @@
+/*
+ * Панель раздела с шапкой, счётчик в заголовке и сноска под таблицей — общие для всех экранов.
+ */
+.panel {
+  background: transparent;
+  border-top: 1px solid var(--divider);
+  padding: 20px 0;
+}
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.count {
+  display: inline-block;
+  background: #e8e9e3;
+  border-radius: 6px;
+  font-size: 14px;
+  padding: 1px 9px;
+  vertical-align: middle;
+  margin-left: 6px;
+}
+.footnote {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 10px;
+}

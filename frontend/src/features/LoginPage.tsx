@@ -69,7 +69,7 @@ export function LoginPage() {
             {error}
           </div>
         )}
-        <button className="btn btn-primary" disabled={pending}>
+        <button type="submit" className="btn btn-primary" disabled={pending}>
           {pending ? 'Вход…' : 'Войти'}
         </button>
       </form>

@@ -1,0 +1,61 @@
+/*
+ * Экраны 06 и 07 — симуляция и прогноз (ScenarioRunView, ForecastPage): шапка и тёмная панель итогов.
+ */
+.run-head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.scen-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 28px;
+  align-items: start;
+}
+.dark-panel {
+  background: #202522;
+  color: #e9ece6;
+  border-radius: 16px;
+  padding: 22px 24px;
+  display: grid;
+  gap: 10px;
+}
+.eyebrow.lime {
+  color: var(--forecast-lime, #d5ef66);
+}
+.dark-title {
+  color: var(--surface);
+  font-size: 26px;
+}
+.dark-title.small-title {
+  font-size: 21px;
+}
+.dark-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 6px 0 10px;
+}
+.dark-kpis div {
+  display: grid;
+  padding: 0 20px;
+  border-left: 1px solid #3a403c;
+}
+.dark-kpis div:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+.dark-kpis span {
+  color: #b9beb6;
+  font-size: 14px;
+}
+.dark-kpis b {
+  font-size: 30px;
+  font-weight: 760;
+  color: var(--surface);
+  white-space: nowrap;
+}
+.dark-sub,
+.dark-muted {
+  color: #b9beb6;
+}

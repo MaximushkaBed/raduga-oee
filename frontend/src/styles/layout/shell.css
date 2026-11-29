@@ -1,0 +1,190 @@
+/*
+ * Оболочка приложения: боковое меню, шапка с крошками, меню профиля и область контента (app/Shell.tsx).
+ */
+/* оболочка */
+.shell {
+  display: grid;
+  grid-template-columns: 206px 1fr;
+  min-height: 100vh;
+}
+.sidebar {
+  border-right: 1px solid var(--divider);
+  padding: 20px 12px;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 750;
+  font-size: 21px;
+  padding: 0 10px;
+}
+.brand-sub {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 2px 10px 22px;
+}
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nav-bottom {
+  margin-top: auto;
+  border-top: 1px solid var(--divider);
+  padding-top: 14px;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.nav-item:hover {
+  background: #ecede7;
+  text-decoration: none;
+}
+.nav-item.active {
+  background: var(--lime);
+}
+.nav-item.disabled {
+  color: #a3a6a2;
+  cursor: not-allowed;
+}
+.nav-item .soon {
+  margin-left: auto;
+  font-size: 11px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  padding: 0 5px;
+}
+.main {
+  min-width: 0;
+}
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--divider);
+}
+.crumbs {
+  display: flex;
+  gap: 6px;
+  font-size: 16px;
+}
+.crumbs .sep {
+  color: var(--muted);
+  margin: 0 8px 0 2px;
+}
+.crumbs a {
+  color: var(--ink);
+}
+.topbar-right {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: #e7e8e2;
+  font-weight: 650;
+  cursor: pointer;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: 48px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  padding: 14px;
+  width: 280px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  z-index: 20;
+  display: grid;
+  gap: 10px;
+}
+.menu-head {
+  display: grid;
+}
+.menu-head span,
+.menu-roles {
+  font-size: 13px;
+  color: var(--muted);
+}
+.menu-roles div {
+  color: var(--ink);
+}
+.content {
+  padding: 20px 28px 40px;
+  max-width: 1480px;
+}
+
+/* Переключатель организации (app/OrgSwitcher.tsx): выглядит как подпись под логотипом, раскрывает список. */
+.org-switch {
+  position: relative;
+  padding-bottom: 22px;
+}
+.org-switch-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: var(--radius-input);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.org-switch-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-switch-btn:hover {
+  color: var(--ink);
+}
+.org-switch-menu {
+  left: 0;
+  right: auto;
+  top: 26px;
+  width: 240px;
+  gap: 2px;
+  padding: 6px;
+}
+.org-switch-item {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-input);
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.org-switch-item:hover {
+  background: var(--canvas);
+}
+.org-switch-item.active {
+  background: var(--lime);
+  font-weight: 650;
+}
+.org-switch-error {
+  margin: 4px 10px 0;
+  color: var(--stopped);
+  font-size: 12px;
+}

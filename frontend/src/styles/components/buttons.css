@@ -1,0 +1,54 @@
+/*
+ * Кнопки (.btn-primary, .btn-ghost), кнопка-ссылка .link и ссылка «назад».
+ * Тёмная кнопка .btn-dark появилась вместе со сценариями и лежит в screens/scenario-new.css.
+ */
+.btn {
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  padding: 10px 20px;
+  font-weight: 650;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: var(--ink);
+}
+.btn:hover {
+  text-decoration: none;
+}
+.btn-primary {
+  background: var(--lime);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--lime-strong);
+}
+.btn-ghost {
+  background: var(--surface);
+  border-color: var(--divider);
+  font-weight: 550;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: #f0f1ec;
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.link {
+  color: var(--cobalt);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}

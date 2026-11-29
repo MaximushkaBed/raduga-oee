@@ -1,0 +1,35 @@
+/*
+ * Цветовые токены, радиусы и базовый шрифт приложения (:root).
+ * Остальные файлы берут цвета только отсюда: так палитру макета можно поправить в одном месте.
+ * Состояния станка различаются не только цветом: «нет связи» — штриховка (см. features/charts.tsx).
+ */
+:root {
+  --canvas: #f6f6f2;
+  --surface: #ffffff;
+  --ink: #202321;
+  --muted: #6d706d;
+  --divider: #dddfd9;
+  --lime: #daef8a;
+  --lime-strong: #c9e46a;
+  --cobalt: #5263e0;
+  --cobalt-soft: #eceefc;
+  --warning: #d89b47;
+  --warning-soft: #fbefdc;
+  --stopped: #cb5d57;
+  --scrap: #ebb5b2;
+  --break: #d7d8d3;
+  --ok: #4f8a3c;
+  --radius-input: 8px;
+  --radius-panel: 12px;
+  font-family:
+    'Inter',
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--canvas);
+  font-variant-numeric: tabular-nums;
+}

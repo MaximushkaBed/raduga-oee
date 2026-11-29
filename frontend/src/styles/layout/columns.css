@@ -1,0 +1,16 @@
+/*
+ * Двухколоночная раскладка «основная колонка + боковая панель 400px» (обзор, разбор, сводка, сравнение).
+ */
+.grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 0;
+}
+.grid-2 > .panel:first-child {
+  padding-right: 24px;
+}
+.side {
+  border-left: 1px solid var(--divider);
+  padding-left: 24px;
+  background: #f1f1ec;
+}
