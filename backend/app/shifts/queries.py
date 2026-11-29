@@ -15,8 +15,7 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso
-from app.db.models.investigations import StopEvent
-from app.db.models.shifts import Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
+from app.db.models.shifts import Cycle, PlannedBreak, QualitySummary, Shift, StateObservation, StopEvent
 from app.shifts import metrics
 from app.sources.queries import source_clock
 

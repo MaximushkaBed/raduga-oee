@@ -23,7 +23,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -181,9 +180,3 @@ def resolve_account(db: Session, role: str) -> User:
     check_isolated_org(db, org)
     enforce_fixed_access(db, org, user, account)
     return user
-
-
-def http_error(exc: RoleSwitchUnavailable) -> HTTPException:
-    """503 для неподготовленной пары, 409 для изменённой; текст без внутренних подробностей."""
-    status = 503 if exc.code == "demo_not_ready" else 409
-    return HTTPException(status, {"code": exc.code, "message": exc.message})

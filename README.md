@@ -34,7 +34,7 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 |---|---|
 | `backend/app/main.py` | Подключение предметных роутеров, жизненный цикл API и раздача интерфейса |
 | `backend/app/accounts/`, `sources/` | Участники и права, источники данных, предпросмотр и подтверждение импорта |
-| `backend/app/shifts/`, `investigations/` | Расчёт смен, сводка, свидетельства остановки, оценка ИИ и решение мастера |
+| `backend/app/shifts/`, `reporting/`, `investigations/` | Производственные факты и расчёт смен, составные отчёты, разбор остановки и решение мастера |
 | `backend/app/simulation/`, `forecasts/`, `demo/` | Эмулятор, сценарии, проверка прогноза и подготовка демонстрационных данных |
 | `backend/app/llm/` | Контракт структурированных ответов и адаптер OpenAI Responses API в `adapters/openai.py` |
 | `backend/app/db/` | Движок и сессии, типы, регистрация метаданных, пакеты ORM в `models/` |

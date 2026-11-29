@@ -13,18 +13,18 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso
-from app.db.models.investigations import CauseAssessment, MasterDecision, StopEvent
-from app.db.models.shifts import StateObservation
+from app.db.models.investigations import CauseAssessment, MasterDecision
+from app.db.models.shifts import StateObservation, StopEvent
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict, latest_assessment
-from app.investigations.decision_queries import current_decision
-from app.investigations.decisions import decision_dict, review_status
-from app.investigations.evidence import evidence_for, evidence_hash
+from app.investigations.decision_queries import current_decision, decision_dict, needs_review
+from app.investigations.evidence import evidence_for
+from app.investigations.policy import review_status
 from app.shifts.queries import state_rows
 from app.sources.queries import source_clock
 
 
-def _action_permissions(ctx: OrgContext, machine_ext: str) -> dict:
+def event_permissions(ctx: OrgContext, machine_ext: str) -> dict:
     """Какие действия над остановками станка доступны пользователю — только для показа кнопок.
 
     Решение всё равно принимает сервер при самом действии (ctx.require в соответствующей функции).
@@ -39,13 +39,12 @@ def _action_permissions(ctx: OrgContext, machine_ext: str) -> dict:
 def event_row(db: Session, e: StopEvent) -> dict:
     """Строка события остановки: интервал, длительность (секунды), статус разбора, оценка ИИ и решение.
 
-    Содержит служебные start_dt / end_dt (datetime) для расчётов внутри модуля; перед отдачей
-    наружу они удаляются (_without_datetimes).
+    Интервал передаётся в формате ISO 8601 для очереди, карточки и сводки смены.
     """
     decision = current_decision(db, e)
     assessment = latest_assessment(db, e)
     # отпечаток свидетельств нужен только для сравнения с решением, без решения его не считаем
-    current_evidence = evidence_hash(db, e) if decision is not None else None
+    changed = decision is not None and needs_review(db, e, decision)
     return {
         "id": e.id,
         "record_id": e.state_record_id,
@@ -54,20 +53,11 @@ def event_row(db: Session, e: StopEvent) -> dict:
         "machine": e.shift.machine.external_id,
         "start": iso(e.start),
         "end": iso(e.end),
-        "start_dt": e.start,
-        "end_dt": e.end,
         "duration_seconds": (e.end - e.start).total_seconds(),
-        "review_status": review_status(decision, assessment, current_evidence),
+        "review_status": review_status(decision is not None, changed, assessment.status if assessment else None),
         "assessment": assessment_dict(db, assessment, e),
         "decision": decision_dict(decision),
     }
-
-
-def _without_datetimes(row: dict) -> dict:
-    """Убирает из строки event_row служебные datetime-поля, которые не сериализуются в ответ."""
-    row.pop("start_dt")
-    row.pop("end_dt")
-    return row
 
 
 def get_event(db: Session, ctx: OrgContext, event_id: str, permission: str = "evidence.read") -> StopEvent:
@@ -99,7 +89,7 @@ def list_events(
     for event in db.scalars(query.order_by(StopEvent.start)):
         if event.shift.machine.external_id not in allowed:
             continue
-        row = _without_datetimes(event_row(db, event))
+        row = event_row(db, event)
         row_status = row["review_status"]
         if status and status != "all":
             matches = row_status == status or (status == "pending" and row_status == "needs_review")
@@ -115,7 +105,7 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
     version — текущая версия решения (0 — решения нет); её клиент присылает как expected_version
     при сохранении (ADR-0006). Состояния показываются только до границы известного источника.
     """
-    row = _without_datetimes(event_row(db, e))
+    row = event_row(db, e)
     history = db.scalars(
         select(MasterDecision).where(MasterDecision.event_id == e.id).order_by(MasterDecision.revision)
     ).all()
@@ -134,5 +124,5 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
         "decision_history": [decision_dict(d) for d in history],
         "assessment_history": [assessment_dict(db, a, e) for a in assessments],
         "version": history[-1].revision if history else 0,
-        "permissions": _action_permissions(ctx, e.shift.machine.external_id),
+        "permissions": event_permissions(ctx, e.shift.machine.external_id),
     }

@@ -89,14 +89,14 @@ flowchart TB
     api["main.py + */routes.py<br/>маршруты, схемы запросов,<br/>коды ошибок"]
     auth["auth.py<br/>сессии, роли, области,<br/>OrgContext.can()"]
     members["members.py<br/>участники, приглашения,<br/>аудит"]
-    services["shifts и investigations<br/>прикладной слой: анализ смены,<br/>события, свидетельства, решения"]
-    scenarios["scenarios.py<br/>черновики, проверка условий,<br/>версии, расчёт «без замедлений»"]
+    services["reporting, shifts и investigations<br/>прикладной слой: анализ смены,<br/>события, свидетельства, решения"]
+    scenarios["scenarios.py<br/>черновики, проверка условий,<br/>версии, сравнение условий"]
     ingestion["ingestion.py<br/>CSV: preview → проверка → commit"]
     streaming["streaming.py<br/>поток событий станка"]
     emulator["emulator.py<br/>виртуальные часы,<br/>модель публикации"]
     generator["generator.py<br/>синтетические дни по seed"]
     forecasting["forecasting.py<br/>прогноз и проверка"]
-    metrics["metrics.py<br/>чистые расчёты: A/P/Q/OEE,<br/>потери, эпизоды замедления"]
+    metrics["metrics.py<br/>чистые расчёты: A/P/Q/OEE,<br/>потери, эпизоды замедления<br/>comparison.py: выпуск при заданном цикле"]
     ai["llm/port.py → adapters/openai.py<br/>структурированный вызов модели"]
     models["db/models/ + migrations/<br/>28 таблиц"]
 
@@ -113,6 +113,7 @@ flowchart TB
     api --> explanation
     explanation --> ai
     scenarios --> ai
+    scenarios --> metrics
     scenarios --> emulator
     emulator --> streaming
     emulator --> generator
@@ -129,7 +130,7 @@ flowchart TB
 | `ingestion.py` | Предпросмотр через parser.py, проверка ссылок и времени; повтор без дублей; конфликт ключа; атомарный commit | Не считает показатели |
 | `streaming.py` | Приём событий по одному (`state_change`, `cycle`, …) тем же разбором строк, что и CSV | Не управляет временем |
 | `emulator.py` | Виртуальные часы прогона; какие события «уже наступили»; команды пауза/скорость/следующая смена | Не пишет строки в БД напрямую — только через `streaming` |
-| `shifts/service.py`, `investigations/` | Прикладные сценарии: анализ смены, очередь остановок, свидетельства, запуск анализа ИИ, сохранение решения | Не дублирует формулы — вызывает `metrics` |
+| `reporting/shift_analysis.py`, `investigations/` | Прикладные сценарии: анализ смены, очередь остановок, свидетельства, запуск анализа ИИ, сохранение решения | Не дублирует формулы — вызывает `metrics` |
 | `llm/` | Контракт модели и адаптер OpenAI | Предметные модули формируют промпты и проверяют смысл ответа |
 | `auth.py`, `members.py` | Личность, членство, назначения роль + область; управление ими | — |
 
@@ -168,6 +169,12 @@ flowchart TB
 | `styles/` | Токены цветов, база, оболочка, общие элементы, стили экранов; порядок импорта = порядок каскада | Цвета — только переменные из `tokens.css` |
 
 Зависимости идут сверху вниз: `features` → `app` → `shared`; `shared` не импортирует ничего из экранов. Поэтому новый экран — это новый файл в `features/` и строка в `App.tsx`, а правка одного экрана не задевает другие.
+
+Вход в HTTP API — `app/main.py`. В нём перечислены роутеры. Например, запись решения по остановке проходит через `investigations/routes.py` и `schemas.py` в `decisions.save_decision`. Команда владеет транзакцией, блокирует остановку и проверяет ревизию. Пока блокировка удерживается, `decision_queries.py` читает подтверждённую ревизию и сводку для ответа. Составные экраны смены и дня собирает `reporting/`.
+
+Модель `StopEvent` в `db/models/shifts.py` описывает закрытый интервал простоя. Приём CSV и потока сохраняет его в одной транзакции с наблюдением оборудования. В `db/models/investigations.py` описаны свидетельства, оценки и решения по этому интервалу. Структура физических таблиц доступна в [каталоге PostgreSQL](database.md).
+
+Границы импортов проверяет `uv run lint-imports` из `backend/`. Контракты заданы в `pyproject.toml`. Ориентиры для структуры — [явное подключение роутеров в шаблоне FastAPI](https://github.com/fastapi/full-stack-fastapi-template/blob/master/backend/app/api/main.py) и [предметные пакеты в FastAPI Best Practices](https://github.com/zhanymkanov/fastapi-best-practices#project-structure).
 
 ## 6. Ключевые потоки
 

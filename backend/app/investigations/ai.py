@@ -11,12 +11,12 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from app.investigations.policy import CATEGORY_TITLES
 from app.llm import provider
 from app.llm.port import ModelError
 
 # Версия промпта входит в хеш входа: смена промпта делает прежние оценки устаревшими.
 PROMPT_VERSION = "stop-cause-v1"
-CATEGORIES = ("failure", "changeover", "material_wait", "other")
 STATUSES = ("proposed", "needs_clarification", "insufficient_evidence")
 
 ASSESSMENT_MAX_TOKENS = 4000
@@ -50,7 +50,7 @@ OUTPUT_SCHEMA = {
     "properties": {
         "status": {"type": "string", "enum": list(STATUSES)},
         # "none" вместо null: у поля один тип и закрытый список; в None его переводит validate_output
-        "category": {"type": "string", "enum": [*CATEGORIES, "none"]},
+        "category": {"type": "string", "enum": [*CATEGORY_TITLES, "none"]},
         "explanation": {"type": "string"},
         "evidence_ids": {"type": "array", "items": {"type": "string"}},
         "conflict": {"type": "boolean"},
@@ -116,7 +116,7 @@ def validate_output(data: Any, supplied_ids: set[str]) -> dict:
         bad("неизвестный статус")
     if category == "none":
         category = None
-    if category is not None and category not in CATEGORIES:
+    if category is not None and category not in CATEGORY_TITLES:
         bad("неизвестная категория")
     if not isinstance(explanation, str) or not (1 <= len(explanation.strip()) <= EXPLANATION_MAX_CHARS):
         bad("объяснение пустое или длиннее 700 символов")

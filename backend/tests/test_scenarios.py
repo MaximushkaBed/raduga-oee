@@ -105,7 +105,12 @@ def test_edit_during_generation_preserves_newer_revision(as_user, fake_model, pr
     draft = _draft(first, days=6)
     url = f"{ORG}/scenario-drafts/{draft['id']}"
 
+    pool = dbmod.engine().pool
+    connections_before_request = pool.checkedout()
+
     def reply(payload):
+        # Запрос к модели не должен удерживать соединение запроса FastAPI.
+        assert pool.checkedout() == connections_before_request
         assert payload["duration_days"] == 6
         _patch(second, draft, duration_days=12)
         if provider_fails:

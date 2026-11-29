@@ -1,30 +1,17 @@
 """Приём оперативных событий из внешней системы в источник организации."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.accounts.auth import OrgContext, org_context, refresh_org_context
+from app.accounts.auth import OrgContext
+from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db
 from app.sources import queries, streaming
+from app.sources.schemas import StreamIn
 
 router = APIRouter(prefix=API_PREFIX)
-
-
-class StreamEvent(BaseModel):
-    """Строка контроллера или шлюза. Числа принимаются и из JSON, и в текстовом формате CSV."""
-
-    model_config = ConfigDict(strict=True, allow_inf_nan=False)
-    type: str
-    row: dict[str, str | int | float]
-
-
-class StreamIn(BaseModel):
-    """Одна отправка занимает одну транзакцию и блокирует остальные записи этого источника."""
-
-    events: list[StreamEvent] = Field(max_length=500)
 
 
 @router.post("/organizations/{org_slug}/streams/{source}/events")

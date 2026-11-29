@@ -1,84 +1,41 @@
 """Решение мастера о причине остановки (ADR-0006): версии, оптимистическая блокировка, идемпотентность.
 
 Решение не переписывается, а добавляется новой версией; устаревшая ожидаемая версия даёт 409
-version_conflict. Здесь же правила «ждёт мастера» по сравнению решения с текущими свидетельствами.
+version_conflict. Проверки версии и повтора выполняются под блокировкой строки остановки.
 Минуты по причинам считает app.shifts.metrics, здесь они не дублируются.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
-from fastapi import HTTPException
-from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.core.errors import _version_conflict, not_found
-from app.core.timezone import iso
-from app.db.models.investigations import CauseAssessment, MasterDecision, StopEvent
-from app.investigations.assessments import CATEGORY_TITLES, latest_assessment
-from app.investigations.decision_queries import current_decision, latest_decisions, needs_review
+from app.db.models.investigations import MasterDecision
+from app.db.models.shifts import StopEvent
+from app.investigations.assessments import latest_assessment
+from app.investigations.decision_queries import current_decision, decision_response
 from app.investigations.evidence import evidence_hash
-from app.shifts import metrics
-from app.shifts.queries import shift_input
+from app.investigations.policy import CATEGORY_TITLES, DecisionError
 
 
-class DecisionIn(BaseModel):
-    """Решение мастера; expected_version — версия решения, которую видел клиент (0 — решения не было)."""
+@dataclass(frozen=True)
+class ConfirmDecision:
+    """Выбор мастера и версия решения, которую он видел при открытии остановки."""
 
     category: str
-    comment: str | None = Field(default=None, max_length=1000)
+    comment: str | None
     expected_version: int
-
-    @field_validator("comment")
-    @classmethod
-    def strip_comment(cls, value: str | None) -> str | None:
-        return (value or "").strip() or None
-
-
-def review_status(
-    decision: MasterDecision | None, assessment: CauseAssessment | None, current_evidence: str | None = None
-) -> str:
-    """Статус разбора события для очереди мастера.
-
-    - confirmed — есть решение, свидетельства с тех пор не менялись;
-    - needs_review — есть решение, но появились новые свидетельства (current_evidence — текущий evidence_hash);
-    - needs_clarification — решения нет, а ИИ нашёл противоречие в записях;
-    - pending — решения нет.
-    """
-    if decision is not None:
-        # Новое свидетельство после решения не переписывает вердикт, но возвращает событие на пересмотр.
-        if decision.evidence_hash and current_evidence and decision.evidence_hash != current_evidence:
-            return "needs_review"
-        return "confirmed"
-    if assessment is not None and assessment.status == "needs_clarification":
-        return "needs_clarification"
-    return "pending"
-
-
-def decision_dict(d: MasterDecision | None) -> dict | None:
-    """Версия решения мастера для ответа API; based_on_assessment_id — оценка ИИ, которую мастер видел."""
-    if d is None:
-        return None
-    return {
-        "id": d.id,
-        "revision": d.revision,
-        "category": d.category,
-        "category_title": CATEGORY_TITLES[d.category],
-        "comment": d.comment,
-        "author": d.author.display_name,
-        "created_at": iso(d.created_at),
-        "based_on_assessment_id": d.based_on_assessment_id,
-    }
 
 
 def save_decision(
     db: Session,
     ctx: OrgContext,
     event: StopEvent,
-    command: DecisionIn,
+    command: ConfirmDecision,
     *,
     idempotency_key: str | None,
     refresh_context: Callable[[], OrgContext],
@@ -89,21 +46,21 @@ def save_decision(
         select(StopEvent.id).where(StopEvent.id == event.id, StopEvent.organization_id == ctx.org.id).with_for_update()
     )
     if locked_id is None:
-        raise not_found("Событие не найдено.")
+        raise DecisionError("not_found", "Событие не найдено.")
     # Пока второй мастер ждал первого, его сессия или назначение могли измениться.
     active = refresh_context()
     if not active.can("production.read", event.shift.machine.external_id):
-        raise not_found("Событие не найдено.")
+        raise DecisionError("not_found", "Событие не найдено.")
     active.require("decisions.confirm", event.shift.machine.external_id)
     previous = _find_replay(db, event, active.user.id, command, idempotency_key)
     applied = previous or _append_decision(db, event, active.user.id, command, idempotency_key)
-    response = _decision_response(db, event, applied.revision, replayed=previous is not None)
+    response = decision_response(db, event, applied.revision, replayed=previous is not None)
     db.commit()
     return response
 
 
 def _find_replay(
-    db: Session, event: StopEvent, author_id: str, command: DecisionIn, idempotency_key: str | None
+    db: Session, event: StopEvent, author_id: str, command: ConfirmDecision, idempotency_key: str | None
 ) -> MasterDecision | None:
     """Возвращает применённую команду автора. Повторное использование ключа с иным вводом даёт конфликт."""
     if idempotency_key is None:
@@ -122,22 +79,20 @@ def _find_replay(
             previous.comment,
             previous.revision - 1,
         ):
-            raise HTTPException(
-                409, {"code": "idempotency_conflict", "message": "С этим ключом уже принято другое решение."}
-            )
+            raise DecisionError("idempotency_conflict", "С этим ключом уже принято другое решение.")
     return previous
 
 
 def _append_decision(
-    db: Session, event: StopEvent, author_id: str, command: DecisionIn, idempotency_key: str | None
+    db: Session, event: StopEvent, author_id: str, command: ConfirmDecision, idempotency_key: str | None
 ) -> MasterDecision:
     """Проверяет версию под блокировкой остановки и добавляет запись в текущую транзакцию."""
     if command.category not in CATEGORY_TITLES:
-        raise HTTPException(422, {"code": "invalid_category", "message": "Неизвестная категория причины."})
+        raise DecisionError("invalid_category", "Неизвестная категория причины.")
     current = current_decision(db, event)
     version = current.revision if current else 0
     if command.expected_version != version:
-        raise _version_conflict("Запись изменилась. Обновите данные.", {"current_version": version})
+        raise DecisionError("version_conflict", "Запись изменилась. Обновите данные.", current_version=version)
     assessment = latest_assessment(db, event)
     usable_assessment = assessment if assessment and assessment.status not in ("running", "error") else None
     applied = MasterDecision(
@@ -153,26 +108,3 @@ def _append_decision(
     db.add(applied)
     db.flush()
     return applied
-
-
-def _decision_response(db: Session, event: StopEvent, applied_revision: int, *, replayed: bool) -> dict:
-    """Ревизия команды неизменна. Категории и счётчик пересмотра учитывают действующие решения смены."""
-    shift = event.shift
-    calc = metrics.compute(shift_input(db, shift, with_cycles=False))
-    stops = []
-    pending = 0
-    current = None
-    for stop, decision in latest_decisions(db, [shift.id]):
-        if stop.id == event.id:
-            current = decision
-        stops.append(((stop.end - stop.start).total_seconds(), decision.category if decision else None))
-        if needs_review(db, stop, decision):
-            pending += 1
-    return {
-        "decision": decision_dict(current),
-        "applied_revision": applied_revision,
-        "replayed": replayed,
-        "pending_count": pending,
-        "downtime_by_category_seconds": metrics.category_minutes(stops),
-        "invariants": {"stop_seconds": calc["stop_seconds"], "oee": calc["oee"]},
-    }

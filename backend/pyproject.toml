@@ -16,7 +16,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.6"]
+dev = [
+    "httpx==0.29.0",
+    "import-linter>=2.17",
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
 
 [tool.ruff]
 line-length = 120
@@ -37,3 +42,26 @@ quote-style = "double"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Расчёты и правила работают без HTTP, ORM и провайдера модели"
+type = "forbidden"
+source_modules = ["app.shifts.metrics", "app.shifts.comparison", "app.forecasts.baseline", "app.investigations.policy"]
+forbidden_modules = ["fastapi", "sqlalchemy", "pydantic", "openai", "app.db", "app.llm"]
+
+[[tool.importlinter.contracts]]
+name = "Производственные данные и права доступа не зависят от экранов и учебных маршрутов"
+type = "forbidden"
+source_modules = ["app.shifts", "app.accounts"]
+forbidden_modules = ["app.reporting", "app.demo"]
+
+[[tool.importlinter.contracts]]
+name = "Расписание передаёт вызывающий модуль прогноза"
+type = "forbidden"
+source_modules = ["app.forecasts.forecasting"]
+forbidden_modules = ["app.simulation", "app.db.models.simulation"]
+allow_indirect_imports = true

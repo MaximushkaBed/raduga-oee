@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
 from app.db.models.accounts import User
-from app.db.models.investigations import MasterNote, StopEvent
-from app.db.models.shifts import ControllerMessage, Shift
+from app.db.models.investigations import MasterNote
+from app.db.models.shifts import ControllerMessage, Shift, StopEvent
 from app.investigations import ai
 
 

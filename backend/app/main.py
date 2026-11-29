@@ -24,7 +24,7 @@ from app.demo.routes import router as demo_router
 from app.forecasts.routes import router as forecasts_router
 from app.investigations.routes import router as investigations_router
 from app.observability import RequestLoggingMiddleware, configure_logging, log_event
-from app.shifts.routes import router as shifts_router
+from app.reporting.routes import router as reporting_router
 from app.simulation.emulator import engine
 from app.simulation.routes import router as simulation_router
 from app.sources.routes import router as sources_router
@@ -63,7 +63,7 @@ app = FastAPI(
     exception_handlers=EXCEPTION_HANDLERS,
 )
 app.include_router(accounts_router)
-app.include_router(shifts_router)
+app.include_router(reporting_router)
 app.include_router(investigations_router)
 app.include_router(sources_router)
 app.include_router(streams_router)

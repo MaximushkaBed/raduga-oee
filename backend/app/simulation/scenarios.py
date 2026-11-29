@@ -13,8 +13,6 @@
 Что модуль намеренно НЕ делает: не генерирует события и не двигает часы прогона (generator.py,
 emulator.py), не вызывает модель напрямую (ai.generate_scenario_effects).
 
-Известный долг: comparison считает OEE «без замедлений» сам, по той же формуле, что metrics.compute;
-перенос в metrics — в плане рефакторинга (specs/backend/architecture.md).
 """
 
 from __future__ import annotations
@@ -37,7 +35,7 @@ from app.db.models.simulation import ScenarioDraft, ScenarioVersion, SimulationR
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.llm.port import ModelError
-from app.shifts import metrics
+from app.shifts.comparison import ComparisonUnavailable, without_slowdowns
 from app.shifts.queries import shift_input
 from app.simulation import ai, emulator
 
@@ -478,51 +476,12 @@ def list_scenarios(db: Session, ctx: OrgContext) -> list[dict]:
 # =====================================================================================================
 
 
-def comparison(db: Session, ctx: OrgContext, shift: Shift, target_cycle_s: float | None) -> dict:
-    """Детерминированный пересчёт: эпизоды замедления идут с заданным циклом, остановки и доля брака не меняются.
-
-    Модель расчёта:
-    - циклы вне эпизодов дают столько же штук, сколько дали фактически;
-    - время циклов эпизодов (секунды) делится на целевое время на штуку (target_cycle_s / гнёзда);
-    - брак — та же доля от произведённого; плановое и рабочее время, остановки — без изменений;
-    - OEE = годные × tизд / Tплан — та же формула, что в metrics.compute.
-    target_cycle_s не задан — идеальный цикл; допустимо от идеального до среднего цикла эпизодов (иначе 422).
-    Неполная смена (итоги неизвестны) и смена без эпизодов — 422. Количества дробные: это расчёт,
-    а не прогноз, округление — в интерфейсе.
-    """
-    inp = shift_input(db, shift)
-    calc = metrics.compute(inp)
-    if not calc["complete"]:
-        raise _err(422, "incomplete_shift", "Смена с неполными данными: расчёт «без замедлений» не выполняется.")
-    episodes = metrics.slowdown_episodes(inp)
-    ideal, cavities = shift.ideal_cycle_s, shift.active_cavities
-    target = float(target_cycle_s) if target_cycle_s is not None else ideal
-    if not episodes:
-        raise _err(422, "no_slowdown", "В смене нет эпизодов замедления.")
-    # средний цикл в эпизодах, взвешенный числом циклов, — верхняя граница целевого цикла
-    slow_avg = sum(ep["avg_duration_s"] * ep["cycles"] for ep in episodes) / sum(ep["cycles"] for ep in episodes)
-    if not (ideal <= target <= slow_avg):
-        raise _err(422, "invalid_condition", f"Целевой цикл должен быть от {ideal:g} до {slow_avg:g} с.")
-    slow_cycle_nos = {n for ep in episodes for n in range(ep["first_cycle_no"], ep["last_cycle_no"] + 1)}
-    produced_outside = sum(cy.produced for cy in inp.cycles if cy.cycle_no not in slow_cycle_nos)
-    slow_time_s = sum(cy.duration_s for cy in inp.cycles if cy.cycle_no in slow_cycle_nos)
-    produced_new = produced_outside + slow_time_s / (target / cavities)
-    reject_rate = calc["rejected"] / calc["produced"]
-    rejected_new = produced_new * reject_rate
-    good_new = produced_new - rejected_new
-    ideal_per_unit = ideal / cavities  # tизд, секунды на штуку
-    new = {
-        "produced": produced_new,
-        "rejected": rejected_new,
-        "good": good_new,
-        "fulfillment": good_new / shift.target_good if shift.target_good else None,
-        "oee": good_new * ideal_per_unit / calc["planned_seconds"],
-        "stop_seconds": calc["stop_seconds"],
-        "reject_rate": reject_rate,
-    }
-    old = {k: calc[k] for k in ("produced", "rejected", "good", "fulfillment", "oee", "stop_seconds")} | {
-        "reject_rate": reject_rate
-    }
+def comparison(db: Session, shift: Shift, target_cycle_s: float | None) -> dict:
+    """Дополняет расчёт по наблюдениям смены сведениями о станке и источнике для экрана сценариев."""
+    try:
+        result = without_slowdowns(shift_input(db, shift), target_cycle_s)
+    except ComparisonUnavailable as exc:
+        raise _err(422, exc.code, str(exc)) from exc
     return {
         "shift": {
             "id": shift.id,
@@ -532,21 +491,6 @@ def comparison(db: Session, ctx: OrgContext, shift: Shift, target_cycle_s: float
             "source": db.get(DataSource, shift.source_id).slug,
             "target_good": shift.target_good,
         },
-        "condition": {
-            "slow_cycle_s": slow_avg,
-            "target_cycle_s": target,
-            "ideal_cycle_s": ideal,
-            "episodes": len(episodes),
-        },
-        "kept": {
-            "planned_seconds": calc["planned_seconds"],
-            "run_seconds": calc["run_seconds"],
-            "ideal_cycle_s": ideal,
-            "active_cavities": cavities,
-            "reject_rate": reject_rate,
-        },
-        "original": old,
-        "scenario": new,
-        "delta_good": good_new - calc["good"],
+        **result,
         "note": "Расчёт при заданных условиях, а не прогноз и не проведённый эксперимент. Фактический результат может отличаться.",
     }

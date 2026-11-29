@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from app.accounts.auth import COOKIE
 from app.db import session as database
 from app.db.models.accounts import Membership, RoleAssignment, User
-from app.db.models.investigations import StopEvent
+from app.db.models.shifts import StopEvent
 
 
 @pytest.fixture

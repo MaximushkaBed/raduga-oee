@@ -170,6 +170,11 @@ def _ratio(num: float, den: float) -> float | None:
     return None if den == 0 else num / den
 
 
+def overall_equipment_effectiveness(good: float, seconds_per_unit: float, planned_seconds: float) -> float | None:
+    """Доля планового времени, за которую при идеальном темпе можно изготовить годные изделия."""
+    return _ratio(good * seconds_per_unit, planned_seconds)
+
+
 def compute(shift: ShiftIn) -> dict:
     """Итоги смены: секунды по состояниям, A/P/Q/OEE (доли 0..1), выполнение задания и потери в штуках.
 
@@ -218,7 +223,7 @@ def compute(shift: ShiftIn) -> dict:
         performance = _ratio(produced * per_unit, t_run) if t_run > 0 else None
         quality = _ratio(good, produced) if produced else None
         # Тождественно A × P × Q, но считается напрямую: определено и при t_run = 0 или produced = 0.
-        oee = _ratio(good * per_unit, t_plan)
+        oee = overall_equipment_effectiveness(good, per_unit, t_plan)
         if performance is not None and performance > 1:
             diagnostics.append("performance_above_100")
         if shift.target_good > 0:
@@ -350,11 +355,11 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
     return episodes
 
 
-def category_minutes(stop_events: list[tuple[float, str | None]]) -> dict:
+def downtime_by_category_seconds(stop_events: list[tuple[float, str | None]]) -> dict:
     """Распределение простоя по утверждённым причинам; без решения мастера — «pending» (на проверке).
 
-    Вход — пары (длительность остановки, с; категория или None). Несмотря на имя, значения на выходе —
-    тоже секунды; total — сумма длительностей всех переданных остановок.
+    Вход — пары (длительность остановки, с; категория или None). Поле total содержит
+    суммарную длительность всех переданных остановок в секундах.
     """
     out = {"failure": 0.0, "changeover": 0.0, "material_wait": 0.0, "other": 0.0, "pending": 0.0}
     for seconds, category in stop_events:

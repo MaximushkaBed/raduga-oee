@@ -1,6 +1,6 @@
 """POST /api/v1/demo/session — учебный вход мастером или администратором без пароля (только DEMO_MODE=on).
 
-Правила и границы — в app/demo/role_switch.py. Здесь транспорт: проверка DEMO_MODE раньше любого
+Правила и границы — в app/accounts/demo_accounts.py. Здесь транспорт: проверка DEMO_MODE раньше любого
 разбора тела (иначе 422 выдал бы существование маршрута), строгий JSON и штатные выход/вход.
 """
 
@@ -12,10 +12,10 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from app.accounts import demo_accounts
 from app.accounts.auth import COOKIE, create_session, set_session_cookie
 from app.core.config import API_PREFIX
 from app.db.session import session_factory
-from app.demo import role_switch
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -43,9 +43,10 @@ def _switch(old_token: str | None, role: str) -> str:
     """Проверяет эталонный доступ, закрывает прежнюю сессию этого браузера и открывает новую; токен — только в cookie."""
     with session_factory()() as db:
         try:
-            user = role_switch.resolve_account(db, role)
-        except role_switch.RoleSwitchUnavailable as exc:
-            raise role_switch.http_error(exc) from None
+            user = demo_accounts.resolve_account(db, role)
+        except demo_accounts.RoleSwitchUnavailable as exc:
+            status = 503 if exc.code == "demo_not_ready" else 409
+            raise HTTPException(status, {"code": exc.code, "message": exc.message}) from None
         return create_session(db, user, replace_token=old_token)
 
 
@@ -65,7 +66,7 @@ async def demo_session(request: Request, response: Response):
     503 demo_not_ready — пара не создана seed-командой; 409 demo_unavailable — учётка или организация
     не соответствуют эталону. Выход — обычный POST /auth/logout.
     """
-    if not role_switch.demo_mode_enabled():
+    if not demo_accounts.demo_mode_enabled():
         raise _not_found()
     if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
         raise _invalid()
@@ -81,4 +82,4 @@ async def demo_session(request: Request, response: Response):
     # синхронная БД — в пуле потоков, как у обычных sync-эндпоинтов FastAPI
     token = await run_in_threadpool(_switch, request.cookies.get(COOKIE), body.role)
     set_session_cookie(response, token)
-    return {"ok": True, "role": body.role, "organization": role_switch.ROLE_SWITCH_ORG}
+    return {"ok": True, "role": body.role, "organization": demo_accounts.ROLE_SWITCH_ORG}

@@ -28,13 +28,13 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.accounts.auth import OrgContext, _token_hash, create_session, hash_password, permission_matrix, role_titles
+from app.accounts.auth import OrgContext, create_session, hash_password, permission_matrix, role_titles, token_digest
+from app.accounts.demo_accounts import is_role_switch_account
 from app.core.config import CONTRACTS_DIR
 from app.core.timezone import iso
 from app.db.models.accounts import AccessAudit, Invitation, Membership, Organization, RoleAssignment, User
 from app.db.models.equipment import Area, Machine
 from app.db.types import utcnow
-from app.demo.role_switch import is_role_switch_account
 
 INVITATION_DAYS = 7
 INVITATION_TOKEN_BYTES = 24
@@ -423,7 +423,7 @@ def create_invitation(db: Session, ctx: OrgContext, items: list[dict], label: st
     token = secrets.token_urlsafe(INVITATION_TOKEN_BYTES)
     inv = Invitation(
         organization_id=ctx.org.id,
-        token_hash=_token_hash(token),
+        token_hash=token_digest(token),
         label=(label or "").strip() or None,
         assignments=after,
         created_by=ctx.user.id,
@@ -490,7 +490,7 @@ def revoke_invitation(db: Session, ctx: OrgContext, invitation_id: str) -> None:
 
 def _open_invitation(db: Session, token: str) -> Invitation:
     """Действующее приглашение по токену; неизвестный токен — 404, закрытое — 410 с причиной в коде."""
-    inv = db.scalar(select(Invitation).where(Invitation.token_hash == _token_hash(token)))
+    inv = db.scalar(select(Invitation).where(Invitation.token_hash == token_digest(token)))
     if inv is None:
         raise _err(404, "invitation_not_found", "Приглашение не найдено.")
     status = invitation_status(inv)
@@ -562,7 +562,7 @@ def _accept(db: Session, inv: Invitation, user: User) -> Membership:
 def accept_as_user(db: Session, token: str, user: User) -> Membership:
     """Принимает приглашение от имени вошедшего пользователя.
 
-    Учебная учётка без пароля (app/demo/role_switch.py) приглашения не принимает: её сессию получает
+    Учебная учётка без пароля (app/accounts/demo_accounts.py) приглашения не принимает: её сессию получает
     любой посетитель демо, и членство в другой организации открыло бы туда вход без пароля.
     """
     if is_role_switch_account(user):

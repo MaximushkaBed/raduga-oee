@@ -8,8 +8,8 @@ from sqlalchemy import func, select
 
 from app.db import session as dbmod
 from app.db.models.accounts import Organization
-from app.db.models.investigations import MasterNote, StopEvent
-from app.db.models.shifts import ControllerMessage, Cycle, Shift, StateObservation
+from app.db.models.investigations import MasterNote
+from app.db.models.shifts import ControllerMessage, Cycle, Shift, StateObservation, StopEvent
 from app.db.models.sources import DataSource
 from app.sources import ingestion
 

@@ -1,4 +1,4 @@
-"""Остановки, свидетельства мастера, оценки причин и версии решений."""
+"""Свидетельства мастера, оценки причин остановок и версии решений."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from app.db.types import UTCDateTime, utcnow
 
 if TYPE_CHECKING:
     from app.db.models.accounts import User
-    from app.db.models.shifts import Shift
 
 
 class MasterNote(Base):
@@ -48,39 +47,6 @@ class MasterNote(Base):
     origin: Mapped[str] = mapped_column(String(16), default="import")  # import / user
     author_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))  # None у импортированных
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-
-
-class StopEvent(Base):
-    """Остановка для разбора: закрытый интервал STOP; создаётся, только когда конец STOP известен."""
-
-    __tablename__ = "stop_events"
-    __table_args__ = (
-        UniqueConstraint("shift_id", "state_record_id"),
-        ForeignKeyConstraint(
-            ["organization_id", "source_id", "shift_id"],
-            ["shifts.organization_id", "shifts.source_id", "shifts.id"],
-            name="fk_stop_events_shifts_scope",
-        ),
-        # Остановка выводится из наблюдения STOP той же смены. Проверка отложена до COMMIT:
-        # импорт одной пачки вправе вставить остановку раньше наблюдения в той же транзакции.
-        ForeignKeyConstraint(
-            ["shift_id", "state_record_id"],
-            ["state_observations.shift_id", "state_observations.record_id"],
-            name="fk_stop_events_state_record",
-            deferrable=True,
-            initially="DEFERRED",
-        ),
-        CheckConstraint('"end" > start', name="ck_stop_events_window"),
-    )
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
-    source_id: Mapped[str] = mapped_column(ForeignKey("data_sources.id"))
-    shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
-    state_record_id: Mapped[str] = mapped_column(String(64))  # record_id исходного состояния STOP
-    start: Mapped[datetime] = mapped_column(UTCDateTime)
-    end: Mapped[datetime] = mapped_column(UTCDateTime)
-    # foreign_keys: к shifts ведут простой FK и fk_stop_events_shifts_scope; соединяем по простому shift_id
-    shift: Mapped[Shift] = relationship(lazy="joined", foreign_keys=[shift_id])
 
 
 class CauseAssessment(Base):

@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.accounts.auth import OrgContext, org_context, refresh_org_context
+from app.accounts.auth import OrgContext
+from app.accounts.dependencies import org_context, refresh_org_context
 from app.core import errors, timezone
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden

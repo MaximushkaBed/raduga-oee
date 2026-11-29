@@ -12,3 +12,4 @@ frontend/dist/
 
 .venv/
 .ruff_cache/
+.import_linter_cache/

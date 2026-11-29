@@ -4,7 +4,7 @@ from sqlalchemy import CheckConstraint, inspect, text
 
 from app.db import session as db
 from app.db.metadata import model_metadata
-from app.db.models.investigations import StopEvent
+from app.db.models.shifts import StopEvent
 
 
 def test_stop_state_scope_is_deferred():

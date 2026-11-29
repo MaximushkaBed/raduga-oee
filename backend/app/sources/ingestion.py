@@ -29,8 +29,16 @@ from sqlalchemy.orm import Session
 
 from app.db.models.accounts import Organization
 from app.db.models.equipment import Machine
-from app.db.models.investigations import MasterNote, StopEvent
-from app.db.models.shifts import ControllerMessage, Cycle, PlannedBreak, QualitySummary, Shift, StateObservation
+from app.db.models.investigations import MasterNote
+from app.db.models.shifts import (
+    ControllerMessage,
+    Cycle,
+    PlannedBreak,
+    QualitySummary,
+    Shift,
+    StateObservation,
+    StopEvent,
+)
 from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
 from app.db.types import utcnow
 from app.sources import parser

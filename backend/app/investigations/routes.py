@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.accounts.auth import OrgContext, org_context, refresh_org_context
+from app.accounts.auth import OrgContext
+from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.db.session import get_db
 from app.investigations import assessments, decisions, notes
 from app.investigations import events as stop_events
+from app.investigations.policy import DecisionError
+from app.investigations.schemas import DecisionIn, DecisionResult, NoteIn, NoteResult, NoteRevisionIn
 from app.shifts import queries as shift_queries
 from app.sources import queries as source_queries
 
@@ -64,10 +64,10 @@ def assess(
     }
 
 
-@router.put("/organizations/{org_slug}/events/{event_id}/decision")
+@router.put("/organizations/{org_slug}/events/{event_id}/decision", response_model=DecisionResult)
 def decide(
     event_id: str,
-    body: decisions.DecisionIn,
+    body: DecisionIn,
     request: Request,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=128),
     ctx: OrgContext = Depends(org_context),
@@ -75,14 +75,21 @@ def decide(
 ):
     """Решение мастера о причине (новая версия; 409 при устаревшей версии). Право decisions.confirm."""
     stop_event = stop_events.get_event(db, ctx, event_id, permission="production.read")
-    return decisions.save_decision(
-        db,
-        ctx,
-        stop_event,
-        body,
-        idempotency_key=idempotency_key,
-        refresh_context=lambda: refresh_org_context(request, db, ctx.org.slug),
-    )
+    try:
+        return decisions.save_decision(
+            db,
+            ctx,
+            stop_event,
+            decisions.ConfirmDecision(body.category, body.comment, body.expected_version),
+            idempotency_key=idempotency_key,
+            refresh_context=lambda: refresh_org_context(request, db, ctx.org.slug),
+        )
+    except DecisionError as exc:
+        status = {"not_found": 404, "invalid_category": 422, "version_conflict": 409, "idempotency_conflict": 409}
+        detail = {"code": exc.code, "message": str(exc)}
+        if exc.current_version is not None:
+            detail["details"] = {"current_version": exc.current_version}
+        raise HTTPException(status[exc.code], detail) from exc
 
 
 # =====================================================================================================
@@ -90,32 +97,14 @@ def decide(
 # =====================================================================================================
 
 
-class NoteIn(BaseModel):
-    """Новое наблюдение мастера: интервал внутри смены (время со смещением) и текст."""
-
-    shift_id: str
-    start: datetime
-    end: datetime
-    comment: str = Field(max_length=1000)
-
-
-class NoteRevisionIn(BaseModel):
-    """Новая версия своей заметки; не заданные start / end берутся из прежней версии."""
-
-    comment: str = Field(max_length=1000)
-    start: datetime | None = None
-    end: datetime | None = None
-    expected_revision: int
-
-
-@router.post("/organizations/{org_slug}/notes", status_code=201)
+@router.post("/organizations/{org_slug}/notes", status_code=201, response_model=NoteResult)
 def create_note(body: NoteIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Добавление наблюдения мастера к смене. Право notes.create на станок."""
     shift = shift_queries.get_shift(db, ctx, body.shift_id)
     return notes.create_note(db, ctx, shift, body.start, body.end, body.comment)
 
 
-@router.post("/organizations/{org_slug}/notes/{note_id}/revisions", status_code=201)
+@router.post("/organizations/{org_slug}/notes/{note_id}/revisions", status_code=201, response_model=NoteResult)
 def revise_note(
     note_id: str, body: NoteRevisionIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
 ):

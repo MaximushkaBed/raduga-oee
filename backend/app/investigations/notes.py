@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.core.errors import _version_conflict, not_found
+from app.core.errors import not_found, version_conflict
 from app.db.models.investigations import MasterNote
 from app.db.models.shifts import Shift
 from app.shifts.intervals import interval_window_error
@@ -108,7 +108,7 @@ def revise_note(
         )
     )
     if expected_revision != latest:
-        raise _version_conflict("Заметка изменилась. Обновите данные.", {"current_revision": latest})
+        raise version_conflict("Заметка изменилась. Обновите данные.", {"current_revision": latest})
     start, end = start or note.start, end or note.end
     _note_bounds(shift, start, end)
     new = MasterNote(
@@ -127,5 +127,5 @@ def revise_note(
     except IntegrityError:
         # уникальность (смена, record_id, revision) поймала параллельную правку той же заметки
         db.rollback()
-        raise _version_conflict("Заметка изменилась. Обновите данные.") from None
+        raise version_conflict("Заметка изменилась. Обновите данные.") from None
     return {"note_id": new.id, "record_id": new.record_id, "revision": new.revision}

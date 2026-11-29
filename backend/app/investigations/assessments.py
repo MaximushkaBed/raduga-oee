@@ -14,20 +14,14 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.core.config import get_settings
 from app.core.timezone import iso
-from app.db.models.investigations import CauseAssessment, StopEvent
+from app.db.models.investigations import CauseAssessment
+from app.db.models.shifts import StopEvent
 from app.db.session import session_factory
 from app.db.types import utcnow
 from app.investigations import ai
 from app.investigations.evidence import assessment_input
+from app.investigations.policy import CATEGORY_TITLES
 from app.llm.port import ModelError
-
-# Закрытый список категорий причины остановки (тот же, что ai.CATEGORIES) и подписи для интерфейса.
-CATEGORY_TITLES = {
-    "failure": "Поломка",
-    "changeover": "Переналадка",
-    "material_wait": "Ожидание сырья",
-    "other": "Иное",
-}
 
 # Аренда фонового анализа: дольше этого запись в статусе running считается потерянной
 # (процесс перезапущен или вызов модели завис), см. review.md, п. 3.

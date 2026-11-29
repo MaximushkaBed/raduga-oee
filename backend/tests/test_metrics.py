@@ -12,6 +12,7 @@ from app.db.models.accounts import Organization
 from app.db.models.shifts import Shift
 from app.db.models.sources import DataSource
 from app.shifts import metrics
+from app.shifts.comparison import ComparisonUnavailable, without_slowdowns
 from app.shifts.queries import shift_input
 
 EXPECTED = json.loads(
@@ -128,7 +129,7 @@ def test_zero_denominators_are_undefined_not_zero():
 
 
 def test_category_minutes_keep_total():
-    cats = metrics.category_minutes([(1800, "other"), (1200, None)])
+    cats = metrics.downtime_by_category_seconds([(1800, "other"), (1200, None)])
     assert cats["other"] == 1800 and cats["pending"] == 1200 and cats["total"] == 3000
 
 
@@ -147,3 +148,24 @@ def test_legacy_invalid_duration_breaks_slowdown_series():
         (inp.start, inp.start + timedelta(seconds=40)),
         (inp.start + timedelta(seconds=40), inp.start + timedelta(seconds=80)),
     ]
+
+
+def test_slowdown_comparison_requires_observed_reject_rate():
+    """При нулевом выпуске ОТК доля брака неизвестна, даже если циклы наблюдались."""
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    end = start + timedelta(minutes=1)
+    shift = metrics.ShiftIn(
+        start=start,
+        end=end,
+        planned_seconds=60,
+        ideal_cycle_s=30,
+        active_cavities=1,
+        target_good=2,
+        states=[metrics.StateIn("run", start, end, "RUN")],
+        breaks=[],
+        quality=metrics.QualityIn("whole_shift", 0, 0),
+        cycles=[metrics.CycleIn(1, end, 60, 1)],
+    )
+    with pytest.raises(ComparisonUnavailable) as error:
+        without_slowdowns(shift)
+    assert error.value.code == "unknown_reject_rate"
