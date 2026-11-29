@@ -1,0 +1,17 @@
+route:
+  receiver: oncall-gateway
+  group_by: [alertname, severity, service]
+  group_wait: 20s
+  group_interval: 1m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: oncall-gateway
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 2m
+receivers:
+  - name: oncall-gateway
+    webhook_configs:
+      - url_file: /run/secrets/alert_gateway_url
+        send_resolved: true

@@ -54,3 +54,25 @@ jobs:
         env:
           RADUGA_AUDIT_DATABASE_URL: postgresql://postgres:ci-local@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
         run: PYTHONPATH=. python tools/check_rollback.py
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      POSTGRES_PASSWORD: local-ci-only
+      COMPOSE_PROJECT_NAME: raduga-ci
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Сборка интерфейса и запуск через мигратор
+        run: docker compose up --build -d --wait api
+      - name: Проверка интерфейса, API и головы Alembic
+        run: |
+          curl --fail --silent http://127.0.0.1:8000/ | grep -q '<div id="root">'
+          curl --fail --silent http://127.0.0.1:8000/api/health | grep -q '"ok":true'
+          docker compose exec -T api python -m alembic current --check-heads
+      - name: Журнал при отказе
+        if: failure()
+        run: docker compose logs db migrate api
+      - name: Остановка тестового стенда
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,76 @@
+groups:
+  - name: raduga
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: heartbeat}
+        annotations: {summary: "Сквозной сигнал до внешнего дежурного шлюза"}
+      - alert: RadugaTargetDown
+        expr: |
+          (up{job=~"raduga|alertmanager"} == 0)
+          or absent(up{job="raduga",service="api"})
+          or absent(up{job="raduga",service="dispatcher"})
+          or absent(up{job="raduga",service="worker-analysis"})
+          or absent(up{job="raduga",service="worker-simulation"})
+        for: 2m
+        labels: {severity: page}
+        annotations: {summary: "Отсутствует обязательная цель мониторинга"}
+      - alert: RadugaProcessStale
+        expr: |
+          ((time() - raduga_process_heartbeat_timestamp_seconds > 60)
+            and on(job, instance) (up{job="raduga"} == 1))
+          or ((up{job="raduga"} == 1) unless on(job, instance) raduga_process_heartbeat_timestamp_seconds)
+        for: 1m
+        labels: {severity: page}
+        annotations: {summary: "Процесс отвечает, но не подтверждает рабочий цикл"}
+      - alert: RadugaQueueSnapshotStale
+        expr: |
+          ((time() - raduga_queue_snapshot_timestamp_seconds > 60)
+            and on(job, instance) (up{job="raduga",service="dispatcher"} == 1))
+          or ((up{job="raduga",service="dispatcher"} == 1)
+            unless on(job, instance) raduga_queue_snapshot_timestamp_seconds)
+        for: 1m
+        labels: {severity: page}
+        annotations: {summary: "Диспетчер не подтверждает свежесть состояния очередей"}
+      - alert: RadugaDeliveryDelayed
+        expr: |
+          (raduga_outbox_oldest_pending_seconds > 60
+           or raduga_jobs_oldest_ready_seconds{queue="analysis"} > 60)
+          and on(job, instance) (time() - raduga_queue_snapshot_timestamp_seconds < 60)
+        for: 2m
+        labels: {severity: page}
+        annotations: {summary: "Растёт задержка публикации или начала разбора"}
+      - alert: RadugaShiftReadSlow
+        expr: |
+          (sum(rate(raduga_http_read_duration_seconds_bucket{operation="shift_read",outcome="success",le="0.5"}[5m]))
+           / sum(rate(raduga_http_read_duration_seconds_count{operation="shift_read"}[5m])) < 0.95)
+          and (sum(increase(raduga_http_read_duration_seconds_count{operation="shift_read"}[5m])) >= 30)
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Менее 95% чтений смены уложились в 500 мс"}
+      - alert: RadugaBackupSignalMissing
+        expr: |
+          ((raduga_dr_required == 1) unless on(job, instance) raduga_dr_observation_timestamp_seconds)
+          or ((raduga_dr_required == 1) unless on(job, instance) raduga_dr_wal_protected_timestamp_seconds)
+          or ((raduga_dr_required == 1) unless on(job, instance) raduga_dr_last_backup_timestamp_seconds)
+          or ((raduga_dr_required == 1) unless on(job, instance) raduga_dr_last_drill_timestamp_seconds)
+          or ((time() - raduga_dr_observation_timestamp_seconds > 120) and on(job, instance) (raduga_dr_required == 1))
+          or ((up{job="raduga",service="dispatcher"} == 1) unless on(job, instance) raduga_dr_required)
+        for: 1m
+        labels: {severity: page}
+        annotations: {summary: "Нет подтверждения состояния резервного контура"}
+      - alert: RadugaWalOutsideBudget
+        expr: (time() - raduga_dr_wal_protected_timestamp_seconds > 240) and on(job, instance) (raduga_dr_required == 1)
+        for: 30s
+        labels: {severity: page}
+        annotations: {summary: "Горизонт архивированных WAL приближается к пределу RPO"}
+      - alert: RadugaBackupLate
+        expr: (time() - raduga_dr_last_backup_timestamp_seconds > 30 * 3600) and on(job, instance) (raduga_dr_required == 1)
+        for: 5m
+        labels: {severity: page}
+        annotations: {summary: "Последняя полная или дифференциальная копия старше 30 часов"}
+      - alert: RadugaRestoreDrillLate
+        expr: (time() - raduga_dr_last_drill_timestamp_seconds > 35 * 86400) and on(job, instance) (raduga_dr_required == 1)
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Протокол успешного восстановления старше 35 дней"}

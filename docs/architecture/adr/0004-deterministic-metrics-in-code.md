@@ -44,4 +44,4 @@
 
 ## Где в коде
 
-`backend/app/metrics.py`; использование — `services.shift_analysis`, `services.overview_summary`, `forecasting.history`, `scenarios.comparison`; тесты — `backend/tests/test_metrics.py`.
+`backend/app/shifts/metrics.py`; использование — `services.shift_analysis`, `services.overview_summary`, `forecasting.history`, `scenarios.comparison`; тесты — `backend/tests/test_metrics.py`.

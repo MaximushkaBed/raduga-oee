@@ -23,7 +23,7 @@
 
 ## Решение
 
-ORM **SQLAlchemy 2** (типизированные модели), миграции **Alembic** (`alembic upgrade head`), URL базы — из `DATABASE_URL`. По умолчанию локально — файл SQLite `backend/raduga.db`; `docker-compose.yml` поднимает **PostgreSQL 16**. Время хранится в UTC через собственный тип `UTCDateTime`, который отклоняет «наивные» даты без часового пояса и всегда возвращает время с поясом; отображение — `Asia/Almaty`. Для SQLite включены внешние ключи (`PRAGMA foreign_keys=ON`) и пакетный режим миграций.
+ORM **SQLAlchemy 2** (типизированные модели), миграции **Alembic** (`alembic upgrade head`), URL базы — из `DATABASE_URL`. По умолчанию локально — файл SQLite `backend/raduga.db`; `compose.yaml` поднимает **PostgreSQL 16**. Время хранится в UTC через собственный тип `UTCDateTime`, который отклоняет «наивные» даты без часового пояса и всегда возвращает время с поясом; отображение — `Asia/Almaty`. Для SQLite включены внешние ключи (`PRAGMA foreign_keys=ON`) и пакетный режим миграций.
 
 ## Последствия
 
@@ -37,4 +37,4 @@ ORM **SQLAlchemy 2** (типизированные модели), миграци
 
 ## Где в коде
 
-`backend/app/db.py` (`UTCDateTime`, настройка движка), `backend/app/models.py`, `backend/migrations/versions/`, `docker-compose.yml`.
+`backend/app/db/` (`UTCDateTime`, настройка движка), `backend/app/db/models/`, `backend/migrations/versions/`, `compose.yaml`.

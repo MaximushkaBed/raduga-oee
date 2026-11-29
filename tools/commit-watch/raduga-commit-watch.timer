@@ -1,0 +1,11 @@
+[Unit]
+Description=Ежеминутная проверка веток origin для Радуги
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=true
+AccuracySec=1s
+Unit=raduga-commit-watch.service
+
+[Install]
+WantedBy=timers.target

@@ -6,7 +6,7 @@
 - Участнический архив: https://drive.google.com/file/d/1y2W_avsifrXvn0Noh03k6T74Oq8QfVF8/view?usp=drivesdk . В этом пакете используются данные и документы участнической части KDR_OEE_Teams. Оригинальные четырнадцать CSV сохранены без изменений.
 - Папка материалов: https://drive.google.com/drive/folders/1kMkgNJOIanukZDijXNlpZiFuLJyF5Otd?usp=sharing .
 - Отдельный опубликованный PDF: https://drive.google.com/file/d/15l8OvranezLqgbNOz1FmfY8znyGsv-r8/view?usp=drivesdk . В reference включён PDF из участнического набора, содержание которого прямо определяет контрольный сценарий.
-- reference/README.txt — схема,синтетическое происхождение,интервалы и особенностикачества;reference/KDR_OEE_Hackathon.pdf — основной кейс;reference/Hackathon_Guide.pdf — предоставленный гайд;reference/presentation — восемь фотографий слайдов.
+- participant_README.txt — схема,синтетическое происхождение,интервалы и особенностикачества;reference/KDR_OEE_Hackathon.pdf — основной кейс;reference/Hackathon_Guide.pdf — предоставленный гайд;reference/presentation — восемь фотографий слайдов.
 - Пожелания команды в текущем диалоге: выбранный светлый дизайн; целостные связанные экраны; ускоренная многонедельная симуляция; аккаунты компании, MCP/скилл, помощник, инструкции и демонстрации; детальная модель ролей и единый пакет для Codex.
 
 Разбор выступления сохранён отдельным источниковым документом reference/Opening_discussion_analysis.md. В нём остаётся историческая оценка того, что было обязательным на открытии. Текущие дополнительные роли и функции определены SPEC по последующим решениям пользователя, а не объявляются задним числом требованиями организатора.

@@ -40,4 +40,4 @@
 
 ## Где в коде
 
-`backend/app/streaming.py`, `backend/app/emulator.py` (`publish_rows`, `template_events`, `scenario_events`), маршрут `stream_events` в `backend/app/api.py`, тесты `backend/tests/test_emulator.py`.
+`backend/app/sources/streaming.py`, `backend/app/simulation/emulator.py` (`publish_rows`, `template_events`, `scenario_events`), маршрут `stream_events` в `backend/app/api/router.py`, тесты `backend/tests/test_emulator.py`.

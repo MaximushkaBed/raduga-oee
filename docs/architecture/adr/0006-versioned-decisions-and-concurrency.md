@@ -42,4 +42,4 @@
 
 ## Где в коде
 
-`backend/app/services.py` (`save_decision`, `decision_response`, `create_note` / `revise_note`), `backend/app/models.py` (`MasterDecision`, `MasterNote`), тесты `backend/tests/test_api.py`, `backend/tests/test_episodes.py`.
+`backend/app/investigations/ и backend/app/shifts/` (`save_decision`, `decision_response`, `create_note` / `revise_note`), `backend/app/db/models/` (`MasterDecision`, `MasterNote`), тесты `backend/tests/test_api.py`, `backend/tests/test_episodes.py`.

@@ -1,0 +1,85 @@
+{
+  "S01": {
+    "metrics": {
+      "complete": true,
+      "planned_seconds": 27000.0,
+      "run_seconds": 24000.0,
+      "stop_seconds": 3000.0,
+      "no_signal_seconds": 0.0,
+      "coverage": 1.0,
+      "quality_scope": "whole_shift",
+      "produced": 1440,
+      "rejected": 72,
+      "good": 1368,
+      "oee": 0.76,
+      "fulfillment": 0.912,
+      "shortfall": 132
+    },
+    "cycle_count": 720,
+    "last_cycle": {
+      "no": 720,
+      "end": "2026-11-01T16:00:00+05:00",
+      "duration_s": 30.0,
+      "produced": 2
+    },
+    "assessment": {
+      "status": "proposed",
+      "category": "failure",
+      "evidence_ids": [
+        "S01-A0",
+        "S01-N0"
+      ],
+      "conflict": false
+    },
+    "decision": {
+      "revision": 1,
+      "replayed": true,
+      "downtime_by_category_seconds": {
+        "failure": 0.0,
+        "changeover": 0.0,
+        "material_wait": 0.0,
+        "other": 1800.0,
+        "pending": 1200.0,
+        "total": 3000.0
+      }
+    }
+  },
+  "S10": {
+    "metrics": {
+      "complete": false,
+      "planned_seconds": 27000.0,
+      "run_seconds": 18720.0,
+      "stop_seconds": 2280.0,
+      "no_signal_seconds": 6000.0,
+      "coverage": 0.7777777777777778,
+      "quality_scope": "observed_cycles_only",
+      "produced": 2836,
+      "rejected": 79,
+      "good": 2757,
+      "oee": null,
+      "fulfillment": null,
+      "shortfall": null
+    },
+    "cycle_count": 709,
+    "last_cycle": {
+      "no": 709,
+      "end": "2026-11-05T16:00:00+05:00",
+      "duration_s": 24.0,
+      "produced": 4
+    },
+    "assessment": {
+      "status": "needs_clarification",
+      "category": null,
+      "evidence_ids": [
+        "S10-A2",
+        "S10-N2"
+      ],
+      "conflict": true
+    }
+  },
+  "no_evidence": {
+    "status": "insufficient_evidence",
+    "category": null,
+    "evidence_ids": []
+  }
+}
