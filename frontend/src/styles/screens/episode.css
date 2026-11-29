@@ -49,7 +49,7 @@
 }
 .ep-stats {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   border-top: 1px solid var(--divider);
   border-bottom: 1px solid var(--divider);
   padding: 16px 0;
@@ -65,7 +65,9 @@
   padding-left: 0;
 }
 .ep-stats b {
-  font-size: 40px;
+  /* значение не рвётся на две строки («10 мин»), на узком экране шрифт мельче */
+  font-size: clamp(28px, 3vw, 40px);
+  white-space: nowrap;
   font-weight: 760;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -126,7 +128,7 @@
 }
 @media (max-width: 1180px) {
   .ep-stats {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 14px 0;
   }
   .ep-stats div:nth-child(4) {
