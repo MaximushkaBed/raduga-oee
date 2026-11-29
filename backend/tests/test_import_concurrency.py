@@ -337,6 +337,7 @@ def test_scope_covers_every_row_and_replays(races, as_user, monkeypatch):
     assert preview.status_code == 200
     report = preview.json()["report"]
     assert not report["can_commit"]
+    assert report["counts"]["cycles"]["duplicate"] == 0 and report["shifts"] == []
     scope_errors = [e for e in report["errors"] if e["code"] == "machine_outside_scope"]
     assert scope_errors == [{"filename": None, "row": None, "field": "machine_id", "code": "machine_outside_scope"}]
     assert scoped.post(f"{org_url}/imports/{mixed_id}/commit").status_code == 403

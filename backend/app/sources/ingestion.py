@@ -45,7 +45,7 @@ from app.sources import parser
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
 
 # Без этих записей итоги новой смены посчитать нельзя: пакет с такой сменой не принимается.
-REQUIRED_FOR_NEW_SHIFT = ("states", "quality", "cycles")
+REQUIRED_FOR_NEW_SHIFT = ("states", "quality")
 # Порядок вставки при commit: смена раньше зависимых записей, которым нужен её id.
 ORDER = ["shifts", "states", "planned_breaks", "cycles", "messages", "notes", "quality"]
 # Сколько ошибок отдать в тексте ImportError_: полный список уже есть в отчёте preview.
@@ -59,6 +59,10 @@ class ImportError_(Exception):
 
     Подчёркивание в имени — чтобы не затенять встроенный ImportError.
     """
+
+
+class SourceNotImport(Exception):
+    """Архив CSV можно принимать только в файловый источник организации."""
 
 
 class ImportPreviewOutdated(Exception):
@@ -132,6 +136,7 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
 
     # 1. Новая / дубликат / конфликт. Сначала сверка с принятым ранее, затем — внутри самого пакета.
     seen: dict[tuple[str, str], Row] = {}
+    fact_keys: set[tuple] = set()
     for row in an.rows:
         counts = an.counts[row.schema]
         if row.parsed["machine_id"] not in machines:
@@ -146,14 +151,17 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
                 counts["conflict"] += 1
                 add_error(an, row.filename, row.row_number, None, "conflict_existing_key")
             continue
-        if record_key in seen:
-            if seen[record_key].payload_hash == row.payload_hash:
+        # Номер цикла и момент начала перерыва идентифицируют факт и при разных написаниях в файле.
+        fact_key = (row.schema, *(row.parsed[field] for field in parser.KEY_FIELDS[row.schema]))
+        if record_key in seen or fact_key in fact_keys:
+            if record_key in seen and seen[record_key].payload_hash == row.payload_hash:
                 counts["duplicate"] += 1
             else:
                 counts["conflict"] += 1
                 add_error(an, row.filename, row.row_number, None, "conflict_in_batch")
             continue
         seen[record_key] = row
+        fact_keys.add(fact_key)
         counts["new"] += 1
         an.new_rows.append(row)
 
@@ -174,12 +182,24 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
         by_shift[shift_key][r.schema].append(r)
 
     # 3. Целостность каждой новой смены целиком: commit не должен оставить «половину смены».
+    has_cycles_file = any(file["schema"] == "cycles" for file in an.files)
     for shift_key, shift_row in batch_shifts.items():
         machine_ext, shift_ext = shift_key
         groups = by_shift.get(shift_key, {})
         for schema in REQUIRED_FOR_NEW_SHIFT:
             if not groups.get(schema):
                 add_error(an, shift_row.filename, shift_row.row_number, None, f"missing_{schema}")
+        quality = groups.get("quality", [])
+        cycles = groups.get("cycles", [])
+        # Полный простой даёт ноль циклов. Ноль подтверждает ОТК за всю смену,
+        # а наличие файла циклов отличает пустую выгрузку от забытого файла.
+        if not cycles and not (
+            has_cycles_file
+            and quality
+            and quality[0].parsed["scope"] == "whole_shift"
+            and quality[0].parsed["produced"] == 0
+        ):
+            add_error(an, shift_row.filename, shift_row.row_number, None, "missing_cycles")
         states = sorted((r.parsed for r in groups.get("states", [])), key=lambda p: p["start"])
         # Записи состояний не должны пересекаться: иначе одна минута попала бы и в RUN, и в STOP.
         for prev_state, next_state in zip(states, states[1:], strict=False):
@@ -188,8 +208,6 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
         # NO_SIGNAL — допустимые данные и предупреждение о полноте, а не ошибка формата.
         if any(p["state"] == "NO_SIGNAL" for p in states):
             an.warnings.append({"shift": shift_ext, "machine": machine_ext, "code": "no_signal"})
-        quality = groups.get("quality", [])
-        cycles = groups.get("cycles", [])
         if quality and cycles:
             # Расхождение сводки ОТК с суммой циклов — повод проверить, но не блокировать импорт:
             # в расчёте выпуск всё равно берётся из сводки.
@@ -225,14 +243,29 @@ def _batch_checksum(digests: Iterable[str]) -> str:
 
 
 def create_preview(
-    db: Session, org: Organization, source: DataSource, files: list[tuple[str, bytes]], user_id: str | None
+    db: Session,
+    org: Organization,
+    source: DataSource,
+    files: list[tuple[str, bytes]],
+    user_id: str | None,
+    *,
+    can_import: Callable[[str], bool] | None = None,
 ) -> ImportBatch:
     """Шаг 1: сохраняет пакет со статусом preview, исходными байтами всех файлов и отчётом проверки.
 
     В аналитику ничего не попадает. Байты хранятся только в SourceFile, чтобы commit проверил то же самое;
     в отчёт (JSON) содержимое файлов не попадает.
     """
-    an = analyze(db, org, source, files)
+    if source.kind != "import":
+        raise SourceNotImport
+    if can_import is not None and any(not can_import(machine) for machine in machine_ids(files)):
+        # Для чужого станка даже счётчик совпавших строк раскрывает ранее принятые факты.
+        # Сохраняем архив и диагностику формата, без сравнения с производственными данными.
+        an = Analysis()
+        parse_files(files, an)
+        add_error(an, None, None, "machine_id", "machine_outside_scope")
+    else:
+        an = analyze(db, org, source, files)
     batch = ImportBatch(
         organization_id=org.id,
         source_id=source.id,
@@ -344,6 +377,8 @@ def commit_import(
             # expire_on_commit=False (db.py) оставляет атрибуты пакета читаемыми.
             db.commit()
             return CommitResult(batch, report, replayed=True)
+        if source.kind != "import":
+            raise SourceNotImport
         # Старой квитанции версия не нужна. Новый приём допускается только по правилам, которые видел мастер.
         if (batch.report or {}).get("parser_version") != parser.PARSER_VERSION:
             raise ImportPreviewOutdated

@@ -227,3 +227,94 @@ def test_interval_must_fit_new_shift_window(as_user, filename, field, value, ins
         {"filename": filename, "row": row, "field": field, "code": "outside_shift_window"}
     ]
     assert client.post(f"{url}/{batch['batch_id']}/commit").status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("filename", "original", "value", "field", "code"),
+    [
+        ("messages.csv", "TYPED-FIELDS-A0", "X" * 65, "record_id", "value_too_long"),
+        ("shifts.csv", "Корпус", "К" * 129, "product", "value_too_long"),
+    ],
+)
+def test_csv_value_fits_storage_before_acceptance(as_user, filename, original, value, field, code):
+    files = _s01_as_new_shift("TYPED-FIELDS", filename, original, value)
+    # Идентификаторы источника также содержат «S01», поэтому при переименовании меняется и record_id.
+    client = as_user("sergey")
+    url = "/api/v1/organizations/raduga-demo/imports"
+    response = client.post(f"{url}/preview", data={"source": "training-01"}, files=files)
+    response.raise_for_status()
+    preview = response.json()
+    assert {"filename": filename, "row": 2, "field": field, "code": code} in preview["report"]["errors"]
+    assert not preview["report"]["can_commit"]
+    assert client.post(f"{url}/{preview['batch_id']}/commit").status_code == 409
+
+
+def test_csv_identifies_duplicate_cycle_number_before_commit(as_user):
+    filename = "cycles.csv"
+    original = (FIX / "basic" / "S01" / filename).read_text(encoding="utf-8-sig").splitlines()[1]
+    first = original.replace("S01", "TYPED-KEYS")
+    files = _s01_as_new_shift("TYPED-KEYS", filename, first, first + "\n" + first.replace(",1,", ",01,", 1))
+    client = as_user("sergey")
+    url = "/api/v1/organizations/raduga-demo/imports"
+    preview = client.post(f"{url}/preview", data={"source": "training-01"}, files=files).json()
+    assert {"filename": filename, "row": 3, "field": None, "code": "conflict_in_batch"} in preview["report"]["errors"]
+    assert not preview["report"]["can_commit"]
+    assert client.post(f"{url}/{preview['batch_id']}/commit").status_code == 409
+
+
+def test_csv_cannot_mix_with_live_events(as_user):
+    client = as_user("sergey")
+    url = "/api/v1/organizations/raduga-demo/imports"
+    path = FIX / "basic" / "S01" / "quality.csv"
+    response = client.post(
+        f"{url}/preview", data={"source": "stream-01"}, files={"files": (path.name, path.read_bytes())}
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "source_not_import"
+
+
+def test_whole_shift_without_cycles_keeps_a_known_zero(as_user):
+    client = as_user("sergey")
+    org_url = "/api/v1/organizations/raduga-demo"
+    shift = "ZERO-D13"
+    with dbmod.session_factory()() as session:
+        org = session.scalar(select(Organization).where(Organization.slug == "raduga-demo"))
+        session.add(
+            DataSource(organization_id=org.id, slug="zero-output-test", kind="import", title="Смена без выпуска")
+        )
+        session.commit()
+
+    files = {
+        "shifts": "machine_id,shift_id,product,start,end,planned_seconds,ideal_cycle_s,active_cavities,target_good\n"
+        f"TPA-01,{shift},Корпус,2026-11-10T03:00:00Z,2026-11-10T04:00:00Z,3600,30,2,120\n",
+        "states": "machine_id,shift_id,record_id,start,end,state\n"
+        f"TPA-01,{shift},S0,2026-11-10T03:00:00Z,2026-11-10T04:00:00Z,STOP\n",
+        "quality": f"machine_id,shift_id,scope,produced,rejected\nTPA-01,{shift},whole_shift,0,0\n",
+        "cycles": "machine_id,shift_id,cycle_no,end,duration_s,produced\n",
+    }
+
+    def preview(payload):
+        response = client.post(
+            f"{org_url}/imports/preview",
+            data={"source": "zero-output-test"},
+            files=[("files", (f"{name}.csv", contents, "text/csv")) for name, contents in payload.items()],
+        )
+        response.raise_for_status()
+        return response.json()
+
+    for partial in (
+        {key: value for key, value in files.items() if key != "cycles"},
+        {**files, "quality": files["quality"].replace("whole_shift", "observed_cycles_only")},
+        {**files, "quality": files["quality"].replace("whole_shift,0,0", "whole_shift,2,0")},
+    ):
+        refused = preview(partial)
+        assert any(error["code"] == "missing_cycles" for error in refused["report"]["errors"])
+        assert client.post(f"{org_url}/imports/{refused['batch_id']}/commit").status_code == 409
+
+    accepted = preview(files)
+    assert accepted["report"]["can_commit"]
+    client.post(f"{org_url}/imports/{accepted['batch_id']}/commit").raise_for_status()
+    shift_id = client.get(f"{org_url}/shifts", params={"source": "zero-output-test"}).json()["data"][0]["id"]
+    metrics = client.get(f"{org_url}/shifts/{shift_id}/analysis").json()["metrics"]
+    assert metrics["complete"] and metrics["good"] == metrics["oee"] == metrics["run_seconds"] == 0
+    assert metrics["performance"] is None and metrics["quality"] is None

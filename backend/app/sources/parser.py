@@ -9,12 +9,12 @@ import json
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.shifts.intervals import contains_instant, cycle_window_error, interval_window_error
 
 # Меняем при несовместимом изменении правил разбора CSV или проверки пакета в ingestion.analyze.
-PARSER_VERSION = "csv-v4"
+PARSER_VERSION = "csv-v5"
 
 # Точный заголовок каждого CSV: схема файла определяется по нему, а не по имени файла.
 SCHEMAS: dict[str, list[str]] = {
@@ -39,6 +39,8 @@ SCHEMAS: dict[str, list[str]] = {
 # Схема файла, который не удалось разобрать (пустой, не UTF-8, неизвестный заголовок).
 UNKNOWN_SCHEMA = "unknown"
 STATES = {"RUN", "STOP", "BREAK", "NO_SIGNAL"}
+MAX_INTEGER = 2**31 - 1
+FIELD_LENGTHS = {"machine_id": 64, "shift_id": 64, "record_id": 64, "product": 128}
 QUALITY_SCOPES = {"whole_shift", "observed_cycles_only"}
 # Естественный ключ записи (ADR-0003): по нему повтор отличается от новой записи и от конфликта.
 KEY_FIELDS = {
@@ -127,7 +129,7 @@ def parse_datetime(value: str) -> datetime:
         raise ValueError("datetime outside UTC range") from None
 
 
-def add_error(an: Analysis, filename: str, row: int | None, fieldname: str | None, code: str):
+def add_error(an: Analysis, filename: str | None, row: int | None, fieldname: str | None, code: str):
     """Добавляет ошибку с местом и кодом; значение поля намеренно не включается."""
     an.errors.append({"filename": filename, "row": row, "field": fieldname, "code": code})
 
@@ -141,6 +143,22 @@ def row_window_error(schema: str, values: dict, shift_start: datetime, shift_end
     if schema == "messages" and not contains_instant(shift_start, shift_end, values["time"]):
         return "time"
     return None
+
+
+def _representable_shift_rates(shift: dict) -> bool:
+    """Проверяет, что норматив допускает конечные коэффициенты и потери для разрешённых измерений."""
+    per_unit = shift["ideal_cycle_s"] / shift["active_cavities"]
+    if per_unit == 0:
+        return False
+    # У номера цикла и выпуска за цикл тип INTEGER. Их произведение ограничивает
+    # выпуск в live. Самый короткий измеримый RUN длится одну микросекунду.
+    max_live_output = MAX_INTEGER * MAX_INTEGER
+    fastest_rate = max_live_output * per_unit / timedelta.resolution.total_seconds()
+    # Даже если интервалы всех циклов накладываются, сумма их длительностей
+    # ограничена числом циклов и окном. Потери эпизода делят эту сумму на норматив.
+    window = (shift["end"] - shift["start"]).total_seconds()
+    max_duration = max(shift["planned_seconds"], window * MAX_INTEGER)
+    return math.isfinite(fastest_rate) and math.isfinite(max_duration / per_unit)
 
 
 def parse_row(schema: str, raw: dict[str, str], an: Analysis, filename: str, rn: int) -> dict | None:
@@ -160,6 +178,10 @@ def parse_row(schema: str, raw: dict[str, str], an: Analysis, filename: str, rn:
             add_error(an, filename, rn, name, "required")
             ok = False
             return
+        if name in FIELD_LENGTHS and len(text) > FIELD_LENGTHS[name]:
+            add_error(an, filename, rn, name, "value_too_long")
+            ok = False
+            return
         try:
             value = conv(text)
         except (ValueError, TypeError):
@@ -174,7 +196,9 @@ def parse_row(schema: str, raw: dict[str, str], an: Analysis, filename: str, rn:
             return
         # PostgreSQL INTEGER имеет 32 бита. Ошибку диапазона и нечисловые float
         # показываем рядом с полем CSV уже на preview, пока пакет ещё можно исправить.
-        if (conv is float and not math.isfinite(value)) or (conv is int and not -(2**31) <= value < 2**31):
+        if (conv is float and not math.isfinite(value)) or (
+            conv is int and not -MAX_INTEGER - 1 <= value <= MAX_INTEGER
+        ):
             add_error(an, filename, rn, name, "invalid_number")
             ok = False
             return
@@ -194,10 +218,11 @@ def parse_row(schema: str, raw: dict[str, str], an: Analysis, filename: str, rn:
         need("ideal_cycle_s", float, lambda x: x > 0, "must_be_positive")
         need("active_cavities", int, lambda x: x > 0, "must_be_positive")
         need("target_good", int, lambda x: x >= 0, "must_be_non_negative")
-    elif schema == "states":
+    elif schema in {"states", "state_changes"}:
         need("record_id", str)
         need("start", parse_datetime)
-        need("end", parse_datetime)
+        if schema == "states":
+            need("end", parse_datetime)
         need("state", str, lambda x: x in STATES, "unknown_state")
     elif schema == "cycles":
         need("cycle_no", int, lambda x: x > 0, "must_be_positive")
@@ -223,8 +248,15 @@ def parse_row(schema: str, raw: dict[str, str], an: Analysis, filename: str, rn:
     elif schema == "planned_breaks":
         need("start", parse_datetime)
         need("end", parse_datetime)
+    elif schema in {"state_ends", "shift_end"}:
+        if schema == "state_ends":
+            need("record_id", str)
+        need("end", parse_datetime)
     if ok and "start" in out and "end" in out and out["end"] <= out["start"]:
         add_error(an, filename, rn, "end", "end_not_after_start")
+        ok = False
+    if ok and schema == "shifts" and not _representable_shift_rates(out):
+        add_error(an, filename, rn, "ideal_cycle_s", "unrepresentable_rate")
         ok = False
     return out if ok else None
 
@@ -259,7 +291,7 @@ def parse_files(files: list[tuple[str, bytes]], an: Analysis) -> None:
         if "\x00" in text:
             add_error(an, filename, None, None, "nul_byte")
             continue
-        reader = csv.reader(io.StringIO(text, newline=""))
+        reader = csv.reader(io.StringIO(text, newline=""), strict=True)
         try:
             first_row = next(reader, None)
             if first_row is None:
@@ -285,6 +317,9 @@ def parse_files(files: list[tuple[str, bytes]], an: Analysis) -> None:
                 if parsed is None:
                     continue
                 key = "|".join(str(raw[f]).strip() for f in KEY_FIELDS[schema])
+                if len(key) > 256:
+                    add_error(an, filename, i, None, "record_key_too_long")
+                    continue
                 an.rows.append(Row(schema, filename, i, raw, parsed, key, sha256(canonical_payload(raw))))
         except csv.Error:
             add_error(an, filename, reader.line_num, None, "invalid_csv")
@@ -306,7 +341,7 @@ def machine_ids(files: list[tuple[str, bytes]]) -> set[str]:
         if "\x00" in text:
             continue
         try:
-            reader = csv.reader(io.StringIO(text, newline=""))
+            reader = csv.reader(io.StringIO(text, newline=""), strict=True)
             header = [h.strip() for h in next(reader, [])]
             # Заголовки старого архива могут выйти из текущего набора SCHEMAS.
             # Колонка станка остаётся основанием для проверки права при выдаче квитанции.
