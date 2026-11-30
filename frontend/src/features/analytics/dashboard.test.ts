@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { byMachine, heatMax, heatStrength, paretoHeadline, type DashboardCause } from './dashboard'
+import {
+  byMachine,
+  cellMinutes,
+  downtimeNote,
+  heatMax,
+  heatStrength,
+  machineGroups,
+  paretoHeadline,
+  type DashboardCause,
+} from './dashboard'
 
 const cause = (over: Partial<DashboardCause>): DashboardCause => ({
   category: 'failure',
@@ -49,5 +58,34 @@ describe('тепловая карта', () => {
       { machine: 'TPA-01', shift: 'S03' },
     ]
     expect(byMachine(rows).map((r) => r.shift)).toEqual(['S01', 'S03', 'S02'])
+  })
+})
+
+describe('подписи простоя и ячеек', () => {
+  const fmt = (s: number) => `${s / 60} мин`
+  it('без причины — первым; только ИИ — не выдаётся за решение мастера', () => {
+    expect(downtimeNote({ unreviewed_stop_seconds: 600, ai_stop_seconds: 300 }, fmt)).toBe(
+      '10 мин без установленной причины',
+    )
+    expect(downtimeNote({ unreviewed_stop_seconds: 0, ai_stop_seconds: 300 }, fmt)).toBe(
+      '5 мин — только предложение ИИ, ждёт мастера',
+    )
+    expect(downtimeNote({ unreviewed_stop_seconds: 0, ai_stop_seconds: 0 }, fmt)).toBe(
+      'причины всех остановок подтвердил мастер',
+    )
+  })
+  it('меньше минуты — «<1», а не «0» на закрашенной ячейке', () => {
+    expect([cellMinutes(0), cellMinutes(20), cellMinutes(90), cellMinutes(1200)]).toEqual(['', '<1', '2', '20'])
+  })
+  it('тренд по станкам: группы по имени, порядок смен внутри сохраняется', () => {
+    const rows = [
+      { machine: 'TPA-02', shift: 'S02' },
+      { machine: 'TPA-01', shift: 'S01' },
+      { machine: 'TPA-02', shift: 'S04' },
+    ]
+    expect(machineGroups(rows).map(([m, r]) => [m, r.map((x) => x.shift)])).toEqual([
+      ['TPA-01', ['S01']],
+      ['TPA-02', ['S02', 'S04']],
+    ])
   })
 })

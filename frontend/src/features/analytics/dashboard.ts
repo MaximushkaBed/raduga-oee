@@ -16,6 +16,7 @@ export interface DashboardTotals {
   reject_share: number | null
   stop_seconds: number
   unreviewed_stop_seconds: number
+  ai_stop_seconds: number
   no_signal_seconds: number
 }
 
@@ -98,6 +99,27 @@ export const heatMax = (rows: { stop_by_hour: number[] }[]) => rows.reduce((m, r
  */
 export const byMachine = <T extends { machine: string }>(rows: T[]): T[] =>
   [...rows].sort((a, b) => a.machine.localeCompare(b.machine))
+
+/** Подпись под «Простоем»: сначала то, что требует мастера, — без причины, затем только гипотеза ИИ. */
+export function downtimeNote(
+  t: { unreviewed_stop_seconds: number; ai_stop_seconds: number },
+  fmt: (s: number) => string,
+) {
+  if (t.unreviewed_stop_seconds > 0) return `${fmt(t.unreviewed_stop_seconds)} без установленной причины`
+  if (t.ai_stop_seconds > 0) return `${fmt(t.ai_stop_seconds)} — только предложение ИИ, ждёт мастера`
+  return 'причины всех остановок подтвердил мастер'
+}
+
+/** Смены по станкам с сохранением порядка внутри станка — для тренда: у каждого станка своя линия. */
+export function machineGroups<T extends { machine: string }>(rows: T[]): [string, T[]][] {
+  const out = new Map<string, T[]>()
+  for (const r of rows) out.set(r.machine, [...(out.get(r.machine) ?? []), r])
+  return [...out].sort(([a], [b]) => a.localeCompare(b))
+}
+
+/** Минуты в ячейке тепловой карты: меньше минуты — «<1», а не «0» на закрашенной ячейке. */
+export const cellMinutes = (seconds: number) =>
+  seconds <= 0 ? '' : seconds < 60 ? '<1' : String(Math.round(seconds / 60))
 
 /** Подпись строки карты и точки тренда: «S01 · TPA-01». */
 export const shiftLabel = (s: { shift: string; machine: string }) => `${s.shift} · ${s.machine}`

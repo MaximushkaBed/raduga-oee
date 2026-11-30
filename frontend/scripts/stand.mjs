@@ -32,8 +32,6 @@ const CREDENTIALS = join(HOME, 'credentials.json')
 const SEEDED = join(HOME, '.seeded')
 // демо-участок появился позже учебного набора — свой признак, чтобы досеять уже существующий стенд
 const SEEDED_FLOOR = join(HOME, '.seeded-floor')
-// пример сценария с прогоном: без него вкладка «Прогноз» пуста — прогнозы выпускаются только в прогоне
-const SEEDED_SCENARIO = join(HOME, '.seeded-scenario')
 // 5433, а не 5432: не мешать системному PostgreSQL, если он появится
 const PG_PORT = Number(process.env.STAND_PG_PORT ?? 5433)
 const API_PORT = process.env.STAND_API_PORT ?? '8000'
@@ -155,11 +153,10 @@ async function main() {
     await run('демо-участок на пяти станках', ['-m', 'app.demo.seed', 'floor'], env)
     writeFileSync(SEEDED_FLOOR, new Date().toISOString())
   }
-  if (!existsSync(SEEDED_SCENARIO)) {
-    // прогон двигают виртуальные часы, запущенные ниже: первые прогнозы — примерно через минуту
-    await run('пример сценария на 21 день и его прогон', ['-m', 'app.demo.seed', 'scenario'], env)
-    writeFileSync(SEEDED_SCENARIO, new Date().toISOString())
-  }
+  // пример сценария с прогоном: без него вкладка «Прогноз» пуста — прогнозы выпускаются только в прогоне.
+  // Шаг идемпотентен и дешёвый, поэтому без отметки-файла: на каждом старте он же перезапускает прогон,
+  // если прежний упал или не создался. Прогон двигают виртуальные часы ниже: первые прогнозы — через минуту.
+  await run('пример сценария на 21 день и его прогон', ['-m', 'app.demo.seed', 'scenario'], env)
   const processes = [
     ['API и сайт', ['-m', 'uvicorn', 'app.main:app', '--port', API_PORT]],
     ['разбор остановок', ['-m', 'app.investigations.worker']],

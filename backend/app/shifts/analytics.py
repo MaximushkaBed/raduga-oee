@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import timedelta
 
 from app.shifts import metrics
 
@@ -79,8 +80,12 @@ def weighted_oee(calcs: list[dict]) -> float | None:
 
 
 def fulfillment(calcs: list[dict]) -> float | None:
-    """Выполнение задания за период по полным сменам: сумма годных к сумме заданий."""
-    rows = [c for c in calcs if c["complete"] and c["good"] is not None]
+    """Выполнение задания за период по полным сменам: сумма годных к сумме заданий.
+
+    Смена без задания (target_good = 0) в итог не входит: её годные завысили бы процент — посменный
+    metrics.compute для неё тоже даёт None.
+    """
+    rows = [c for c in calcs if c["complete"] and c["good"] is not None and c["target_good"] > 0]
     target = sum(c["target_good"] for c in rows)
     return sum(c["good"] for c in rows) / target if target else None
 
@@ -95,6 +100,7 @@ def reject_share(calcs: list[dict]) -> float | None:
 def totals(calcs: list[dict], parts: list[list[dict]]) -> dict:
     """Ряд KPI дашборда. Простой и «без связи» — по всем сменам (это известные интервалы), итоги — по полным."""
     unreviewed = sum(p["seconds"] for shift_parts in parts for p in shift_parts if p["origin"] == UNREVIEWED)
+    ai_only = sum(p["seconds"] for shift_parts in parts for p in shift_parts if p["origin"] == "ai")
     return {
         "shifts": len(calcs),
         "complete_shifts": sum(1 for c in calcs if c["complete"]),
@@ -103,8 +109,29 @@ def totals(calcs: list[dict], parts: list[list[dict]]) -> dict:
         "reject_share": reject_share(calcs),
         "stop_seconds": sum(c["stop_seconds"] for c in calcs),
         "unreviewed_stop_seconds": unreviewed,
+        # предложение ИИ — ещё не решение: экран не должен говорить «у всех остановок есть причина»
+        "ai_stop_seconds": ai_only,
         "no_signal_seconds": sum(c["no_signal_seconds"] for c in calcs),
     }
+
+
+def stop_seconds_by_hour(shift: metrics.ShiftIn, hours: int) -> list[float]:
+    """Плановые секунды STOP в каждом часе от начала смены — строка тепловой карты.
+
+    Те же правила, что у простоя и Pareto (metrics.planned_stop_seconds): перерывы вычитаются, открытая
+    остановка обрезается на горизонте, поэтому сумма строки равна простою смены.
+    """
+    out = [0.0] * hours
+    for state in shift.states:
+        if state.state != "STOP":
+            continue
+        stop = metrics.Interval(state.start, state.end or shift.horizon)
+        for h in range(hours):
+            start = shift.start + timedelta(hours=h)
+            end = min(start + timedelta(hours=1), shift.horizon)
+            if end > start:
+                out[h] += metrics.planned_stop_seconds(stop, metrics.Interval(start, end), shift.breaks)
+    return out
 
 
 def top_causes(parts_by_shift: list[tuple[str, list[dict]]], limit: int = 3) -> list[dict]:

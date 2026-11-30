@@ -138,3 +138,37 @@ def test_access_and_validation(as_user, user, params, status):
 def test_operator_sees_only_own_machine(as_user):
     d = as_user("dmitry").get(f"{ORG}/analytics/dashboard", params={"source": "training-01"}).json()
     assert d["machines"] == ["TPA-01"] and {s["machine"] for s in d["shifts"]} == {"TPA-01"}
+
+
+def test_hour_row_excludes_breaks_like_downtime():
+    shift = _shift([("r1", "STOP", 50, 80)], breaks=[(60, 70)])
+    row = analytics.stop_seconds_by_hour(shift, 8)
+    # 10 минут в 1-м часу и 10 во 2-м: перерыв 60–70 не простой
+    assert row[:2] == [600, 600] and sum(row) == 1200
+
+
+def test_fulfillment_ignores_shift_without_target():
+    calcs = [
+        {"complete": True, "good": 500, "target_good": 0},
+        {"complete": True, "good": 900, "target_good": 1000},
+    ]
+    assert isclose(analytics.fulfillment(calcs), 0.9)
+
+
+def test_ai_only_minutes_are_reported_apart():
+    parts = [[{"origin": "ai", "seconds": 300}, {"origin": "unreviewed", "seconds": 60}]]
+    calcs = [
+        {
+            "complete": False,
+            "oee": None,
+            "planned_seconds": 1,
+            "good": None,
+            "target_good": 1,
+            "produced": 0,
+            "rejected": 0,
+            "stop_seconds": 360,
+            "no_signal_seconds": 0,
+        }
+    ]
+    t = analytics.totals(calcs, parts)
+    assert (t["ai_stop_seconds"], t["unreviewed_stop_seconds"]) == (300, 60)

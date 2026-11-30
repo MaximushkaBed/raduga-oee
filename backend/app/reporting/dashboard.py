@@ -72,7 +72,7 @@ def analytics_dashboard(db: Session, ctx: OrgContext, source: DataSource, machin
     labels = [s.machine.external_id for s in shifts]
 
     rows = []
-    for s, c, timeline in zip(shifts, calcs, timelines, strict=True):
+    for s, c, inp, timeline in zip(shifts, calcs, inputs, timelines, strict=True):
         rows.append(
             {
                 "shift_id": s.id,
@@ -86,8 +86,9 @@ def analytics_dashboard(db: Session, ctx: OrgContext, source: DataSource, machin
                 "fulfillment": c["fulfillment"],
                 "stop_seconds": c["stop_seconds"],
                 "no_signal_seconds": c["no_signal_seconds"],
-                # строка тепловой карты: секунды по часам смены, «без связи» отдельно — это не простой
-                "stop_by_hour": history.seconds_by_hour(timeline, hours, "STOP"),
+                # строка тепловой карты: плановые секунды простоя по часам смены (перерывы вычтены, как в
+                # простое и Pareto); «без связи» отдельно — это не простой
+                "stop_by_hour": analytics.stop_seconds_by_hour(inp, hours),
                 "no_signal_by_hour": history.seconds_by_hour(timeline, hours, "NO_SIGNAL"),
             }
         )

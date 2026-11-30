@@ -62,7 +62,9 @@ def seed_scenario(db: Session, org_slug: str) -> dict:
 
     Возвращает {"org", "created", "run_id"} либо {"org", "skipped": причина}, если сценарий
     создать нельзя (нет станка, норматива или участника с правом запуска) — стенд при этом не падает.
-    Признак повтора — опубликованная версия с тем же названием: её прогон уже идёт или завершён.
+    Признак повтора — опубликованная версия с тем же названием и живой прогон (не failed). Если версия
+    есть, а прогона нет или он упал (например, стенд остановили посреди старта), прогон запускается заново:
+    иначе «Прогноз» остался бы пустым навсегда, хотя повторный запуск стенда «ничего не сделал».
     """
     org = accounts_crud.org_by_slug(db, org_slug)
     if org is None:
@@ -70,15 +72,23 @@ def seed_scenario(db: Session, org_slug: str) -> dict:
     existing = next((v for v in simulation_crud.versions_for_org(db, org.id) if v.spec.get("name") == NAME), None)
     if existing is not None:
         run = next(
-            (r for r in simulation_crud.scenario_runs_for_org(db, org.id) if r.scenario_version_id == existing.id),
+            (
+                r
+                for r in simulation_crud.scenario_runs_for_org(db, org.id)
+                if r.scenario_version_id == existing.id and r.status != "failed"
+            ),
             None,
         )
-        return {"org": org.slug, "created": False, "run_id": run.id if run else None}
+        if run is not None:
+            return {"org": org.slug, "created": False, "run_id": run.id}
 
     ctx = _author_context(db, org.id)
     if ctx is None:
         return {"org": org.slug, "skipped": f"нет участника с правом запускать сценарии на {MACHINE}"}
     try:
+        if existing is not None:
+            run = scenarios.start_run(db, ctx, existing.id, SPEED, SEED, None)
+            return {"org": org.slug, "created": True, "run_id": run.id}
         draft = scenarios.create_draft(db, ctx, NAME, MACHINE, DURATION_DAYS, "day", DESCRIPTION)
         draft = scenarios.patch(db, ctx, draft.id, {"effects": EFFECTS}, draft.revision)
         version = scenarios.publish(db, ctx, draft.id)

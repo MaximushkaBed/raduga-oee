@@ -89,6 +89,18 @@ def test_seed_creates_running_scenario_once_without_model(monkeypatch):
     # условия ручные — не выдаются за ответ ИИ
     assert version.effects_origin == "manual" and draft.ai_model is None
 
+    # прогон упал (например, стенд остановили посреди старта) — повтор запускает новый на той же версии
+    with session_factory()() as db:
+        db.get(SimulationRun, first["run_id"]).status = "failed"
+        db.commit()
+    with session_factory()() as db:
+        retry = scenario.seed_scenario(db, ORG)
+    assert retry["created"] is True and retry["run_id"] != first["run_id"]
+    with session_factory()() as db:
+        org = db.scalar(select(Organization).where(Organization.slug == ORG))
+        assert _count(db, ScenarioVersion, org.id) == 1
+        assert db.get(SimulationRun, retry["run_id"]).scenario_version_id == version.id
+
 
 def test_seed_skips_without_member_who_may_run():
     _org(EMPTY_ORG, with_master=False)

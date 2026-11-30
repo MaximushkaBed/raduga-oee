@@ -433,3 +433,13 @@
   margin-top: 14px;
   justify-self: start;
 }
+
+/* тренд: подпись станка над его мини-графиком */
+.dash-trend-machine {
+  margin: 8px 0 0;
+}
+.dash-trend-machine figcaption {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-soft);
+}

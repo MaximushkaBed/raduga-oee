@@ -12,7 +12,10 @@ import { plural } from '../../shared/plural'
 import { findingText } from '../machine/history'
 import {
   byMachine,
+  cellMinutes,
+  downtimeNote,
   heatMax,
+  machineGroups,
   heatStrength,
   ORIGIN_LABEL,
   paretoHeadline,
@@ -50,11 +53,7 @@ export function DashboardKpis({ totals: t }: { totals: DashboardTotals }) {
       <div className="kpi">
         <span className="kpi-label">Простой</span>
         <b className="kpi-value">{minutes(t.stop_seconds)}</b>
-        <span className="kpi-sub">
-          {t.unreviewed_stop_seconds > 0
-            ? `${minutes(t.unreviewed_stop_seconds)} без установленной причины`
-            : 'у всех остановок есть причина'}
-        </span>
+        <span className="kpi-sub">{downtimeNote(t, minutes)}</span>
       </div>
       {/* totals.reject_share — брак к выпуску полных смен (quality_summaries) */}
       <div className="kpi">
@@ -106,7 +105,7 @@ export function CausePareto({ items, source }: { items: DashboardCause[]; source
       )}
       {/* неразобранный простой — повод к действию: ведём в очередь мастера */}
       {items.some((c) => c.origin === 'unreviewed') && (
-        <Link className="btn dash-cta" to={`/events${qs({ source, status: 'pending' })}`}>
+        <Link className="btn btn-primary dash-cta" to={`/events${qs({ source, status: 'pending' })}`}>
           Разобрать остановки
         </Link>
       )}
@@ -161,7 +160,7 @@ export function StopHeatmap({ board, source }: { board: AnalyticsDashboard; sour
                       title={title}
                     >
                       <span className="sr-only">{title}</span>
-                      {stop > 0 && <span aria-hidden="true">{Math.round(stop / 60)}</span>}
+                      {stop > 0 && <span aria-hidden="true">{cellMinutes(stop)}</span>}
                     </td>
                   )
                 })}
@@ -179,13 +178,11 @@ export function StopHeatmap({ board, source }: { board: AnalyticsDashboard; sour
 }
 
 const W = 720
-const H = 200
-const PAD = { l: 44, r: 12, t: 12, b: 34 }
+const H = 150
+const PAD = { l: 44, r: 12, t: 10, b: 26 }
 
-/** Тренд OEE и выполнения по сменам: становится ли лучше. Смена без итога — разрыв, а не провал в ноль. */
-export function ShiftTrend({ shifts, source }: { shifts: DashboardShift[]; source: string }) {
-  const values = shifts.flatMap((s) => [s.oee, s.fulfillment]).filter((v): v is number => v !== null)
-  const top = Math.max(1.1, ...values)
+/** Линии OEE и выполнения одного станка по его сменам. Смена без итога — разрыв, а не провал в ноль. */
+function TrendChart({ machine, shifts, top }: { machine: string; shifts: DashboardShift[]; top: number }) {
   const x = (i: number) => PAD.l + (shifts.length < 2 ? 0.5 : i / (shifts.length - 1)) * (W - PAD.l - PAD.r)
   const y = (v: number) => PAD.t + (1 - v / top) * (H - PAD.t - PAD.b)
   const line = (key: 'oee' | 'fulfillment') => {
@@ -202,15 +199,17 @@ export function ShiftTrend({ shifts, source }: { shifts: DashboardShift[]; sourc
     })
     return d.trim()
   }
-  const ticks = [0, 0.25, 0.5, 0.75, 1]
+  const ticks = [0, 0.5, 1]
   return (
-    <section className="panel" aria-labelledby="dash-trend">
-      <h2 id="dash-trend">Как менялись смены</h2>
-      <p className="muted small">
-        OEE и выполнение задания по сменам по порядку. Пунктир — задание выполнено на 100%. Смена без итога — разрыв
-        линии.
-      </p>
-      <svg className="dash-trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="OEE и выполнение по сменам">
+    <figure className="dash-trend-machine">
+      <figcaption>{machine}</figcaption>
+      {/* картинка без интерактива: смены открываются из тепловой карты и карточек станков */}
+      <svg
+        className="dash-trend"
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`OEE и выполнение ${machine} по сменам`}
+      >
         {ticks.map((t) => (
           <g key={t}>
             <line className="dash-grid" x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} />
@@ -239,14 +238,33 @@ export function ShiftTrend({ shifts, source }: { shifts: DashboardShift[]; sourc
                 нет итога
               </text>
             )}
-            <a href={shiftUrl(s.shift_id, source)}>
-              <text className="dash-xlabel" x={x(i)} y={H - 14} textAnchor="middle">
-                {s.shift}
-              </text>
-            </a>
+            <text className="dash-xlabel" x={x(i)} y={H - 8} textAnchor="middle">
+              {s.shift}
+            </text>
           </g>
         ))}
       </svg>
+    </figure>
+  )
+}
+
+/**
+ * Тренд по сменам: становится ли лучше. У каждого станка своя линия в общей шкале (small multiples):
+ * одна линия через смены разных станков подряд показала бы скачки между станками, а не изменение во времени.
+ */
+export function ShiftTrend({ shifts }: { shifts: DashboardShift[] }) {
+  const values = shifts.flatMap((s) => [s.oee, s.fulfillment]).filter((v): v is number => v !== null)
+  const top = Math.max(1.1, ...values)
+  return (
+    <section className="panel" aria-labelledby="dash-trend">
+      <h2 id="dash-trend">Как менялись смены</h2>
+      <p className="muted small">
+        OEE и выполнение задания по сменам каждого станка. Пунктир — задание выполнено на 100%. Смена без итога — разрыв
+        линии.
+      </p>
+      {machineGroups(shifts).map(([machine, rows]) => (
+        <TrendChart key={machine} machine={machine} shifts={rows} top={top} />
+      ))}
       <p className="muted small dash-legend">
         <i className="dash-key oee" /> OEE · <i className="dash-key fulfillment" /> выполнение задания
       </p>
