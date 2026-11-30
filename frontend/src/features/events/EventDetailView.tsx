@@ -4,6 +4,7 @@
  */
 import { minutes, range } from '../../shared/format'
 import type { EventDetail, EventRow } from '../../shared/types'
+import { SimilarStops } from './SimilarStops'
 import { StateBar } from '../charts'
 import { AiBlock } from './AiBlock'
 import { DecisionBlock } from './DecisionBlock'
@@ -59,6 +60,8 @@ export function EventDetailView({
 
       <EvidenceList evidence={event.evidence} canReadRaw={event.permissions.raw_read} onOpenRaw={openRaw} />
       {raw && <RawRecordDialog raw={raw} onClose={closeRaw} />}
+
+      <SimilarStops key={org + event.id} org={org} eventId={event.id} source={event.source} />
 
       <AiBlock event={event} {...assessment} />
 

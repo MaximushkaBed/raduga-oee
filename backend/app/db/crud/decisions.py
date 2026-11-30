@@ -2,12 +2,13 @@
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import Select, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, func, select, true, tuple_
+from sqlalchemy.orm import Session, lazyload
 
 from app.db.models.investigations import MasterDecision
-from app.db.models.shifts import StopEvent
+from app.db.models.shifts import ControllerMessage, Shift, StopEvent
 
 
 def _latest_id_for_stop():
@@ -19,6 +20,72 @@ def _latest_id_for_stop():
         .correlate(StopEvent)
         .scalar_subquery()
     )
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalDecision:
+    """Кандидат из того же источника и станка до проверки актуальности вердикта."""
+
+    event_id: str
+    start: datetime
+    shift_id: str
+    shift: str
+    decision: MasterDecision
+    message: str
+
+
+def matching_history_page(
+    db: Session, event: StopEvent, *, before: tuple[datetime, str] | None, limit: int
+) -> list[HistoricalDecision]:
+    """Предыдущие закрытые остановки с тем же сообщением и последним решением, от новых к старым."""
+    message = ControllerMessage
+    normalized = func.lower(func.btrim(func.regexp_replace(message.message, r"\s+", " ", "g")))
+    current_messages = (
+        select(normalized)
+        .where(
+            message.shift_id == event.shift_id, message.time >= event.start, message.time < event.end, normalized != ""
+        )
+        .correlate(None)
+    )
+    # Если два сообщения совпали, одной остановке соответствует одна ссылка с первым совпадением.
+    matched = (
+        select(message.message)
+        .where(
+            message.shift_id == StopEvent.shift_id,
+            message.time >= StopEvent.start,
+            message.time < StopEvent.end,
+            normalized.in_(current_messages),
+        )
+        .order_by(message.time, message.record_id)
+        .limit(1)
+        .correlate(StopEvent)
+        .lateral()
+    )
+    query = (
+        select(
+            StopEvent.id,
+            StopEvent.start,
+            Shift.id.label("shift_id"),
+            Shift.external_id.label("shift"),
+            MasterDecision,
+            matched.c.message,
+        )
+        .select_from(StopEvent)
+        .join(StopEvent.shift)
+        .join(MasterDecision, MasterDecision.id == _latest_id_for_stop())
+        .join(matched, true())
+        .options(lazyload(MasterDecision.author))
+        .where(
+            StopEvent.organization_id == event.organization_id,
+            StopEvent.source_id == event.source_id,
+            Shift.machine_id == event.shift.machine_id,
+            StopEvent.end <= event.start,
+        )
+    )
+    if before is not None:
+        query = query.where(tuple_(StopEvent.start, StopEvent.id) < before)
+    page = query.order_by(StopEvent.start.desc(), StopEvent.id.desc()).limit(limit)
+    return [HistoricalDecision(*row) for row in db.execute(page)]
 
 
 def latest_decisions(db: Session, shift_ids: Collection[str]) -> list[tuple[StopEvent, MasterDecision | None]]:

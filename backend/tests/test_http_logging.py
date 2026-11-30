@@ -274,3 +274,30 @@ def test_proposal_audit_only_records_committed_transitions(as_user, logs):
         (event,) = logs.events(name)
         assert event["request_id"] == request.headers["X-Request-ID"]
         assert (event["event_id"], event["proposal_id"]) == (stop["id"], proposal_id)
+
+
+def test_similar_stops_logs_result_and_reports_db_failure(app_, logs, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    from app.investigations import similar
+
+    client = _client(app_, raise_errors=False)
+    events = client.get(f"{ORG}/events", params={"source": "training-01"}).json()["data"]
+    first = next(row for row in events if row["record_id"] == "S01-D0")
+    url = f"{ORG}/events/{first['id']}/similar"
+    ok = client.get(url)
+    assert ok.status_code == 200 and ok.json() == []
+    (entry,) = logs.events("investigation.similar_stops")
+    assert entry["request_id"] == ok.headers["X-Request-ID"]
+    assert entry["event_id"] == first["id"] and entry["count"] == 0
+
+    def fail_read(*args, **kwargs):
+        raise OperationalError("SELECT", {"comment": LEAK}, RuntimeError(LEAK))
+
+    monkeypatch.setattr(similar, "matching_history_page", fail_read)
+    failed = client.get(url)
+    assert failed.status_code == 500 and failed.json()["error"]["code"] == "internal_error"
+    assert failed.json()["request_id"] == failed.headers["X-Request-ID"]
+    assert LEAK not in failed.text
+    assert logs.events("http.request")[-1]["request_id"] == failed.headers["X-Request-ID"]
+    assert logs.events("investigation.similar_stops") == [entry]

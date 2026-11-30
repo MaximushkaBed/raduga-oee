@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
-from app.core.errors import forbidden
+from app.core.errors import forbidden, not_found
 from app.db.session import get_db
 from app.investigations import assessments, decisions, notes, proposals
 from app.investigations import events as stop_events
@@ -28,7 +28,9 @@ from app.investigations.schemas import (
     NoteRevisionIn,
     ProposalIn,
     ProposalOut,
+    SimilarStop,
 )
+from app.investigations.similar import ConfirmedStopHistory
 from app.shifts import queries as shift_queries
 from app.sources import queries as source_queries
 
@@ -64,6 +66,16 @@ def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = D
     """Карточка остановки со свидетельствами и историей. Право evidence.read на станок."""
     stop_event = stop_events.get_event(db, ctx, event_id)
     return stop_events.event_detail(db, ctx, stop_event)
+
+
+@router.get("/organizations/{org_slug}/events/{event_id}/similar", response_model=list[SimilarStop])
+def similar(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """До трёх подтверждённых случаев на том же станке и в том же источнике. Право evidence.read."""
+    event = stop_events.get_event(db, ctx, event_id)
+    clock = source_queries.source_clock(db, event.source_id)
+    if clock is not None and event.end > clock:
+        raise not_found("Событие не найдено.")
+    return ConfirmedStopHistory(db, event).read()
 
 
 @router.post(

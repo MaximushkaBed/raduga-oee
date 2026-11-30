@@ -89,6 +89,18 @@ test.describe('Экран 03: решение мастера', () => {
     await summary.getByText('Записи мастера за смену (1)').click()
     await summary.getByRole('link', { name: /Ожидание сырья/ }).click()
     await expect(current).toContainText('версия 2')
+
+    // На S09 контроллер повторяет сигнал S03. Открываем прежнее решение из новой карточки.
+    await page.goto(await firstEventUrl(api, 'S09'))
+    const history = page
+      .locator('details')
+      .filter({ has: page.getByText('Похожие подтверждённые остановки', { exact: true }) })
+    await history.locator('summary').click()
+    await expect(history).toContainText('Материал доставили со склада, работу возобновили')
+    await expect(history).toContainText('Нижний уровень в бункере')
+    await history.getByRole('link', { name: /Смена S03/ }).click()
+    await expect(current).toContainText('версия 2')
+    await expect(current).toContainText('Материал доставили со склада, работу возобновили')
   })
 
   test('две вкладки на одной версии: вторая получает конфликт 409, первое решение не затёрто (A07, ADR-0006)', async ({

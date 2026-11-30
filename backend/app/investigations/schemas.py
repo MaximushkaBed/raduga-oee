@@ -271,6 +271,20 @@ class StateOut(BaseModel):
     open: bool
 
 
+class SimilarStop(BaseModel):
+    """Подтверждённый прошлый случай с совпавшим сообщением контроллера."""
+
+    event_id: str
+    shift_id: str
+    shift: str
+    start: datetime
+    matched_message: str
+    category: str
+    category_title: str
+    revision: int
+    comment: str | None
+
+
 class EventDetail(EventRow):
     """Карточка остановки со свидетельствами, историей решений и доступными действиями."""
 
