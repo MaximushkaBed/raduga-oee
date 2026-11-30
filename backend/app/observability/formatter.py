@@ -25,6 +25,7 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 EVENT_FIELDS = {
     "repair.transition": {"event_id", "revision", "version"},
     "http.request": {"method", "route", "status", "duration_ms"},
+    "db.readiness_failed": {"error_code"},
     "db.integrity_conflict": {"error_type"},
     "forecast.evaluation_prepared": {"forecast_id", "revision", "status"},
     "forecast.reconcile_failed": set(),

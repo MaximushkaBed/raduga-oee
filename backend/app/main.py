@@ -9,21 +9,23 @@ Frontend отдаётся тем же сервером: README.md.
 
 from __future__ import annotations
 
+import logging
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.accounts.routes import router as accounts_router
 from app.core.config import get_settings
 from app.core.errors import EXCEPTION_HANDLERS, not_found
+from app.db.readiness import database_readiness
 from app.demo.routes import router as demo_router
 from app.demo.tours.routes import router as tours_router
 from app.forecasts.routes import router as forecasts_router
 from app.help.routes import router as help_router
 from app.investigations.routes import router as investigations_router
-from app.observability import RequestLoggingMiddleware, configure_logging
+from app.observability import RequestLoggingMiddleware, configure_logging, log_event
 from app.reporting.routes import router as reporting_router
 from app.simulation.routes import router as simulation_router
 from app.sources.routes import router as sources_router
@@ -59,6 +61,21 @@ app.add_middleware(RequestLoggingMiddleware)
 @app.get("/api/health")
 def health():
     """Проверка живости процесса; БД не трогает."""
+    return {"ok": True}
+
+
+@app.get("/api/ready", responses={503: {"description": "PostgreSQL недоступен или требуется миграция."}})
+def ready() -> dict[str, bool]:
+    """Проверяет готовность БД для запросов текущей сборки. Доступно без авторизации."""
+    problem = database_readiness()
+    if problem:
+        log_event(logging.getLogger("raduga"), logging.WARNING, "db.readiness_failed", error_code=problem)
+        message = (
+            "Версия схемы PostgreSQL отличается от версии приложения."
+            if problem == "schema_mismatch"
+            else "Не удалось прочитать состояние PostgreSQL."
+        )
+        raise HTTPException(503, {"code": problem, "message": message})
     return {"ok": True}
 
 
