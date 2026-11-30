@@ -45,12 +45,22 @@ const report = (overrides: Partial<CorrelationReport> = {}): CorrelationReport =
 describe('AnalyticsPage', () => {
   it('основа расчёта, исключённые смены с причинами, сильные связи без пар по формуле', async () => {
     renderApp('/analytics', { routes: { [`GET ${URL}`]: reply(report()) } })
-    expect(await screen.findByText(/По 9 полным сменам\./)).toHaveTextContent(
-      'Не вошли 1 смена: их показатели неизвестны (есть интервалы без связи — 1, сводка ОТК не за всю смену — 1).',
+    // основа расчёта — карточками: «9 из 10» и причины исключения словами
+    expect((await screen.findByText('Смен в расчёте')).nextElementSibling).toHaveTextContent('9 из 10')
+    expect(screen.getByText(/^Не вошли 1 смена/)).toHaveTextContent(
+      'Не вошли 1 смена: их показатели неизвестны (есть интервалы без связи — 1, сводка ОТК не за всю смену — 1)',
     )
+    expect(screen.getByText('Сильных связей').nextElementSibling).toHaveTextContent('1')
+    expect(screen.getByText('Станков').nextElementSibling).toHaveTextContent('2')
     const strong = screen.getByRole('region', { name: 'Сильные связи' })
-    expect(within(strong).getAllByRole('listitem')).toHaveLength(1)
-    expect(strong).toHaveTextContent('OEE и Простой — один растёт, другой падает: r = −0,92, 9 смен')
+    const rows = within(strong).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveClass('corr-pair-neg')
+    expect(
+      within(rows[0])
+        .getAllByRole('cell')
+        .map((c) => c.textContent),
+    ).toEqual(['OEE и Простой', 'один растёт, другой падает', '−0,92', '9'])
     expect(screen.getByRole('link', { name: 'Аналитика' })).toHaveClass('active')
   })
 
@@ -94,6 +104,7 @@ describe('AnalyticsPage', () => {
     })
     expect(await screen.findByText(/нужно не меньше 5 полных смен/)).toBeInTheDocument()
     expect(screen.queryByText(/Не вошли/)).toBeNull()
+    expect(screen.getByText('все смены полные')).toBeInTheDocument()
   })
 
   it('ошибка сервера — плашка с повтором', async () => {

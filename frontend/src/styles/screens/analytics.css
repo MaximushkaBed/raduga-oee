@@ -4,14 +4,41 @@
  * растут вместе, красный (--stopped) — в разные стороны. Число в ячейке дублирует цвет.
  * Все классы с префиксом corr-: общий .formula (components/kpis.css) уже занят блоком формулы OEE.
  */
-.corr-basis {
-  margin: 0 0 12px;
+/* ряд карточек — общие .kpis/.kpi (components/kpis.css) */
+.corr-kpis {
+  margin-bottom: 16px;
 }
-.corr-strong {
-  margin: 8px 0 0;
-  padding-left: 20px;
-  display: grid;
-  gap: 6px;
+.corr-kpis .kpi-warm .kpi-value {
+  color: var(--warning-text);
+}
+/*
+ * Сильные связи — таблица в стиле списка смен (components/shift-cells.css): кромка строки и плашка
+ * направления теми же цветами, что ячейки матрицы: жёлтый — растут вместе, красный — в разные стороны.
+ */
+.corr-pairs {
+  margin-top: 8px;
+}
+.corr-pair-pos > td:first-child {
+  box-shadow: inset 4px 0 0 var(--lime-strong);
+}
+.corr-pair-neg > td:first-child {
+  box-shadow: inset 4px 0 0 var(--stopped);
+}
+.corr-dir {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.corr-dir-pos {
+  background: var(--lime-soft);
+  color: var(--warning-ink);
+}
+.corr-dir-neg {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
 }
 
 /* на узком экране карта прокручивается внутри себя, страница вбок не уезжает */

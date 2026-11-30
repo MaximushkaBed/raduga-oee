@@ -103,10 +103,40 @@ function Report({ report }: { report: CorrelationReport }) {
     heading.current?.focus()
   }
   const used = report.shifts_used
+  const excluded = report.shifts_excluded
   const reasons = Object.entries(report.excluded_reasons)
   const strong = strongPairs(report)
+  const machines = report.machine ? 1 : report.machines.length
   return (
     <>
+      {/* основа расчёта — тем же рядом карточек, что на обзоре смены: сколько смен вошло, сколько связей, станков */}
+      <section className="kpis kpis-3 corr-kpis">
+        {/* shifts_used / shifts_excluded / excluded_reasons — сервер (app/reporting/correlations.py):
+            в расчёт идут только полные смены, у неполных показатели неизвестны */}
+        <div className={`kpi${excluded > 0 ? ' kpi-warm' : ''}`}>
+          <span className="kpi-label">Смен в расчёте</span>
+          <b className="kpi-value">
+            {used} из {used + excluded}
+          </b>
+          <span className="kpi-sub">
+            {excluded > 0
+              ? `Не вошли ${excluded} ${plural(excluded, 'смена', 'смены', 'смен')}: их показатели неизвестны (${reasons
+                  .map(([code, n]) => `${incompleteTitle(code)} — ${n}`)
+                  .join(', ')})`
+              : 'все смены полные'}
+          </span>
+        </div>
+        <div className="kpi">
+          <span className="kpi-label">Сильных связей</span>
+          <b className="kpi-value">{used >= report.min_shifts ? strong.length : '—'}</b>
+          <span className="kpi-sub">|r| от {formatR(STRONG)}, без пар, связанных формулой</span>
+        </div>
+        <div className="kpi">
+          <span className="kpi-label">Станков</span>
+          <b className="kpi-value">{machines}</b>
+          <span className="kpi-sub">{report.machine ?? 'все станки источника'}</span>
+        </div>
+      </section>
       {report.shifts && (
         <section className="panel" aria-labelledby="sample-heading">
           <h2 id="sample-heading" ref={heading} tabIndex={-1}>
@@ -121,16 +151,6 @@ function Report({ report }: { report: CorrelationReport }) {
           />
         </section>
       )}
-      <p className="corr-basis">
-        По {used} {plural(used, 'полной смене', 'полным сменам', 'полным сменам')}.
-        {report.shifts_excluded > 0 && (
-          <>
-            {' '}
-            Не вошли {report.shifts_excluded} {plural(report.shifts_excluded, 'смена', 'смены', 'смен')}: их показатели
-            неизвестны ({reasons.map(([code, n]) => `${incompleteTitle(code)} — ${n}`).join(', ')}).
-          </>
-        )}
-      </p>
       {used < report.min_shifts && (
         <div className="alert alert-info">
           Для коэффициента нужно не меньше {report.min_shifts} полных смен. Выберите все станки или другой источник —
@@ -143,17 +163,38 @@ function Report({ report }: { report: CorrelationReport }) {
           {strong.length === 0 ? (
             <p className="muted">Связей сильнее {formatR(STRONG)} среди пар, не связанных формулой, нет.</p>
           ) : (
-            <ul className="corr-strong">
-              {strong.map(({ a, b, cell }) => (
-                <li key={`${a.key}-${b.key}`}>
-                  <b>
-                    {a.title} и {b.title}
-                  </b>{' '}
-                  — {cell.r > 0 ? 'растут вместе' : 'один растёт, другой падает'}: r = {formatR(cell.r)}, {cell.n}{' '}
-                  {plural(cell.n, 'смена', 'смены', 'смен')}
-                </li>
-              ))}
-            </ul>
+            // таблица как список смен: кромка и плашка — направление связи теми же цветами, что ячейки матрицы
+            <table className="table shift-table corr-pairs">
+              <thead>
+                <tr>
+                  <th>Пара показателей</th>
+                  <th>Как меняются</th>
+                  <th className="num">r</th>
+                  <th className="num">Смен</th>
+                </tr>
+              </thead>
+              <tbody>
+                {strong.map(({ a, b, cell }) => {
+                  const dir = cell.r > 0 ? 'pos' : 'neg'
+                  return (
+                    <tr key={`${a.key}-${b.key}`} className={`corr-pair-${dir}`}>
+                      <td>
+                        <b>
+                          {a.title} и {b.title}
+                        </b>
+                      </td>
+                      <td>
+                        <span className={`corr-dir corr-dir-${dir}`}>
+                          {cell.r > 0 ? 'растут вместе' : 'один растёт, другой падает'}
+                        </span>
+                      </td>
+                      <td className="num">{formatR(cell.r)}</td>
+                      <td className="num">{cell.n}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           )}
         </section>
       )}
