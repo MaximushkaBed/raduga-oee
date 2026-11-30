@@ -419,7 +419,8 @@ describe('EventsPage: решение мастера', () => {
     expect(decisionBlock()).toHaveTextContent('версия 1')
     // после сохранения перечитываются разбор, очередь и шапка
     expect(fetch.callsTo('GET', EVENT)).toHaveLength(2)
-    await screen.findByText('Подтверждено')
+    // статус в шапке разбора (в очереди тот же статус — плашкой строки)
+    await screen.findByText('Подтверждено', { selector: '.detail-head *' })
   })
 
   it('после сохранения — «Следующая на проверке» ведёт к следующей остановке с тем же источником и сменой', async () => {
@@ -746,7 +747,9 @@ describe('EventsPage: очередь событий', () => {
     expect(links[0]).toHaveTextContent('09:40–10:10 · 30 мин · Переналадка')
     expect(links[0]).toHaveTextContent('Решение мастера · Мастер Иванов')
     expect(links[0]).toHaveClass('active')
-    expect(within(links[0]).getByLabelText('Подтверждено')).toBeInTheDocument()
+    // статус словами плашкой и кромкой строки того же тона
+    expect(within(links[0]).getByText('Подтверждено')).toHaveClass('review-pill', 'review-ok')
+    expect(links[0]).toHaveClass('review-ok')
     expect(links[1]).toHaveTextContent('Анализ выполняется…')
     expect(links[1]).not.toHaveClass('active')
     expect(links[2]).toHaveTextContent('13:00–13:05 · 5 мин')

@@ -65,7 +65,7 @@ describe('EventsIndex / EventsPage: очередь дня', () => {
       'href',
       '/overview?source=training-01&date=2026-11-01',
     )
-    expect(screen.queryByText('Простой', { selector: '.head-kpis span' })).toBeNull()
+    expect(screen.queryByText('Простой', { selector: '.kpi-label' })).toBeNull()
   })
 
   it('очередь смены — как раньше: без станка у строки, показатели смены в шапке', async () => {
@@ -74,7 +74,7 @@ describe('EventsIndex / EventsPage: очередь дня', () => {
       routes: { ...routes, [`GET ${ORG}/events`]: reply({ data: [s01] }) },
     })
     expect(await screen.findByRole('heading', { name: /^Разбор остановок · смена S01/ })).toBeInTheDocument()
-    expect(await screen.findByText('Простой', { selector: '.head-kpis span' })).toBeInTheDocument()
+    expect(await screen.findByText('Простой', { selector: '.kpi-label' })).toBeInTheDocument()
     const queue = screen.getByRole('region', { name: 'Очередь остановок' })
     expect(within(queue).queryByText(/TPA-01 · S01 ·/)).toBeNull()
   })

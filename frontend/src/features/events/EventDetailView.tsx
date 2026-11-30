@@ -48,8 +48,9 @@ export function EventDetailView({
       <div className="detail-head">
         <h2>Остановка {range(event.start, event.end)}</h2>
         <div className="detail-meta">
-          <span className={`status status-${reviewTone(event.review_status)} pill`}>
-            <i /> {reviewTitle(event.review_status)}
+          {/* та же плашка статуса, что у строки очереди слева */}
+          <span className={`review-pill review-${reviewTone(event.review_status)}`}>
+            {reviewTitle(event.review_status)}
           </span>
           <span className="muted">Длительность</span> <b>{minutes(event.duration_seconds)}</b>
         </div>

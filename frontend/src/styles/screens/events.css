@@ -2,25 +2,13 @@
  * Экран 03 — события и разбор остановки (EventsPage, features/events/): очередь эпизодов, фильтры-чипы,
  * свидетельства, сырые записи, блок ИИ и форма решения.
  */
-.head-kpis {
-  display: flex;
+/* ряд показателей — общие .kpis/.kpi (components/kpis.css), отступ до подсказки «как работать» */
+.events-kpis {
+  margin-bottom: 16px;
 }
-.head-kpis div {
-  display: grid;
-  padding: 0 26px;
-  border-left: 1px solid var(--divider);
-}
-.head-kpis div:first-child {
-  border-left: 0;
-  padding-left: 0;
-}
-.head-kpis span {
-  color: var(--muted);
-  font-size: 14px;
-}
-.head-kpis b {
-  font-size: 34px;
-  font-weight: 750;
+/* остановки ждут мастера — число янтарным, как «не выполнено» в таблицах смен */
+.events-kpis .kpi-warm .kpi-value {
+  color: var(--warning-text);
 }
 .events-layout {
   display: grid;
@@ -75,28 +63,46 @@
   background: var(--row-hover);
   text-decoration: none;
 }
+/* выбранная строка — фоном; кромка остаётся цветом статуса */
 .queue-item.active {
   background: var(--cobalt-soft);
-  border-left-color: var(--cobalt);
 }
 .qi-body {
   display: grid;
   flex: 1;
 }
-.ring {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  border: 2px solid var(--warning);
-  margin-top: 3px;
+/*
+ * Статус строки очереди — плашкой и кромкой, как итог в таблицах смен (components/shift-cells.css):
+ * ждёт мастера — янтарный, нужно уточнить / пересмотр — красный, подтверждено — зелёный.
+ */
+.queue-item.review-pending {
+  border-left-color: var(--warning);
+}
+.queue-item.review-warn {
+  border-left-color: var(--stopped);
+}
+.queue-item.review-ok {
+  border-left-color: var(--ok);
+}
+.review-pill {
   flex: none;
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
 }
-.ring-needs_clarification {
-  border-color: var(--stopped);
+.review-pill.review-pending {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
 }
-.ring-confirmed {
-  border-color: var(--ok);
-  background: var(--ok);
+.review-pill.review-warn {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+.review-pill.review-ok {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
 }
 .detail {
   padding: 18px 0 18px 26px;
@@ -352,12 +358,6 @@
   flex: none;
 }
 
-/* Статус needs_review в очереди: после .ring, чтобы перекрыть его рамку */
-.ring-needs_review {
-  border-color: var(--warning);
-  background: var(--warning-soft);
-}
-
 /* полоска «как работать» на разборе остановок (events/HowTo.tsx) — жёлтое выделение, как подсказки в 1С */
 .howto {
   display: flex;
@@ -380,10 +380,6 @@
 .queue-title {
   font-size: 16px;
   margin: 0 0 8px;
-}
-.head-kpis-note {
-  align-self: center;
-  max-width: 140px;
 }
 @media (max-width: 900px) {
   .howto {

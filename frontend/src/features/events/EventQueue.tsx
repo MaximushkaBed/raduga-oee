@@ -9,7 +9,7 @@ import { minutes, range } from '../../shared/format'
 import { IconSpark } from '../../shared/icons'
 import type { EventRow } from '../../shared/types'
 import { ErrorBox } from '../common'
-import { FILTERS, queueCategorySuffix, queueSubtitle, reviewTitle } from './labels'
+import { FILTERS, queueCategorySuffix, queueSubtitle, reviewTitle, reviewTone } from './labels'
 
 /** Список остановок с фильтром; выбранная строка подсвечена. */
 export function EventQueue({
@@ -57,7 +57,7 @@ export function EventQueue({
           <li key={q.id}>
             <Link
               to={`/events/${q.id}${qs({ source, ...scope, status })}`}
-              className={`queue-item${q.id === eventId ? ' active' : ''}`}
+              className={`queue-item review-${reviewTone(q.review_status)}${q.id === eventId ? ' active' : ''}`}
             >
               <IconSpark width={18} height={18} className="muted" />
               <span className="qi-body">
@@ -71,7 +71,10 @@ export function EventQueue({
                   <span className="muted small">Предложения сотрудников: {q.active_proposal_count}</span>
                 )}
               </span>
-              <span className={`ring ring-${q.review_status}`} aria-label={reviewTitle(q.review_status)} />
+              {/* статус словами, а не только цветом кружка — как плашка итога в списке смен */}
+              <span className={`review-pill review-${reviewTone(q.review_status)}`}>
+                {reviewTitle(q.review_status)}
+              </span>
             </Link>
           </li>
         ))}

@@ -81,14 +81,10 @@ export function EventsIndex() {
   return <Navigate to={`/events/${data.events[0].id}${qs({ source, ...scope, status })}`} replace />
 }
 
-/** Очередь остановок смены слева и разбор выбранной справа. */
-/** «. На проверке 2 из 2» — сколько остановок смены ещё ждут решения мастера. */
-function pendingText(events: EventRow[] | undefined): string {
-  if (!events?.length) return ''
-  const waiting = events.filter((e) => e.review_status !== 'confirmed').length
-  return waiting === 0 ? '. Все остановки разобраны' : `. На проверке ${waiting} из ${events.length}`
-}
+/** Сколько остановок смены ещё ждут решения мастера: всё, что не подтверждено. */
+const waitingCount = (events: EventRow[]) => events.filter((e) => e.review_status !== 'confirmed').length
 
+/** Очередь остановок смены слева и разбор выбранной справа. */
 export function EventsPage() {
   const { eventId } = useParams()
   const { org } = useSession()
@@ -175,29 +171,46 @@ export function EventsPage() {
           </h1>
           <div className="subtitle">
             Подтвердите причину каждой остановки: сверьте сообщение станка с записью мастера
-            {!isDay && pendingText(shift.data?.events)}
             {' · '}
             {shift.data?.context.source_title ?? ''}
           </div>
         </div>
-        {/* показатели одной смены; в очереди дня их не показываем — они относились бы только к открытому событию */}
-        {mt && !isDay && (
-          <div className="head-kpis">
-            {/* metrics.stop_seconds — длительность STOP из state_observations в плановом окне смены (shifts);
-                решение мастера переносит минуты между причинами, но общий простой и OEE не меняет (ADR-0006).
-                metrics.oee — как на экране 01 (metrics.py::compute) */}
-            <div>
-              <span>Простой</span>
-              <b>{minutes(mt.stop_seconds)}</b>
-            </div>
-            <div>
-              <span>OEE</span>
-              <b>{pct(mt.oee)}</b>
-            </div>
-            <span className="muted small head-kpis-note">Решение меняет причину, а не эти числа</span>
-          </div>
-        )}
       </div>
+      {/* показатели одной смены — тем же рядом карточек, что на обзоре смены; в очереди дня их нет:
+          они относились бы только к смене открытого события */}
+      {mt && !isDay && (
+        <section className="kpis kpis-3 events-kpis">
+          {/* metrics.stop_seconds — длительность STOP из state_observations в плановом окне смены (shifts);
+              решение мастера переносит минуты между причинами, но общий простой и OEE не меняет (ADR-0006) */}
+          <div className="kpi">
+            <span className="kpi-label">Простой</span>
+            <b className="kpi-value">{minutes(mt.stop_seconds)}</b>
+            <span className="kpi-sub">Решение меняет причину, а не минуты</span>
+          </div>
+          {/* metrics.oee — как на экране 01 (metrics.py::compute) */}
+          <div className="kpi">
+            <span className="kpi-label">OEE</span>
+            <b className="kpi-value">{pct(mt.oee)}</b>
+            <span className="kpi-sub">
+              {mt.complete
+                ? `${pct(mt.availability, 1)} × ${pct(mt.performance)} × ${pct(mt.quality)}`
+                : 'нет полного покрытия'}
+            </span>
+          </div>
+          {/* analysis.events[].review_status — статус разбора от сервера; «на проверке» — всё неподтверждённое */}
+          {shift.data && (
+            <div className={`kpi${waitingCount(shift.data.events) ? ' kpi-warm' : ''}`}>
+              <span className="kpi-label">На проверке</span>
+              <b className="kpi-value">
+                {waitingCount(shift.data.events)} из {shift.data.events.length}
+              </b>
+              <span className="kpi-sub">
+                {waitingCount(shift.data.events) ? 'остановок ждут решения мастера' : 'все остановки разобраны'}
+              </span>
+            </div>
+          )}
+        </section>
+      )}
 
       <HowTo />
       <div className="events-layout">

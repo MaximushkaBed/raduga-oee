@@ -117,9 +117,6 @@
     display: block;
     overflow-x: auto;
   }
-  .head-kpis div {
-    padding: 0 14px;
-  }
   /* «Открыть в источнике» — под текстом ссылки, а не узкой колонкой рядом */
   .proposal-head {
     flex-wrap: wrap;
