@@ -13,9 +13,14 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import BACKEND_DIR
 from app.db import session as db
+from app.db.base import new_id
 from app.db.models.accounts import Organization, User
+from app.db.models.demo import DemoSession
 from app.db.models.shifts import Shift
+from app.db.types import utcnow
 from app.demo.seed import import_fixtures, seed_demo
+from app.demo.tours import workspace
+from app.demo.tours.cleanup import purge_expired
 from app.simulation.emulator import create_run
 
 
@@ -28,6 +33,34 @@ def expect_rejected(conn, statement, code):
         assert exc.sqlstate == code, exc.sqlstate
     else:
         raise AssertionError("Ограничение должно было отклонить запись")
+
+
+def check_tour_rollback(cfg, conn):
+    """Сохранить владельца при отказе отката, затем штатно очистить истёкшую копию."""
+    sid = new_id()
+    with db.session_factory().begin() as session:
+        org, source, member = workspace.provision(session, sid, "Учебный мастер")
+        session.add(
+            DemoSession(
+                id=sid,
+                owner_hash=hashlib.sha256(sid.encode()).hexdigest(),
+                workspace_id=org,
+                source_id=source,
+                membership_id=member,
+                dataset_version=workspace.DATASET_VERSION,
+                expires_at=utcnow(),
+            )
+        )
+    revision = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+    try:
+        command.downgrade(cfg, "0d4ac3f492d9")
+    except RuntimeError as exc:
+        assert "учебные сессии" in str(exc)
+    else:
+        raise AssertionError("Откат потерял сведения о владельце копии")
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == revision
+    with db.session_factory().begin() as session:
+        assert purge_expired(session) == [sid]
 
 
 def check_proposal_rollback(cfg, conn):
@@ -118,6 +151,7 @@ def main():
         original_files = conn.execute(archive_query).fetchall()
         assert len(original_files) == 14
         assert all(hashlib.sha256(content).hexdigest() == digest for _, digest, content in original_files)
+        check_tour_rollback(cfg, conn)
         command.downgrade(cfg, base)
         conn.execute("INSERT INTO organizations(id,slug,title) VALUES('test-org','second','Учебная организация')")
         change = "UPDATE shifts SET organization_id='test-org' WHERE external_id='S01'"

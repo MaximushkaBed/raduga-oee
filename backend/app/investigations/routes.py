@@ -15,6 +15,7 @@ from app.core.errors import forbidden
 from app.db.session import get_db
 from app.investigations import assessments, decisions, notes, proposals
 from app.investigations import events as stop_events
+from app.investigations.http_errors import decision_http_error
 from app.investigations.policy import DecisionError
 from app.investigations.schemas import (
     AssessmentAccepted,
@@ -159,17 +160,7 @@ def decide(
             refresh_context=lambda: refresh_org_context(request, db, ctx.org.slug),
         )
     except DecisionError as exc:
-        status = {
-            "not_found": 404,
-            "invalid_category": 422,
-            "invalid_assessment": 422,
-            "version_conflict": 409,
-            "idempotency_conflict": 409,
-        }
-        detail = {"code": exc.code, "message": str(exc)}
-        if exc.current_version is not None:
-            detail["details"] = {"current_version": exc.current_version}
-        raise HTTPException(status[exc.code], detail) from exc
+        raise decision_http_error(exc) from exc
 
 
 # =====================================================================================================

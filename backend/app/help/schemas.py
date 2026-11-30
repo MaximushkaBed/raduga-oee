@@ -22,7 +22,7 @@ class ArticleSummary(BaseModel):
     version: int
     updated_at: date
     language: str
-    type: Literal["article"]
+    type: Literal["article", "demo"]
     title: str
     summary: str
 
@@ -32,6 +32,7 @@ class Article(ArticleSummary):
 
     content: list[str]
     related_actions: list[RelatedAction]
+    tour: Literal["s01"] | None = None
 
 
 class ArticleList(BaseModel):

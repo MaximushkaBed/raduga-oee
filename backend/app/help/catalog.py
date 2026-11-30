@@ -21,6 +21,21 @@ def _article(slug: str, title: str, summary: str, paragraphs: list[str], *action
 
 
 PUBLIC_ARTICLES = (
+    Article(
+        id="s01-tour",
+        slug="s01-tour",
+        type="demo",
+        version=1,
+        language="ru",
+        updated_at=date(2026, 11, 30),
+        title="Разбор смены S01",
+        summary="Учебная копия смены: выпуск, причины потерь и решение мастера.",
+        content=[
+            "Откройте обзор учебной смены, сопоставьте сообщение станка с заметкой и сохраните решение мастера. На последнем шаге проверьте простой, OEE и очередь остановок."
+        ],
+        related_actions=[],
+        tour="s01",
+    ),
     _article(
         "oee",
         "Как считается OEE",

@@ -1,0 +1,221 @@
+"""Учебный путь H01–H04 на реальных данных PostgreSQL и проверка границ личной копии."""
+
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from app.db.models.accounts import Organization
+from app.db.models.demo import DemoSession
+from app.db.session import session_factory
+from app.db.types import utcnow
+from app.demo.tours.cleanup import purge_expired
+
+TOURS = "/api/v1/demo/sessions"
+ORG = "/api/v1/organizations/raduga-demo"
+
+
+@pytest.fixture(autouse=True)
+def clean_copies(database):
+    """Личные копии теста не должны влиять на приёмку производственных смен в общей тестовой схеме."""
+    with session_factory()() as db:
+        previous = set(db.scalars(select(DemoSession.id)))
+    yield
+    with session_factory().begin() as db:
+        for tour in db.scalars(select(DemoSession).where(DemoSession.id.not_in(previous))):
+            tour.expires_at = utcnow() - timedelta(seconds=1)
+        purge_expired(db)
+
+
+def start(client, **params):
+    response = client.post(TOURS, json={"tour": "s01", **params})
+    response.raise_for_status()
+    return response.json()
+
+
+def test_guest_journey_is_private_and_checks_saved_revision(app_, as_user):
+    guest, other = TestClient(app_), TestClient(app_)
+    owner = as_user("sergey")
+    source = {"source": "training-01"}
+    event = next(e for e in owner.get(f"{ORG}/events", params=source).json()["data"] if e["record_id"] == "S01-D0")
+    production = owner.get(f"{ORG}/events/{event['id']}").json()
+    session, foreign = start(guest), start(other)
+    base = f"{TOURS}/{session['id']}"
+    target = f"{base}/workspace/events/{session['event_id']}"
+    overview = f"{base}/workspace/shifts/{session['shift_id']}/analysis"
+    assert different_sources(session, foreign)
+    assert session["can_complete_step"]
+    assert start(guest) == session
+    assert other.get(base).status_code == 404
+    assert other.get(target).status_code == 404
+    assert guest.get("/api/v1/me").status_code == 401
+    assert owner.get(f"{ORG}/events/{session['event_id']}").status_code == 404
+    for wrong in (foreign["event_id"], event["id"]):
+        assert guest.get(f"{base}/workspace/events/{wrong}").status_code == 404
+        assert (
+            guest.put(
+                f"{base}/workspace/events/{wrong}/decision", json={"category": "other", "expected_version": 0}
+            ).status_code
+            == 404
+        )
+    stats = guest.get(overview).json()
+    assert (stats["target_good"], stats["good"], stats["oee"], stats["stop_seconds"], stats["pending_events"]) == (
+        1500,
+        1368,
+        0.76,
+        3000,
+        2,
+    )
+    assert {row["kind"] for row in guest.get(target).json()["evidence"]} == {"master_note", "controller_message"}
+    decision = {"category": "failure", "expected_version": 0}
+    assert guest.put(target + "/decision", json=decision).status_code == 409
+    assert guest.post(base + "/steps/3/complete").status_code == 409
+    for step in (1, 2):
+        assert guest.post(base + f"/steps/{step}/complete").json()["completed_steps"] == step
+    assert guest.post(base + "/steps/3/complete", json={"decision_revision": 1}).status_code == 409
+    assert not guest.get(base).json()["can_complete_step"]
+    headers = {"Idempotency-Key": "manual-s01"}
+    saved = guest.put(target + "/decision", json=decision, headers=headers)
+    saved.raise_for_status()
+    assert saved.json()["decision"]["author"] == "Учебный мастер"
+    assert guest.get(base).json()["can_complete_step"]
+    assert guest.put(target + "/decision", json=decision, headers=headers).json()["replayed"]
+    assert guest.put(target + "/decision", json=decision).status_code == 409
+    assert guest.post(base + "/steps/3/complete", json={"decision_revision": 2}).status_code == 409
+    for _ in range(2):
+        assert guest.post(base + "/steps/3/complete", json={"decision_revision": 1}).json()["current_step"] == 4
+    assert guest.post(base + "/exit").json()["screen"] == "help"
+    assert start(guest)["completed_steps"] == 3
+    assert guest.post(base + "/steps/4/complete").json()["completed"]
+    assert not guest.get(base).json()["can_complete_step"]
+    assert guest.put(target + "/decision", json=decision, headers=headers).json()["replayed"]
+    assert guest.put(target + "/decision", json={**decision, "category": "other"}, headers=headers).status_code == 409
+    assert guest.put(target + "/decision", json={**decision, "expected_version": 1}).status_code == 409
+    assert guest.get(overview).json() == {**stats, "pending_events": 1}
+    assert owner.get(f"{ORG}/events/{event['id']}").json() == production
+
+
+def different_sources(first, second):
+    return all(first[k] != second[k] for k in ("id", "source_id", "shift_id", "event_id"))
+
+
+def test_member_resume_restart_expiry_and_cleanup(as_user):
+    reader = as_user("dmitry")
+    home = next(
+        s
+        for s in reader.get(f"{ORG}/shifts", params={"source": "training-01"}).json()["data"]
+        if s["external_id"] == "S01"
+    )
+    params = {"organization": "raduga-demo", "return_shift_id": home["id"]}
+    session = start(reader, **params)
+    assert as_user("sergey").get(f"{TOURS}/{session['id']}").status_code == 404
+    assert start(as_user("dmitry"), **params)["id"] == session["id"]
+    assert reader.post(f"{TOURS}/{session['id']}/exit").json() == {
+        "screen": "shift",
+        "organization": "raduga-demo",
+        "shift_id": home["id"],
+    }
+    new = start(reader, restart_from=session["id"], **params)
+    assert different_sources(new, session)
+    assert start(reader, restart_from=session["id"], **params)["id"] == new["id"]
+    assert reader.get(f"{TOURS}/{session['id']}").status_code == 404
+    with session_factory().begin() as db:
+        row = db.get(DemoSession, new["id"])
+        org_id = row.workspace_id
+        row.expires_at = utcnow() - timedelta(seconds=1)
+    assert reader.get(f"{TOURS}/{new['id']}").status_code == 404
+    with session_factory().begin() as db:
+        assert new["id"] in purge_expired(db)
+        assert not purge_expired(db)
+        assert db.get(Organization, org_id) is None
+    assert reader.get(f"{ORG}/shifts/{home['id']}/analysis").status_code == 200
+
+
+@pytest.mark.parametrize("failure", ["missing", "after_import"])
+def test_invalid_fixture_rolls_back_private_tenant(app_, monkeypatch, tmp_path, failure):
+    from app.demo.tours import workspace
+
+    if failure == "missing":
+        monkeypatch.setattr(workspace, "PARTICIPANT_DIR", tmp_path)
+    else:
+        committed = workspace.ingestion.commit_batch
+
+        def fail_after_import(*args):
+            committed(*args)
+            raise workspace.DatasetUnavailable("Учебная копия не прошла заключительную проверку.")
+
+        monkeypatch.setattr(workspace.ingestion, "commit_batch", fail_after_import)
+    client = TestClient(app_)
+    with session_factory()() as db:
+        before = db.scalar(select(func.count()).select_from(Organization))
+    response = client.post(TOURS, json={"tour": "s01"})
+    assert response.status_code == 503
+    assert response.json()["request_id"] == response.headers["X-Request-ID"]
+    with session_factory()() as db:
+        assert db.scalar(select(func.count()).select_from(Organization)) == before
+
+
+def test_two_tabs_resume_and_revoked_member_returns_to_organization_picker(as_user):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.db.models.accounts import Membership, User
+
+    tabs = [as_user("anna"), as_user("anna")]
+    barrier = Barrier(2)
+
+    def enter(tab):
+        barrier.wait(timeout=8)
+        return tab.post(TOURS, json={"tour": "s01", "organization": "raduga-demo"})
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(enter, tabs))
+    assert sorted(r.status_code for r in responses) == [200, 201]
+    sid = responses[0].json()["id"]
+    assert responses[1].json()["id"] == sid
+    url = f"{TOURS}/{sid}"
+    with session_factory().begin() as db:
+        member = db.scalars(
+            select(Membership)
+            .join(User, Membership.user_id == User.id)
+            .join(Organization, Membership.organization_id == Organization.id)
+            .where(User.username == "anna", Organization.slug == "raduga-demo")
+        ).one()
+        mid = member.id
+        member.status = "disabled"
+    try:
+        assert tabs[0].get(url).status_code == 404
+        assert tabs[0].post(url + "/steps/1/complete").status_code == 404
+        assert tabs[0].post(url + "/exit").json()["screen"] == "organizations"
+    finally:
+        with session_factory().begin() as db:
+            db.get(Membership, mid).status = "active"
+
+
+def test_shared_jury_login_keeps_browsers_independent(app_, monkeypatch):
+    from app.accounts.demo_accounts import ROLE_SWITCH_ORG
+    from app.demo.seed import seed_role_switch
+
+    monkeypatch.setenv("DEMO_MODE", "on")
+    seed_role_switch()
+    first, second = TestClient(app_), TestClient(app_)
+    for browser in (first, second):
+        browser.post("/api/v1/demo/session", json={"role": "master"}).raise_for_status()
+    a, b = [start(c, organization=ROLE_SWITCH_ORG) for c in (first, second)]
+    assert different_sources(a, b)
+    assert first.get(f"{TOURS}/{b['id']}").status_code == 404
+    assert second.get(f"{TOURS}/{a['id']}").status_code == 404
+
+
+def test_guest_capacity_preserves_resume_and_restart(app_, monkeypatch):
+    from app.demo.tours import sessions
+
+    monkeypatch.setattr(sessions, "MAX_GUEST_SESSIONS", 1)
+    guest, waiting = TestClient(app_), TestClient(app_)
+    first = start(guest)
+    assert start(guest)["id"] == first["id"]
+    full = waiting.post(TOURS, json={"tour": "s01"})
+    assert full.status_code == 429 and full.json()["error"]["code"] == "demo_capacity"
+    replacement = start(guest, restart_from=first["id"])
+    assert start(guest)["id"] == replacement["id"] != first["id"]

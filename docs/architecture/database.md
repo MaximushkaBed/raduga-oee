@@ -1,8 +1,8 @@
-# Физическая схема БД `0d4ac3f492d9`
+# Физическая схема БД `2c7e7aa60242`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
-[access_audit](#access_audit) · [alembic_version](#alembic_version) · [areas](#areas) · [auth_sessions](#auth_sessions) · [cause_assessments](#cause_assessments) · [controller_messages](#controller_messages) · [cycles](#cycles) · [data_sources](#data_sources) · [forecast_evaluations](#forecast_evaluations) · [forecasts](#forecasts) · [human_proposals](#human_proposals) · [import_batches](#import_batches) · [invitations](#invitations) · [machines](#machines) · [master_decisions](#master_decisions) · [master_notes](#master_notes) · [memberships](#memberships) · [organizations](#organizations) · [planned_breaks](#planned_breaks) · [quality_summaries](#quality_summaries) · [raw_records](#raw_records) · [role_assignments](#role_assignments) · [scenario_drafts](#scenario_drafts) · [scenario_versions](#scenario_versions) · [shifts](#shifts) · [simulation_runs](#simulation_runs) · [source_files](#source_files) · [state_observations](#state_observations) · [stop_events](#stop_events) · [users](#users)
+[access_audit](#access_audit) · [alembic_version](#alembic_version) · [areas](#areas) · [auth_sessions](#auth_sessions) · [cause_assessments](#cause_assessments) · [controller_messages](#controller_messages) · [cycles](#cycles) · [data_sources](#data_sources) · [demo_sessions](#demo_sessions) · [forecast_evaluations](#forecast_evaluations) · [forecasts](#forecasts) · [human_proposals](#human_proposals) · [import_batches](#import_batches) · [invitations](#invitations) · [machines](#machines) · [master_decisions](#master_decisions) · [master_notes](#master_notes) · [memberships](#memberships) · [organizations](#organizations) · [planned_breaks](#planned_breaks) · [quality_summaries](#quality_summaries) · [raw_records](#raw_records) · [role_assignments](#role_assignments) · [scenario_drafts](#scenario_drafts) · [scenario_versions](#scenario_versions) · [shifts](#shifts) · [simulation_runs](#simulation_runs) · [source_files](#source_files) · [state_observations](#state_observations) · [stop_events](#stop_events) · [users](#users)
 
 ## access_audit
 
@@ -143,6 +143,33 @@
 - `data_sources_pkey` — `PRIMARY KEY (id)`
 - `data_sources_organization_id_slug_key` — `UNIQUE (organization_id, slug)`
 - `uq_data_sources_organization_id_id` — `UNIQUE (organization_id, id)`
+
+## demo_sessions
+
+| Поле | Тип PostgreSQL | NULL | По умолчанию в БД |
+|---|---|---|---|
+| `id` | `character varying(36)` | нет | — |
+| `owner_hash` | `character varying(64)` | нет | — |
+| `origin_slug` | `character varying(64)` | да | — |
+| `return_shift_id` | `character varying(36)` | да | — |
+| `workspace_id` | `character varying(36)` | нет | — |
+| `source_id` | `character varying(36)` | нет | — |
+| `membership_id` | `character varying(36)` | нет | — |
+| `dataset_version` | `character varying(40)` | нет | — |
+| `completed_steps` | `integer` | нет | — |
+| `replaces_id` | `character varying(36)` | да | — |
+| `expires_at` | `timestamp with time zone` | нет | — |
+
+- `ck_demo_sessions_origin` — `CHECK (((return_shift_id IS NULL) OR (origin_slug IS NOT NULL)))`
+- `ck_demo_sessions_progress` — `CHECK (((completed_steps >= 0) AND (completed_steps <= 4)))`
+- `demo_sessions_origin_slug_fkey` — `FOREIGN KEY (origin_slug) REFERENCES organizations(slug)`
+- `demo_sessions_workspace_id_fkey` — `FOREIGN KEY (workspace_id) REFERENCES organizations(id)`
+- `demo_sessions_workspace_id_membership_id_fkey` — `FOREIGN KEY (workspace_id, membership_id) REFERENCES memberships(organization_id, id)`
+- `demo_sessions_workspace_id_source_id_fkey` — `FOREIGN KEY (workspace_id, source_id) REFERENCES data_sources(organization_id, id)`
+- `demo_sessions_pkey` — `PRIMARY KEY (id)`
+- `demo_sessions_workspace_id_key` — `UNIQUE (workspace_id)`
+- `CREATE INDEX ix_demo_sessions_expires_at ON public.demo_sessions USING btree (expires_at)`
+- `CREATE INDEX ix_demo_sessions_owner_hash ON public.demo_sessions USING btree (owner_hash)`
 
 ## forecast_evaluations
 
