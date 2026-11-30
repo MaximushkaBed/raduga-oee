@@ -26,6 +26,8 @@ export interface Capabilities {
   roles: string[]
   permissions: Record<string, { any: boolean; machines: string[] }>
   sources: { slug: string; title: string; kind: string }[]
+  /** Подключена ли модель на стенде (ключ задан). Нет поля — старый сервер: решает ответ POST. */
+  ai?: { configured: boolean }
 }
 
 /** Строка списка смен (`GET /shifts`). */
@@ -442,4 +444,28 @@ export interface ForecastView {
   min_history: number
   model_version: string
   factors: { kind: string; text: string }[]
+}
+
+/** Проверка из пояснения ИИ на экране: ссылку и числа `basis` подставил сервер из своего снимка. */
+export interface ScreenCheck {
+  action: 'timeline' | 'stops' | 'output' | 'signal' | 'episode' | 'cause' | 'finding'
+  ref: string
+  title: string
+  machine: string
+  shift: string
+  shift_id: string
+  /** номер эпизода замедления (с 1) для `action=episode` */
+  episode: number | null
+  basis: Record<string, number | boolean | null>
+}
+
+/** `POST …/overview/explanation`, `…/shifts/{id}/explanation`, `…/analytics/explanation`. */
+export interface ScreenExplanation {
+  kind: 'day' | 'shift' | 'analytics'
+  explanation: string
+  checks: ScreenCheck[]
+  /** станки, данные которых получила модель */
+  machines: string[]
+  shifts_considered: number
+  model: string
 }

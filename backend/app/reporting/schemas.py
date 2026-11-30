@@ -404,6 +404,9 @@ class DashboardTotals(BaseModel):
     reject_share: float | None = Field(description="Брак к выпуску полных смен.")
     stop_seconds: float = Field(description="Простой (STOP в плановое время) всех смен.")
     unreviewed_stop_seconds: float = Field(description="Часть простоя без решения мастера и без предложения ИИ.")
+    ai_stop_seconds: float = Field(
+        description="Часть простоя, где причина — только предложение ИИ, без решения мастера."
+    )
     no_signal_seconds: float = Field(description="Интервалы без связи — неизвестно, а не простой.")
 
 
@@ -462,3 +465,37 @@ class AnalyticsDashboard(BaseModel):
     pareto: DashboardPareto
     shifts: list[DashboardShift]
     machine_cards: list[DashboardMachine]
+
+
+ScreenCheckAction = Literal["timeline", "stops", "output", "signal", "episode", "cause", "finding"]
+
+
+class ScreenCheckChoice(BaseModel, extra="forbid"):
+    """Выбор модели из перечня проверок снимка: действие и ссылка ref из того же перечня."""
+
+    action: ScreenCheckAction
+    ref: str
+
+
+class ScreenCheck(ScreenCheckChoice):
+    """Проверка с подставленными сервером ссылкой и числами. Модель задаёт только action и ref."""
+
+    title: str = Field(description="Подпись объекта проверки: смена, эпизод, причина или закономерность.")
+    machine: str
+    shift: str
+    shift_id: str
+    episode: int | None = Field(default=None, description="Номер эпизода замедления (с 1) для action=episode.")
+    basis: dict[str, bool | int | float | None] = Field(
+        description="Посчитанные сервером показатели, на которых модель выбрала проверку."
+    )
+
+
+class ScreenExplanation(BaseModel):
+    """Разовое пояснение ИИ к экрану (день, смена, аналитика) с проверенными ссылками."""
+
+    kind: Literal["day", "shift", "analytics"]
+    explanation: str
+    checks: list[ScreenCheck]
+    machines: list[str] = Field(description="Станки, данные которых получила модель.")
+    shifts_considered: int
+    model: str

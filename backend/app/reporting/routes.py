@@ -19,13 +19,13 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
-from app.llm.port import ModelError
 from app.observability.formatter import log_event
 from app.reporting import overview as shift_overview
+from app.reporting import screen_explanations, shift_analysis
 from app.reporting import search as production_search
-from app.reporting import shift_analysis
 from app.reporting.correlations import correlation_report
 from app.reporting.dashboard import analytics_dashboard
+from app.reporting.explanations import answer_offline, no_history
 from app.reporting.machine_explanation import MachineSnapshot
 from app.reporting.machine_history import machine_history, visible_machine
 from app.reporting.schemas import (
@@ -36,6 +36,7 @@ from app.reporting.schemas import (
     EpisodeList,
     MachineExplanation,
     MachineHistory,
+    ScreenExplanation,
     SearchQuery,
     SearchResponse,
     ShiftAnalysisReport,
@@ -194,13 +195,43 @@ def explain_machine(
     src = source_queries.get_source(db, ctx, source)
     snapshot = MachineSnapshot.read(db, equipment, src.id)
     if not snapshot.shifts:
-        raise HTTPException(409, {"code": "no_shift_history", "message": "В источнике ещё нет смен этого станка."})
-    db.close()  # Снимок собран. Соединение с БД не должно ждать сетевого ответа модели.
-    try:
-        return snapshot.explain()
-    except ModelError as exc:
-        status = 503 if exc.code in {"not_configured", "rate_limited", "connection_error"} else 502
-        raise HTTPException(status, {"code": exc.code, "message": exc.message}) from exc
+        raise no_history("В источнике ещё нет смен этого станка.")
+    return answer_offline(db, "machine", snapshot.explain)
+
+
+@router.post("/organizations/{org_slug}/overview/explanation", response_model=ScreenExplanation)
+def explain_day(
+    source: str,
+    date: str | None = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Пояснить сводку дня. В снимок входят только станки с production.read и ai.ask; таких нет — 403."""
+    src = source_queries.get_source(db, ctx, source)
+    snapshot = screen_explanations.day_snapshot(db, ctx, src, date)
+    return answer_offline(db, "day", snapshot.explain)
+
+
+@router.post("/organizations/{org_slug}/shifts/{shift_id}/explanation", response_model=ScreenExplanation)
+def explain_shift(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Пояснить разбор смены. production.read на станок (иначе 404) и ai.ask (иначе 403)."""
+    shift = shift_queries.get_shift(db, ctx, shift_id)
+    ctx.require("ai.ask", shift.machine.external_id)
+    snapshot = screen_explanations.shift_snapshot(db, ctx, shift)
+    return answer_offline(db, "shift", snapshot.explain)
+
+
+@router.post("/organizations/{org_slug}/analytics/explanation", response_model=ScreenExplanation)
+def explain_analytics(
+    source: str,
+    machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Пояснить дашборд аналитики. Станки — с production.read и ai.ask; чужой станок в фильтре — 404."""
+    src = source_queries.get_source(db, ctx, source)
+    snapshot = screen_explanations.analytics_snapshot(db, ctx, src, machine)
+    return answer_offline(db, "analytics", snapshot.explain)
 
 
 @router.get("/organizations/{org_slug}/analytics/dashboard", response_model=AnalyticsDashboard)

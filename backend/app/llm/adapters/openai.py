@@ -22,6 +22,11 @@ class OpenAIAdapter:
         self.model = model
         self.effort = effort
 
+    @staticmethod
+    def has_key() -> bool:
+        """Задан ли ключ на сервере. Без сетевого запроса: принятие ключа проверит первый вызов модели."""
+        return bool(os.getenv("OPENAI_API_KEY", "").strip())
+
     def generate(self, *, name: str, schema: dict, instructions: str, payload: dict, max_tokens: int) -> ModelReply:
         """Получить JSON и идентификатор запроса. Отказ или обрыв нельзя использовать как результат."""
         key = os.getenv("OPENAI_API_KEY", "").strip()

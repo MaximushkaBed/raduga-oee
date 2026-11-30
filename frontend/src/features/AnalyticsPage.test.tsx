@@ -58,6 +58,7 @@ const dashboard = (overrides: Partial<AnalyticsDashboard> = {}): AnalyticsDashbo
     reject_share: 0.026,
     stop_seconds: 2 * H,
     unreviewed_stop_seconds: 0.5 * H,
+    ai_stop_seconds: 0.5 * H,
     no_signal_seconds: 0.25 * H,
   },
   pareto: {
@@ -124,6 +125,7 @@ const dashboard = (overrides: Partial<AnalyticsDashboard> = {}): AnalyticsDashbo
       reject_share: 0.02,
       stop_seconds: 1.5 * H,
       unreviewed_stop_seconds: 0.5 * H,
+      ai_stop_seconds: 0,
       no_signal_seconds: 0.25 * H,
       top_causes: [],
       findings: [
@@ -182,6 +184,18 @@ describe('AnalyticsPage: дашборд', () => {
     ])
     expect(within(rows[0]).getByText('S01, 2-й час: простой 60 мин')).toBeInTheDocument()
     expect(within(rows[1]).getByText('S03, 1-й час: без простоя, без связи 15 мин')).toBeInTheDocument()
+  })
+
+  it('тренд: у каждого станка своя линия, а не одна через смены разных станков', async () => {
+    renderApp('/analytics?source=training-01', { routes: routes() })
+    const trend = await screen.findByRole('region', { name: 'Как менялись смены' })
+    expect(
+      within(trend)
+        .getAllByRole('img')
+        .map((g) => g.getAttribute('aria-label')),
+    ).toEqual(['OEE и выполнение TPA-01 по сменам', 'OEE и выполнение TPA-02 по сменам'])
+    // ссылок внутри картинки нет: клик не перезагружает приложение
+    expect(within(trend).queryAllByRole('link')).toHaveLength(0)
   })
 
   it('карточка станка: итоги и повторяющееся время остановок', async () => {

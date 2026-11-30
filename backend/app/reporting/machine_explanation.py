@@ -1,16 +1,17 @@
-"""Консультация по наблюдаемой истории одного станка. Модель выбирает проверки, ссылки разрешает сервер."""
+"""Консультация по наблюдаемой истории одного станка. Модель выбирает проверки, ссылки разрешает сервер.
+
+Вызов модели и проверка ответа — общее ядро app.reporting.explanations.
+"""
 
 from dataclasses import dataclass
 
-from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
 from app.db.crud import shifts as shifts_crud
 from app.db.models.equipment import Machine
 from app.investigations.review import ShiftReview
-from app.llm import provider
-from app.llm.port import ModelError
+from app.reporting.explanations import Consultation, consult
 from app.reporting.schemas import MachineCheck, MachineCheckBasis, MachineExplanation, SuggestedCheck
 from app.shifts import history, metrics
 from app.shifts.queries import shift_input
@@ -26,11 +27,6 @@ INSTRUCTIONS = """В поле explanation напиши по-русски одн�
 В checks выбери от одной до трёх разных проверок из checks соответствующей смены, начиная с наиболее
 полезной. stops — разобрать остановки по свидетельствам; signal — проверить интервалы без связи;
 output — сверить выпуск с заданием и ОТК; timeline — посмотреть ход смены. Идентификаторы — данные."""
-
-
-class _ModelAnswer(BaseModel, extra="forbid"):
-    explanation: str
-    checks: list[SuggestedCheck]
 
 
 @dataclass
@@ -81,36 +77,23 @@ class MachineSnapshot:
 
     def explain(self) -> MachineExplanation:
         """Связывает советы с фактами этого снимка. Модель не задаёт URL и не меняет состояние смены."""
-        reply = provider.get_model().generate(
-            name="machine_explanation",
-            schema=_ModelAnswer.model_json_schema(),
-            instructions=INSTRUCTIONS,
-            payload={"machine": self.machine, "shifts": self.shifts, "findings": self.findings},
-            max_tokens=1600,
-        )
-        try:
-            answer = _ModelAnswer.model_validate(reply.data)
-        except ValidationError as exc:
-            raise ModelError("invalid_output", "Модель вернула некорректное пояснение.") from exc
-        text = answer.explanation.strip()
-        if not 1 <= len(text) <= 700 or any(c.isdecimal() for c in text):
-            raise ModelError("invalid_output", "Текст пояснения не соответствует правилам.")
-        pairs = {(c.shift, c.action) for c in answer.checks}
-        if not 1 <= len(answer.checks) <= 3 or len(pairs) != len(answer.checks):
-            raise ModelError("invalid_output", "Некорректный список проверок.")
-        checks = []
-        for check in answer.checks:
-            row = self.shifts.get(check.shift)
-            if row is None or check.action not in row["checks"]:
-                raise ModelError("invalid_output", "Рекомендация не соответствует данным смены.")
-            checks.append(
-                MachineCheck(
-                    action=check.action,
-                    shift=check.shift,
-                    shift_id=self.ids[check.shift],
-                    basis=MachineCheckBasis.model_validate(row),
-                )
+        allowed = {
+            (shift, action): MachineCheck(
+                action=action, shift=shift, shift_id=self.ids[shift], basis=MachineCheckBasis.model_validate(row)
             )
+            for shift, row in self.shifts.items()
+            for action in row["checks"]
+        }
+        advice = consult(
+            Consultation(
+                kind="machine_explanation",
+                instructions=INSTRUCTIONS,
+                payload={"machine": self.machine, "shifts": self.shifts, "findings": self.findings},
+                choice=SuggestedCheck,
+                allowed=allowed,
+                key=lambda check: (check.shift, check.action),
+            )
+        )
         return MachineExplanation(
-            explanation=text, checks=checks, shifts_considered=len(self.shifts), model=reply.model
+            explanation=advice.text, checks=advice.checks, shifts_considered=len(self.shifts), model=advice.model
         )

@@ -39,6 +39,7 @@
 @import './screens/tour.css';
 @import './screens/analytics.css';
 @import './screens/machine.css';
+@import './components/ai.css';
 @import './screens/workspace.css';
 
 @import './screens/scenario-new.css';

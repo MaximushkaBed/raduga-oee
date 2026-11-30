@@ -45,6 +45,8 @@ EVENT_FIELDS = {
     "shift.export": {"shift_id", "outcome"},
     "analytics.machine_history": {"source_id", "shifts"},
     "analytics.dashboard": {"source_id", "shifts"},
+    # пояснение ИИ на экране: вид, исход и код ошибки, без текста модели и данных смены
+    "ai.explanation": {"kind", "outcome", "error_code", "checks", "duration_ms"},
     "simulation.created": {"run_id", "kind"},
     "simulation.command": {"run_id", "action", "status"},
     "simulation.transaction_failed": {"run_id"},

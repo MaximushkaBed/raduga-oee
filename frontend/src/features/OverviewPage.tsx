@@ -14,6 +14,7 @@ import { api, orgUrl, qs } from '../shared/api'
 import type { Analysis } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
+import { ScreenExplain } from './ai/AiExplain'
 import { PageState } from './common'
 import { AccountingPanel } from './overview/AccountingPanel'
 import { DataAlerts } from './overview/DataAlerts'
@@ -91,6 +92,13 @@ export function OverviewPage() {
 
       <DataAlerts analysis={a} />
       <OverviewKpis metrics={mt} showFormula={showFormula} onToggleFormula={() => setShowFormula((v) => !v)} />
+      {/* пояснение смены: снимок того же разбора (`shift_analysis`), кнопка — при ai.ask на станок смены */}
+      <ScreenExplain
+        url={orgUrl(org!, `/shifts/${encodeURIComponent(a.context.shift_id)}/explanation`)}
+        source={source}
+        machine={a.context.machine}
+        ariaLabel={`Пояснение ИИ по смене ${a.context.shift}`}
+      />
       {showFormula && mt.complete && <OeeFormula metrics={mt} />}
 
       <section className="grid-2">

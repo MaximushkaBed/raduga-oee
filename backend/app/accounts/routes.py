@@ -26,6 +26,7 @@ from app.db.crud import accounts as accounts_crud
 from app.db.crud import sources as sources_crud
 from app.db.models.accounts import User
 from app.db.session import get_db
+from app.llm import provider as llm_provider
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -121,6 +122,8 @@ def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(g
         "sources": [{"slug": s.slug, "title": s.title, "kind": s.kind} for s in sources]
         if ctx.can_any("sources.metadata.read")
         else [],
+        # Подключена ли модель на стенде: без ключа кнопки «ИИ объясняет» видны, но отключены.
+        "ai": {"configured": llm_provider.is_configured()},
     }
 
 

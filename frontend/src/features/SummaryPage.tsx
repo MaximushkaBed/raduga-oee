@@ -11,6 +11,7 @@ import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { useAsync } from '../shared/useAsync'
+import { ScreenExplain } from './ai/AiExplain'
 import { Empty, PageState } from './common'
 import { AREA_CRUMB } from './overview/shiftView'
 import { withDay } from './summary/compare'
@@ -70,6 +71,12 @@ export function SummaryPage() {
         onSource={setSource}
       />
       <SummaryKpis totals={o.totals} rows={o.machines} />
+      {/* пояснение дня: снимок той же сводки (`overview_summary`) по станкам с ai.ask, числа — сервера */}
+      <ScreenExplain
+        url={orgUrl(org!, `/overview/explanation${qs({ source, date: o.context.date })}`)}
+        source={source}
+        ariaLabel="Пояснение ИИ по сводке дня"
+      />
       <FloorPlan area={AREA_CRUMB} rows={o.machines} attention={o.attention} shiftUrl={open} source={source} />
       <PendingEventsPanel pending={o.pending_events} source={source} canDecide={o.permissions?.decide ?? true} />
 

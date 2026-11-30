@@ -1,0 +1,30 @@
+/*
+ * Кнопка «ИИ объясняет» и блок ответа (features/ai/AiExplain.tsx) на станке, сводке дня, смене и аналитике.
+ * Основа блока — .machine-explanation / .machine-advice из screens/machine.css; здесь только общие дополнения.
+ */
+.ai-explain-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.ai-explain .btn:disabled {
+  cursor: not-allowed;
+  color: var(--ink-disabled);
+}
+.ai-advice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.ai-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--cobalt);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}

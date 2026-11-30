@@ -116,13 +116,12 @@ test.describe('Стартовый экран и меню по роли (ADR-0007
   }) => {
     await loginAs('irina')
     await page.goto('/')
-    const ask = page.getByRole('button', { name: 'Объяснить работу станка с ИИ' })
-    await ask.click()
+    // без ключа модели кнопка заранее отключена с подписью, а ручной путь к последней смене остаётся
     const advice = page.getByRole('region', { name: 'Пояснение ИИ по TPA-02' })
-    await expect(advice.getByRole('alert')).toContainText('ИИ на этом стенде не подключён')
+    await expect(advice.getByRole('button', { name: /ИИ/ })).toBeDisabled()
+    await expect(advice).toContainText('ИИ не подключён на этом стенде')
     await page.getByRole('link', { name: 'История TPA-02' }).click()
     await expect(page.getByRole('heading', { name: 'Станок TPA-02' })).toBeVisible()
-    await ask.click()
     await advice.getByRole('link', { name: 'Открыть смену S10' }).click()
     await expect(page.getByRole('heading', { name: 'Смена S10 · TPA-02' })).toBeVisible()
   })

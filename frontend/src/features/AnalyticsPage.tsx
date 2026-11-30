@@ -17,6 +17,7 @@ import { incompleteTitle } from '../shared/incomplete'
 import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { PageState } from './common'
+import { ScreenExplain } from './ai/AiExplain'
 import { CorrelationLegend, CorrelationMatrix } from './analytics/CorrelationMatrix'
 import { CausePareto, DashboardKpis, MachineCards, ShiftTrend, StopHeatmap } from './analytics/DashboardBlocks'
 import type { AnalyticsDashboard } from './analytics/dashboard'
@@ -98,9 +99,16 @@ export function AnalyticsPage() {
       {!board.loading && !board.error && board.data?.source === source && board.data.machine === machine ? (
         <>
           <DashboardKpis totals={board.data.totals} />
+          {/* ИИ пересказывает этот же дашборд словами и ведёт к сменам; числа подставляет сервер */}
+          <ScreenExplain
+            url={orgUrl(org!, `/analytics/explanation${qs({ source, machine })}`)}
+            source={source}
+            ariaLabel="Пояснение ИИ по аналитике"
+            machine={machine ?? undefined}
+          />
           <div className="dash-row">
             <CausePareto items={board.data.pareto.items} source={source} />
-            <ShiftTrend shifts={board.data.shifts} source={source} />
+            <ShiftTrend shifts={board.data.shifts} />
           </div>
           <StopHeatmap board={board.data} source={source} />
           <MachineCards cards={board.data.machine_cards} source={source} />
