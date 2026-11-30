@@ -74,6 +74,6 @@ def machine_history(db: Session, ctx: OrgContext, source: DataSource, machine_ex
         "cycle_bin_minutes": history.CYCLE_BIN_MIN,
         "shifts": rows,
         "by_hour": history.by_hour(timelines, hours),
-        "findings": history.findings(timelines, hours),
+        "findings": history.findings(timelines, hours, [shift.id for shift in shifts]),
         "cycle_profile": history.cycle_profile(per_shift_cycles),
     }

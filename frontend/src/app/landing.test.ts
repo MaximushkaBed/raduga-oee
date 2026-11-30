@@ -18,7 +18,7 @@ describe('startPath: стартовый экран по роли', () => {
   })
 
   it('роль без нужного права не уводит на экран, который ответит 404, — выбор по разрешениям', () => {
-    expect(startPath(caps(['analyst'], ['production.read']))).toBe('/overview')
+    expect(startPath(caps(['master'], ['production.read']))).toBe('/overview')
   })
 
   it('право только на части станков (`any: false`) не считается', () => {

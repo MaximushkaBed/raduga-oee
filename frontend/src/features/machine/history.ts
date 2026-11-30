@@ -49,6 +49,8 @@ export interface Finding {
   to_hour: number
   share: number
   shifts_in_window: number
+  /** В старом ответе без ссылок остаётся доступна история станка. */
+  shift_ids?: string[]
   shifts_with_state: number
   shifts_total: number
 }

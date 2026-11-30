@@ -30,6 +30,7 @@ from app.reporting.schemas import (
     MachineHistory,
     SearchQuery,
     SearchResponse,
+    ShiftAnalysisReport,
     SourceDetail,
     StreamTarget,
     TimeWindow,
@@ -74,7 +75,7 @@ def shifts(
     return {"data": shift_analysis.list_shifts(db, ctx, src, machine, until)}
 
 
-@router.get("/organizations/{org_slug}/shifts/{shift_id}/analysis")
+@router.get("/organizations/{org_slug}/shifts/{shift_id}/analysis", response_model=ShiftAnalysisReport)
 def analysis(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Разбор смены: показатели, основания OEE, эпизоды, остановки. Право production.read на станок."""
     shift = shift_queries.get_shift(db, ctx, shift_id)

@@ -78,7 +78,7 @@ def by_hour(timelines: list[list[dict]], hours: int) -> list[dict]:
     return rows
 
 
-def findings(timelines: list[list[dict]], hours: int) -> list[dict]:
+def findings(timelines: list[list[dict]], hours: int, shift_ids: list[str]) -> list[dict]:
     """Закономерности по часам смены: где сосредоточена большая часть остановок или потерь связи.
 
     Для каждого состояния берётся окно из двух соседних часов с наибольшей суммой. Находка — если окно
@@ -97,17 +97,18 @@ def findings(timelines: list[list[dict]], hours: int) -> list[dict]:
             if window > best_sum:
                 best_h, best_sum = h, window
         last = min(best_h + 1, hours - 1)
-        shifts_in = sum(1 for r in rows if any(r[x] > 0 for x in range(best_h, last + 1)))
+        matching = [shift_id for shift_id, row in zip(shift_ids, rows, strict=True) if any(row[best_h : last + 1])]
         shifts_with = sum(1 for r in rows if sum(r) > 0)
         share = best_sum / total
-        if share >= FINDING_SHARE and shifts_in >= FINDING_MIN_SHIFTS:
+        if share >= FINDING_SHARE and len(matching) >= FINDING_MIN_SHIFTS:
             out.append(
                 {
                     "state": state,
                     "from_hour": best_h + 1,
                     "to_hour": last + 1,
                     "share": share,
-                    "shifts_in_window": shifts_in,
+                    "shifts_in_window": len(matching),
+                    "shift_ids": matching,
                     "shifts_with_state": shifts_with,
                     "shifts_total": len(timelines),
                 }

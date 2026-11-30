@@ -22,13 +22,14 @@ def test_interval_on_hour_border_is_split_between_hours():
 def test_finding_needs_concentration_and_repeat():
     # без связи на 5-м часу в трёх сменах из четырёх — закономерность
     timelines = [[_part("NO_SIGNAL", 4.2, 4.8)], [_part("NO_SIGNAL", 4.0, 4.5)], [_part("NO_SIGNAL", 4.5, 5.2)], []]
-    [f] = history.findings(timelines, 8)
+    [f] = history.findings(timelines, 8, ["a", "b", "c", "d"])
+    assert f["shift_ids"] == ["a", "b", "c"]
     assert (f["state"], f["from_hour"], f["to_hour"]) == ("NO_SIGNAL", 5, 6)
     assert isclose(f["share"], 1.0) and (f["shifts_in_window"], f["shifts_with_state"], f["shifts_total"]) == (3, 3, 4)
     # одна смена — не закономерность; размазанные по смене остановки — тоже нет
-    assert history.findings([[_part("STOP", 4, 5)], []], 8) == []
+    assert history.findings([[_part("STOP", 4, 5)], []], 8, ["a", "b"]) == []
     spread = [[_part("STOP", h, h + 0.1)] for h in range(8)]
-    assert history.findings(spread, 8) == []
+    assert history.findings(spread, 8, [str(i) for i in range(8)]) == []
 
 
 def test_cycle_profile_is_median_and_keeps_gaps():
@@ -42,6 +43,9 @@ def test_machine_history_on_training_set(as_user):
     h = r.json()
     assert h["machine"] == "TPA-02" and h["machines"] == ["TPA-01", "TPA-02"] and h["hours"] == 8
     shifts = h["shifts"]
+    stop = next(f for f in h["findings"] if f["state"] == "STOP")
+    assert (stop["from_hour"], stop["to_hour"], round(100 * stop["share"])) == (6, 7, 63)
+    assert stop["shift_ids"] == [s["shift_id"] for s in shifts]
     # по порядку начала смены
     assert [s["start"] for s in shifts] == sorted(s["start"] for s in shifts)
     assert len(shifts) == 5 and all(s["timeline"][0]["from_s"] == 0 for s in shifts)

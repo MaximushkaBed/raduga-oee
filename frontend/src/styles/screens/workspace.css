@@ -1,0 +1,83 @@
+/* Рабочее место участка и сверка сменного факта. На телефоне действия идут перед историей. */
+.workspace-machines,
+.workspace-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workspace-machines {
+  margin: 0 0 20px;
+}
+.workspace-machines [aria-pressed='true'] {
+  background: var(--lime);
+  border-color: var(--lime);
+  color: var(--ink);
+}
+.workspace-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px;
+}
+.workspace-grid .panel-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workspace-shift,
+.workspace-finding {
+  border-top: 1px solid var(--divider);
+  padding: 12px 0;
+}
+.workspace-shift .link {
+  display: inline-block;
+  margin: 4px 16px 4px 0;
+}
+.workspace-finding p {
+  margin: 4px 0 12px;
+}
+.workspace-links a {
+  padding: 5px 10px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.workspace-finding details {
+  margin-top: 12px;
+}
+.accounting-panel .panel-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.accounting-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 40px;
+}
+.accounting-facts dt,
+.accounting-reasons dt {
+  color: var(--muted);
+}
+.accounting-facts dd {
+  margin: 4px 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+.accounting-reasons {
+  max-width: 40rem;
+}
+.accounting-reasons div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--divider);
+}
+.accounting-reasons dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 800px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}

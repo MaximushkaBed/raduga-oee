@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime
 from typing import Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, computed_field, field_validator, model_validator
 
 
 class StreamTarget(BaseModel):
@@ -94,6 +94,34 @@ class EpisodeList(BaseModel):
 
     data: list[EpisodeOut]
     method: str
+
+
+class AccountingReceipt(BaseModel):
+    """Номер и время положительного ответа принимающей системы для данного сменного итога."""
+
+    reference: str = Field(min_length=1)
+    accepted_at: AwareDatetime
+
+
+class AccountingSummary(BaseModel):
+    """Готовность сменного факта и распределение STOP по проверенным причинам. Обмен пока не подключён."""
+
+    readiness: Literal["open", "incomplete", "needs_review", "ready"]
+    pending_events: int
+    downtime_by_category_seconds: dict[str, float]
+    receipt: AccountingReceipt | None = None
+
+    @computed_field
+    @property
+    def exchange_status(self) -> Literal["not_connected", "accepted"]:
+        """Принятие может подтвердить только квитанция. Действующий отчёт пока не получает её от 1С."""
+        return "accepted" if self.receipt is not None else "not_connected"
+
+
+class ShiftAnalysisReport(BaseModel, extra="allow"):
+    """Разбор смены сохраняет существующие поля отчёта и добавляет проверенный итог для учёта."""
+
+    accounting: AccountingSummary
 
 
 class ImportedFile(BaseModel):
@@ -279,6 +307,7 @@ class HistoryFinding(BaseModel):
     to_hour: int
     share: float = Field(description="Доля минут состояния за все смены, пришедшаяся на окно часов.")
     shifts_in_window: int
+    shift_ids: list[str] = Field(description="Доступные смены с этим состоянием в найденном окне часов.")
     shifts_with_state: int
     shifts_total: int
 

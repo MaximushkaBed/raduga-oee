@@ -23,6 +23,7 @@ from app.db.types import utcnow
 from app.investigations.events import event_permissions, event_rows
 from app.investigations.evidence import interval_evidence, interval_evidence_ids
 from app.investigations.review import ShiftReview
+from app.reporting.schemas import AccountingSummary
 from app.shifts import metrics
 from app.shifts.intervals import cycle_window_error
 from app.shifts.queries import shift_events, shift_input, state_rows
@@ -75,6 +76,25 @@ def list_shifts(
     return [_shift_summary(db, shift, source, reviews[shift.id]) for shift in shifts]
 
 
+def accounting_summary(inp: metrics.ShiftIn, calc: dict, events: list[dict], by_category: dict) -> AccountingSummary:
+    """В учёт попадают только актуальные причины. Пересмотр возвращает их секунды в незавершённый разбор."""
+    pending = sum(row["review_status"] != "confirmed" for row in events)
+    if any(row["review_status"] == "needs_review" for row in events):
+        confirmed = {
+            row["record_id"]: row["decision"]["category"] for row in events if row["review_status"] == "confirmed"
+        }
+        by_category = metrics.downtime_by_category_seconds(inp, confirmed)
+    if calc["open"]:
+        readiness = "open"
+    elif not calc["complete"]:
+        readiness = "incomplete"
+    elif pending or by_category["pending"]:
+        readiness = "needs_review"
+    else:
+        readiness = "ready"
+    return AccountingSummary(readiness=readiness, pending_events=pending, downtime_by_category_seconds=by_category)
+
+
 def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
     """Полный разбор смены (экран 01 «Обзор смены»): показатели, основания формулы, эпизоды замедления,
     состояния, циклы, события остановок и распределение простоя по причинам.
@@ -123,6 +143,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
         "cycles": [cycle_row(c) for c in inp.cycles],
         "events": events,
         "downtime_by_category_seconds": by_category,
+        "accounting": accounting_summary(inp, calc, events, by_category),
         "permissions": event_permissions(ctx, shift.machine.external_id),
     }
 

@@ -236,6 +236,16 @@ export interface EventDetail extends EventRow {
   permissions: { propose: boolean; decide: boolean; ask_ai: boolean; raw_read: boolean }
 }
 
+/** Готовность данных и статус обмена независимы. Подтверждённые причины и минуты на проверке считает API. */
+export type AccountingSummary = {
+  readiness: 'open' | 'incomplete' | 'needs_review' | 'ready'
+  pending_events: number
+  downtime_by_category_seconds: Record<string, number>
+} & (
+  | { exchange_status: 'not_connected'; receipt?: null }
+  | { exchange_status: 'accepted'; receipt: { reference: string; accepted_at: string } }
+)
+
 /** `GET /shifts/{id}/analysis` — всё для обзора смены (экран 01): контекст, показатели, циклы, состояния, события. */
 export interface Analysis {
   context: {
@@ -261,6 +271,7 @@ export interface Analysis {
   cycles: { no: number; end: string; duration_s: number; produced: number }[]
   events: EventRow[]
   downtime_by_category_seconds: Record<string, number>
+  accounting?: AccountingSummary
   permissions: { decide: boolean; ask_ai: boolean; raw_read: boolean }
 }
 

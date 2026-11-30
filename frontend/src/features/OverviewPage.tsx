@@ -15,6 +15,7 @@ import type { Analysis } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
 import { PageState } from './common'
+import { AccountingPanel } from './overview/AccountingPanel'
 import { DataAlerts } from './overview/DataAlerts'
 import { OeeFormula } from './overview/OeeFormula'
 import { OverviewAside } from './overview/OverviewAside'
@@ -73,6 +74,9 @@ export function OverviewPage() {
           <div className="subtitle">
             Обзор смены · {a.status === 'completed' ? 'завершена' : 'идёт'} · {a.context.product}
           </div>
+          <a href="#accounting-heading" className="link">
+            К итогу для учёта
+          </a>
         </div>
         <ShiftPicker
           org={org!}
@@ -92,6 +96,7 @@ export function OverviewPage() {
       </section>
 
       <StopsPanel analysis={a} source={source} onOpen={(id) => openPanel({ kind: 'event', id })} />
+      <AccountingPanel analysis={a} />
       {panel?.kind === 'event' && (
         <EventPanel
           org={org!}

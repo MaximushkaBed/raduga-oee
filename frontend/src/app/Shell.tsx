@@ -30,9 +30,17 @@ interface NavItem {
   icon: ReactNode
   /** Разрешение, без которого пункт скрыт (достаточно иметь его хотя бы на одном станке). */
   needs?: string
+  roles?: string[]
 }
 
 const MAIN: NavItem[] = [
+  {
+    to: '/machines',
+    label: 'Мои станки',
+    icon: <IconLayers />,
+    needs: 'production.read',
+    roles: ['operator', 'analyst'],
+  },
   { to: '/overview', label: 'Обзор', icon: <IconOverview />, needs: 'production.read' },
   { to: '/shifts', label: 'Смены', icon: <IconCalendar />, needs: 'production.read' },
   { to: '/events', label: 'События', icon: <IconBell />, needs: 'production.read' },
@@ -72,7 +80,9 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
     if (!bar || !active || bar.scrollWidth <= bar.clientWidth) return
     bar.scrollLeft += active.getBoundingClientRect().left - bar.getBoundingClientRect().left - 16
   }, [pathname, caps])
-  const allowed = (item: NavItem) => !item.needs || caps?.permissions[item.needs]?.any
+  const allowed = (item: NavItem) =>
+    (!item.needs || caps?.permissions[item.needs]?.any) &&
+    (!item.roles || item.roles.some((role) => caps?.roles.includes(role)))
 
   // «Смены» подсвечены и на карточке смены `/shifts/:id`, и на замедлении `/shifts/:id/cycles`
   const renderItem = (item: NavItem) => (

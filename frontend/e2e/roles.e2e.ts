@@ -20,7 +20,7 @@ import {
 /**
  * Стартовый экран и пункты меню каждой демо-учётки. Стартовый экран — по роли из таблицы ролей ТЗ
  * (`spec/docs/roles_and_permissions.md`, `app/landing.ts`): мастер — очередь на проверке, руководитель
- * и оператор — обзор, технолог — сценарии, наладчик — события, ОТК и наблюдатель — смены, администратор —
+ * — обзор, оператор и технолог — свои станки, наладчик — события, ОТК и наблюдатель — смены, администратор —
  * участники. «Помощь» — у всех: справку читает каждый участник.
  */
 const ROLES: { user: Username; roles: string; landing: RegExp; menu: string[] }[] = [
@@ -39,14 +39,14 @@ const ROLES: { user: Username; roles: string; landing: RegExp; menu: string[] }[
   {
     user: 'dmitry',
     roles: 'Оператор',
-    landing: /\/overview$/,
-    menu: ['Обзор', 'Смены', 'События', 'Аналитика', 'Источники', 'Помощь'],
+    landing: /\/machines$/,
+    menu: ['Мои станки', 'Обзор', 'Смены', 'События', 'Аналитика', 'Источники', 'Помощь'],
   },
   {
     user: 'irina',
     roles: 'Технолог аналитик',
-    landing: /\/scenarios$/,
-    menu: ['Обзор', 'Смены', 'События', 'Аналитика', 'Прогноз', 'Сценарии', 'Источники', 'Помощь'],
+    landing: /\/machines$/,
+    menu: ['Мои станки', 'Обзор', 'Смены', 'События', 'Аналитика', 'Прогноз', 'Сценарии', 'Источники', 'Помощь'],
   },
   {
     user: 'alexey',
@@ -84,6 +84,31 @@ test.describe('Стартовый экран и меню по роли (ADR-0007
       expect(await shell.menuLinks()).toEqual(r.menu)
     })
   }
+
+  test('технолог переходит из повторения к исходной смене и итогу для учёта', async ({ page, loginAs }) => {
+    await loginAs('irina')
+    await page.goto('/')
+    const findings = page.getByRole('region', { name: 'Что повторяется' })
+    await expect(findings).toContainText('6–7-м часу смены: 63% всех минут, в 5 из 5 смен')
+    await findings.getByRole('link', { name: /^Смена S08,/ }).click()
+    await expect(page.getByRole('heading', { name: 'Смена S08 · TPA-02' })).toBeVisible()
+    await expect(page.locator('.kpi').filter({ hasText: 'Выполнение задания' })).toContainText('99,9%')
+    await page.getByRole('link', { name: 'К итогу для учёта' }).click()
+    const accounting = page.getByRole('region', { name: 'Итог для учёта' })
+    await expect(accounting).toContainText('3 649 шт')
+    await expect(accounting).toContainText('3 650 шт')
+    await expect(accounting).toContainText('Обмен с 1С не подключён')
+  })
+
+  test('оператор видит только свои станки и открывает их остановки', async ({ page, loginAs }) => {
+    await loginAs('dmitry')
+    await page.goto('/')
+    const machines = page.getByRole('group', { name: 'Выбор станка' })
+    await expect(machines.getByRole('button')).toHaveCount(1)
+    await expect(machines.getByRole('button', { name: 'TPA-01' })).toHaveAttribute('aria-pressed', 'true')
+    await page.getByRole('link', { name: /Разобрать остановки/ }).click()
+    await expect(page.getByRole('heading', { name: /Разбор остановок.*TPA-01/ })).toBeVisible()
+  })
 
   test('администратор без производственной роли не видит смены (R05)', async ({ page, loginAs, apiAs }) => {
     await loginAs('alexey')

@@ -19,8 +19,8 @@ interface Start {
 export const ROLE_START: Start[] = [
   { role: 'master', path: '/events?status=pending', needs: 'decisions.confirm' },
   { role: 'manager', path: '/overview', needs: 'production.read' },
-  { role: 'operator', path: '/overview', needs: 'production.read' },
-  { role: 'analyst', path: '/scenarios', needs: 'scenarios.read' },
+  { role: 'operator', path: '/machines', needs: 'production.read' },
+  { role: 'analyst', path: '/machines', needs: 'production.read' },
   { role: 'maintenance', path: '/events', needs: 'production.read' },
   // ТЗ: `/shifts?tab=quality`; отдельной вкладки качества в списке смен пока нет — открываем список смен
   { role: 'quality', path: '/shifts', needs: 'production.read' },

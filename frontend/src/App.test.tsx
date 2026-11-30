@@ -141,7 +141,8 @@ describe('Landing: стартовый экран по роли (таблица �
   it.each([
     ['мастер', ['master'], ['decisions.confirm', 'production.read'], '/events?status=pending'],
     ['руководитель', ['manager'], ['production.read'], '/overview'],
-    ['технолог аналитик', ['analyst'], ['production.read', 'scenarios.read'], '/scenarios'],
+    ['технолог аналитик', ['analyst'], ['production.read', 'scenarios.read'], '/machines'],
+    ['оператор', ['operator'], ['production.read'], '/machines'],
     ['наладчик', ['maintenance'], ['production.read'], '/events'],
     ['ОТК', ['quality'], ['production.read'], '/shifts'],
     ['администратор', ['admin'], ['org.members.read'], '/settings/members'],

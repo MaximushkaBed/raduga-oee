@@ -43,8 +43,8 @@ test('приглашение: ссылка создаётся, открывае�
     await g.getByLabel(/Пароль/).fill(`e2e-${crypto.randomUUID()}`)
     await g.getByRole('button', { name: 'Создать учётную запись и войти' }).click()
 
-    // вошёл сразу, с ролью из приглашения: оператор → сводка
-    await expect(g).toHaveURL(/\/overview$/)
+    // После принятия приглашения оператор попадает на то же рабочее место, что и после обычного входа.
+    await expect(g).toHaveURL(/\/machines$/)
     await expect(g.getByTitle('Ваши роли в организации')).toHaveText('Оператор')
 
     // использованная ссылка больше не работает (R16)

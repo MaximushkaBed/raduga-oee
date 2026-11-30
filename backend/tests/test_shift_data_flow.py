@@ -7,6 +7,19 @@ import pytest
 ORG = "/api/v1/organizations/raduga-demo"
 
 
+def test_accounting_acceptance_requires_a_dated_receipt():
+    from pydantic import ValidationError
+
+    from app.reporting.schemas import AccountingSummary
+
+    ready = {"readiness": "ready", "pending_events": 0, "downtime_by_category_seconds": {"total": 0, "pending": 0}}
+    assert AccountingSummary(**ready).exchange_status == "not_connected"
+    receipt = {"reference": "TEST-42", "accepted_at": "2026-11-10T09:15:00+05:00"}
+    assert AccountingSummary(**ready, receipt=receipt).exchange_status == "accepted"
+    with pytest.raises(ValidationError):
+        AccountingSummary(**ready, receipt={"reference": "TEST-42"})
+
+
 def test_external_shift_coverage_and_decision_minutes(as_user):
     client = as_user("sergey")
     shift = uuid4().hex
@@ -45,6 +58,8 @@ def test_external_shift_coverage_and_decision_minutes(as_user):
     live = analysis["metrics"]["live"]
     assert live["coverage"] == 0.5 and live["unrecorded_seconds"] == 600
     assert analysis["downtime_by_category_seconds"]["pending"] == 600
+    assert analysis["accounting"]["readiness"] == "open"
+    assert analysis["accounting"]["receipt"] is None
     assert analysis["metrics"]["coverage"] is None
     # Остановка длится с 08:10 до 09:00, включая десятиминутный плановый перерыв.
     publish(
@@ -73,6 +88,8 @@ def test_external_shift_coverage_and_decision_minutes(as_user):
     final = client.get(url).json()
     assert response.json()["downtime_by_category_seconds"] == final["downtime_by_category_seconds"]
     assert final["downtime_by_category_seconds"]["other"] == response.json()["invariants"]["stop_seconds"] == 2400
+    assert final["accounting"]["readiness"] == "incomplete"
+    assert final["accounting"]["downtime_by_category_seconds"]["other"] == 2400
 
 
 def test_shift_history_cutoff_requires_timezone(as_user):

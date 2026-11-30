@@ -84,6 +84,48 @@ const loaded = () => screen.findByRole('heading', { level: 1, name: /^Смена
 const kpi = (label: string) => screen.getByText(label, { selector: '.kpi-label' }).closest('.kpi') as HTMLElement
 const location = () => screen.getByTestId('location')
 
+it('итог для учёта показывает подтверждённые и неразобранные минуты отдельно от статуса обмена', async () => {
+  renderOverview(
+    undefined,
+    reply(
+      s01({
+        accounting: {
+          readiness: 'needs_review',
+          exchange_status: 'not_connected',
+          pending_events: 1,
+          downtime_by_category_seconds: { failure: 1800, pending: 1200, total: 3000 },
+        },
+      }),
+    ),
+  )
+  const block = await screen.findByRole('region', { name: 'Итог для учёта' })
+  expect(block).toHaveTextContent('Поломка30 мин')
+  expect(block).toHaveTextContent('На проверке20 мин')
+  expect(block).toHaveTextContent('Обмен с 1С не подключён')
+  expect(block).not.toHaveTextContent('Принято в 1С')
+})
+
+it('подпись «Принято в 1С» требует квитанцию со временем и номером из ответа сервера', async () => {
+  renderOverview(
+    undefined,
+    reply(
+      s01({
+        accounting: {
+          readiness: 'ready',
+          exchange_status: 'accepted',
+          pending_events: 0,
+          downtime_by_category_seconds: { failure: 3000, pending: 0, total: 3000 },
+          receipt: { reference: 'ТЕСТ-42', accepted_at: '2026-11-01T11:20:00Z' },
+        },
+      }),
+    ),
+  )
+  const block = await screen.findByRole('region', { name: 'Итог для учёта' })
+  expect(block).toHaveTextContent('Готово к передаче')
+  expect(block).toHaveTextContent('Принято в 1С')
+  expect(block).toHaveTextContent('ТЕСТ-42')
+})
+
 describe('OverviewPage: показатели полной смены (D02, D03)', () => {
   it('заголовок, статус и изделие; четыре карточки с числами сервера', async () => {
     renderOverview()
