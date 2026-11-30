@@ -13,13 +13,14 @@ from app.db.models.simulation import SimulationRun
 from app.db.session import get_db
 from app.forecasts import explanation
 from app.forecasts import queries as forecast_queries
+from app.forecasts.schemas import ForecastDetailOut, ForecastListOut, ForecastViewOut
 from app.llm.port import ModelError
 from app.simulation import runs as run_queries
 
 router = APIRouter(prefix=API_PREFIX)
 
 
-@router.get("/organizations/{org_slug}/runs/{run_id}/forecast-view")
+@router.get("/organizations/{org_slug}/runs/{run_id}/forecast-view", response_model=ForecastViewOut)
 def run_forecast_view(run_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Прогноз прогона по сценарию до его виртуальных часов. Право scenarios.read на станок."""
     run = run_queries.get_run(db, ctx, run_id)
@@ -28,7 +29,7 @@ def run_forecast_view(run_id: str, ctx: OrgContext = Depends(org_context), db: S
     return forecast_queries.forecast_view(db, run)
 
 
-@router.get("/organizations/{org_slug}/forecasts")
+@router.get("/organizations/{org_slug}/forecasts", response_model=ForecastListOut)
 def forecasts_list(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Все прогнозы по прогонам сценариев. Право scenarios.read; прогоны вне области скрыты."""
     if not ctx.can_any("scenarios.read"):
@@ -36,7 +37,7 @@ def forecasts_list(ctx: OrgContext = Depends(org_context), db: Session = Depends
     return {"data": forecast_queries.list_forecasts(db, ctx)}
 
 
-@router.get("/organizations/{org_slug}/forecasts/{forecast_id}")
+@router.get("/organizations/{org_slug}/forecasts/{forecast_id}", response_model=ForecastDetailOut)
 def forecast_get(forecast_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Прогноз с его прогоном и экраном прогноза. Право scenarios.read на станок прогона."""
     forecast = forecast_queries.get_forecast(db, ctx, forecast_id)

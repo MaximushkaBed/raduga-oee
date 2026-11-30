@@ -1,4 +1,4 @@
-# Физическая схема БД `2c7e7aa60242`
+# Физическая схема БД `61c99e28b7bb`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -183,10 +183,17 @@
 | `in_range` | `boolean` | да | — |
 | `reason` | `character varying(64)` | да | — |
 | `evaluated_at` | `timestamp with time zone` | нет | — |
+| `revision` | `integer` | нет | 1 |
+| `actual_shift_id` | `character varying(36)` | да | — |
+| `actual_revision` | `bigint` | да | — |
 
+- `ck_forecast_evaluation_fact` — `CHECK ((((actual_shift_id IS NULL) = (actual_revision IS NULL)) AND (actual_revision >= 0)))`
+- `ck_forecast_evaluation_revision` — `CHECK ((revision > 0))`
+- `fk_forecast_evaluation_shift` — `FOREIGN KEY (actual_shift_id) REFERENCES shifts(id)`
 - `forecast_evaluations_forecast_id_fkey` — `FOREIGN KEY (forecast_id) REFERENCES forecasts(id)`
 - `forecast_evaluations_pkey` — `PRIMARY KEY (id)`
-- `forecast_evaluations_forecast_id_key` — `UNIQUE (forecast_id)`
+- `uq_forecast_evaluation_fact` — `UNIQUE (forecast_id, actual_shift_id, actual_revision)`
+- `uq_forecast_evaluation_revision` — `UNIQUE (forecast_id, revision)`
 
 ## forecasts
 

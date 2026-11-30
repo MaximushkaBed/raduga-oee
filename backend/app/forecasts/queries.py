@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -19,11 +19,11 @@ from app.forecasts import baseline, forecasting
 from app.simulation.runs import get_run, run_dict, run_machine
 
 
-def _evaluation_dict(ev: ForecastEvaluation | None) -> dict | None:
-    """Проверка прогноза по факту: evaluated (с ошибкой в штуках) или deferred (факт неполон); None — ещё рано."""
-    if ev is None:
-        return None
+def _evaluation_dict(ev: ForecastEvaluation) -> dict:
+    """Возвращает результат одной проверки с версией принятого факта."""
     return {
+        "revision": ev.revision,
+        "actual_revision": ev.actual_revision,
         "status": ev.status,
         "actual_good": ev.actual_good,
         "abs_error": ev.abs_error,
@@ -35,17 +35,30 @@ def _evaluation_dict(ev: ForecastEvaluation | None) -> dict | None:
 
 def _issued_forecasts(db: Session, run: SimulationRun) -> list[dict]:
     """Один запрос на прогон со всеми оценками. До проверки ссылка на целевую смену остаётся пустой."""
-    target_shift_id = forecasting.target_shift_id_at(run.source_id, ForecastEvaluation.evaluated_at)
+    target_shift_id = func.coalesce(
+        ForecastEvaluation.actual_shift_id,
+        forecasting.target_shift_id_at(run.source_id, ForecastEvaluation.evaluated_at),
+    )
     rows = db.execute(
         select(Forecast, ForecastEvaluation, target_shift_id)
+        .select_from(Forecast)
         .outerjoin(ForecastEvaluation, ForecastEvaluation.forecast_id == Forecast.id)
         .where(Forecast.run_id == run.id)
-        .order_by(Forecast.target_start)
+        .order_by(Forecast.target_start, ForecastEvaluation.revision)
     )
-    return [_forecast_dict(forecast, evaluation, shift_id) for forecast, evaluation, shift_id in rows]
+    issued = {}
+    for forecast, evaluation, shift_id in rows:
+        if forecast.id not in issued:
+            issued[forecast.id] = _forecast_dict(forecast)
+        item = issued[forecast.id]
+        if evaluation is not None:
+            item["target_shift_id"] = shift_id
+            item["evaluation"] = _evaluation_dict(evaluation)
+            item["evaluation_history"].append(item["evaluation"])
+    return list(issued.values())
 
 
-def _forecast_dict(f: Forecast, evaluation: ForecastEvaluation | None, target_shift_id: str | None) -> dict:
+def _forecast_dict(f: Forecast) -> dict:
     """Контракт карточки прогноза. Все данные уже прочитаны в одном снимке."""
     return {
         "id": f.id,
@@ -57,14 +70,15 @@ def _forecast_dict(f: Forecast, evaluation: ForecastEvaluation | None, target_sh
         "target_end": iso(f.target_end),
         "target_good": f.target_good,
         # ссылка на результат целевой смены — только после её проверки, чтобы не подталкивать к будущему
-        "target_shift_id": target_shift_id,
+        "target_shift_id": None,
         "model_version": f.model_version,
         "predicted_good": f.predicted_good,
         "range_low": f.range_low,
         "range_high": f.range_high,
         "n_observations": f.n_observations,
         "basis": f.basis,
-        "evaluation": _evaluation_dict(evaluation),
+        "evaluation": None,
+        "evaluation_history": [],
     }
 
 

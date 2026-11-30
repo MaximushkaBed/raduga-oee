@@ -19,15 +19,17 @@ Commit делает вызывающий: выпуск и проверка ид�
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
-from sqlalchemy import SQLColumnExpression, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import SQLColumnExpression, func, or_, select
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.selectable import ScalarSelect
 
 from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.shifts import Cycle, Shift
 from app.forecasts.baseline import MODEL_VERSION, ShiftPlan, predict
+from app.observability import log_event
 from app.shifts import metrics
 from app.shifts.queries import shift_input
 
@@ -90,43 +92,65 @@ def target_shift_id_at(source_id: str, at: datetime | SQLColumnExpression[dateti
     )
 
 
-def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> None:
-    """Проверка выпущенных прогнозов прогона run_id, чья целевая смена уже закончилась к моменту at.
-
-    Факт — смена источника source_id с тем же внешним идентификатором, чьё окно пересекается с плановым
-    окном прогноза и которая закрыта к at. Ошибка — абсолютная, в штуках (процентная не используется: возможен нулевой выпуск).
-    Сам прогноз не меняется; результат — отдельная запись ForecastEvaluation. Без commit.
-    """
-    pending = db.execute(
-        select(Forecast, Shift)
-        .join(Shift, Shift.id == target_shift_id_at(source_id, at))
-        .outerjoin(ForecastEvaluation, ForecastEvaluation.forecast_id == Forecast.id)
-        .where(Forecast.run_id == run_id, ForecastEvaluation.id.is_(None), Forecast.target_end <= at)
+def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> int:
+    """Добавить проверку при изменении целевого факта. Вызывающая транзакция держит блокировку прогона."""
+    previous = aliased(ForecastEvaluation)
+    latest = (
+        select(ForecastEvaluation.id)
+        .where(ForecastEvaluation.forecast_id == Forecast.id)
+        .order_by(ForecastEvaluation.revision.desc())
+        .limit(1)
+        .correlate(Forecast)
+        .scalar_subquery()
+    )
+    target = target_shift_id_at(source_id, func.coalesce(previous.evaluated_at, at))
+    rows = db.execute(
+        select(Forecast, Shift, previous)
+        .select_from(Forecast)
+        .outerjoin(previous, previous.id == latest)
+        .join(Shift, Shift.id == func.coalesce(previous.actual_shift_id, target))
+        .where(
+            Forecast.run_id == run_id,
+            Forecast.target_end <= at,
+            Shift.source_id == source_id,
+            Shift.end <= at,
+            or_(previous.id.is_(None), previous.actual_revision.is_distinct_from(Shift.telemetry_revision)),
+        )
     ).all()
-    for fc, sh in pending:
-        calc = metrics.compute(shift_input(db, sh, with_cycles=False))
-        if calc["complete"]:
-            db.add(
-                ForecastEvaluation(
-                    forecast_id=fc.id,
-                    status="evaluated",
-                    actual_good=calc["good"],
-                    abs_error=abs(calc["good"] - fc.predicted_good),
-                    in_range=fc.range_low <= calc["good"] <= fc.range_high,
-                    evaluated_at=at,
-                )
-            )
-        else:
-            # неполный факт не оценивается как полный: проверка откладывается, ошибка не выдумывается
-            db.add(
-                ForecastEvaluation(
-                    forecast_id=fc.id,
-                    status="deferred",
-                    reason=",".join(calc["incomplete_reasons"]) or "incomplete",
-                    evaluated_at=at,
-                )
-            )
+    added = []
+    for forecast, shift, last in rows:
+        calc = metrics.compute(shift_input(db, shift, with_cycles=False))
+        good = calc["good"] if calc["complete"] else None
+        reason = None if calc["complete"] else ",".join(calc["incomplete_reasons"]) or "incomplete"
+        # У оценки до миграции ревизия факта неизвестна. Дублировать неизменившийся результат
+        # и приписывать ему сегодняшнюю ревизию нельзя.
+        if last and last.actual_revision is None and (last.actual_good, last.reason) == (good, reason):
+            continue
+        evaluation = ForecastEvaluation(
+            forecast_id=forecast.id,
+            revision=last.revision + 1 if last else 1,
+            actual_shift_id=shift.id,
+            actual_revision=shift.telemetry_revision,
+            evaluated_at=at,
+            status="evaluated" if calc["complete"] else "deferred",
+            reason=reason,
+            actual_good=good,
+            abs_error=abs(good - forecast.predicted_good) if good is not None else None,
+            in_range=forecast.range_low <= good <= forecast.range_high if good is not None else None,
+        )
+        db.add(evaluation)
+        added.append(evaluation)
     db.flush()
+    for ev in added:
+        log_event(
+            logging.getLogger(__name__),
+            logging.INFO,
+            "forecast.evaluation_prepared",
+            forecast_id=ev.forecast_id,
+            revision=ev.revision,
+            status=ev.status,
+        )
+    return len(added)
 
 
 def _issued(db: Session, run_id: str, plan: ShiftPlan) -> Forecast | None:

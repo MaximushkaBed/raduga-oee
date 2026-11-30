@@ -365,30 +365,38 @@ def advance(db: Session, run: SimulationRun, target: datetime) -> int:
         end_idx += 1
     batch = evs[run.cursor : end_idx]
     if run.kind == "scenario":
-        # Пачка режется на границах закрытия смен: прогноз выпускается и проверяется в свой момент,
+        # Пачка режется при закрытии смены и публикации качества: прогноз проверяется в свой момент,
         # видя только то, что уже принято к этой отсечке (ADR-0011). Прогнозу передаются явные
         # отсечка и план следующей смены; о сценарии и генераторе он не знает.
         chunk_start = 0
         closing_at = None
+        quality_at = None
         for i, e in enumerate(batch):
             if e.type == "shift_end":
                 closing_at = e.available_at
+            elif e.type == "quality":
+                quality_at = e.available_at
             # Резать можно только после последнего события данного момента, иначе сводка ОТК,
             # опубликованная в тот же момент, что и shift_end, не попала бы в закрытую смену.
             last_at_time = i + 1 == len(batch) or batch[i + 1].available_at > e.available_at
-            if last_at_time and closing_at == e.available_at:
+            if last_at_time and e.available_at in (closing_at, quality_at):
                 _ingest(db, run, batch[chunk_start : i + 1])
-                run.virtual_now = max(run.virtual_now, e.available_at)  # часы на момент закрытия смены, не дальше
-                forecasting.on_shift_closed(
-                    db,
-                    run.organization_id,
-                    run.id,
-                    run.source_id,
-                    cutoff=e.available_at,
-                    next_plan=next_shift_plan(db, run, e.available_at),
-                )
+                run.virtual_now = max(run.virtual_now, e.available_at)  # факты следующего момента пока скрыты
+                if closing_at == e.available_at:
+                    forecasting.on_shift_closed(
+                        db,
+                        run.organization_id,
+                        run.id,
+                        run.source_id,
+                        cutoff=e.available_at,
+                        next_plan=next_shift_plan(db, run, e.available_at),
+                    )
+                else:
+                    # Сводка может прийти между закрытиями. Она уточняет факт прошлой смены;
+                    # выпускать новый прогноз в этот момент оснований нет.
+                    forecasting.evaluate_due(db, run.id, run.source_id, e.available_at)
                 chunk_start = i + 1
-                closing_at = None
+                closing_at = quality_at = None
         _ingest(db, run, batch[chunk_start:])
     else:
         _ingest(db, run, batch)

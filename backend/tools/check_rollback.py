@@ -129,6 +129,49 @@ def check_assessment_queue_rollback(cfg, conn):
     )
 
 
+def check_forecast_evaluation_rollback(cfg, conn, run_id):
+    """Прежняя отсрочка переживает обновление и откат, новая версия защищена от потери."""
+    previous = "2c7e7aa60242"
+    command.downgrade(cfg, previous)
+    conn.execute(
+        """INSERT INTO forecasts
+        (id,organization_id,run_id,issued_at,cutoff,target_shift,target_start,target_end,target_good,
+         model_version,predicted_good,range_low,range_high,n_observations,basis,created_at)
+        SELECT 'forecast-drill',organization_id,id,now(),now(),'D04',now(),now()+interval '1 hour',100,
+               'fixture',90,85,95,3,'{}',now() FROM simulation_runs WHERE id=%s""",
+        (run_id,),
+    )
+    conn.execute("""INSERT INTO forecast_evaluations(id,forecast_id,status,reason,evaluated_at)
+                    VALUES ('eval-drill','forecast-drill','deferred','quality_missing',now())""")
+    legacy = "SELECT to_jsonb(e) FROM forecast_evaluations e WHERE id='eval-drill'"
+    original = conn.execute(legacy).fetchone()[0]
+    command.upgrade(cfg, "head")
+    assert conn.execute(legacy).fetchone()[0] == {
+        **original,
+        "revision": 1,
+        "actual_shift_id": None,
+        "actual_revision": None,
+    }
+    command.downgrade(cfg, previous)
+    assert conn.execute(legacy).fetchone()[0] == original
+    command.upgrade(cfg, "head")
+    head = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+    conn.execute("""INSERT INTO forecast_evaluations
+        (id,forecast_id,revision,actual_shift_id,actual_revision,status,actual_good,abs_error,in_range,evaluated_at)
+        SELECT 'eval-drill-2','forecast-drill',2,id,telemetry_revision,'evaluated',95,5,true,now()
+        FROM shifts WHERE external_id='S01' ORDER BY id LIMIT 1""")
+    try:
+        command.downgrade(cfg, previous)
+    except RuntimeError as exc:
+        assert "версии оценок" in str(exc)
+    else:
+        raise AssertionError("Откат удалил версию оценки")
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == head
+    assert conn.execute("SELECT count(*) FROM forecast_evaluations WHERE forecast_id='forecast-drill'").fetchone() == (
+        2,
+    )
+
+
 def main():
     """Пройти ошибочное обновление, восстановление связи, откат и повторный выпуск."""
     dsn = os.environ["RADUGA_AUDIT_DATABASE_URL"]
@@ -216,6 +259,7 @@ def main():
         assert conn.execute("SELECT to_jsonb(r) FROM simulation_runs r WHERE id=%s", (run_id,)).fetchone() == (
             {**old_run, "consecutive_tick_failures": 0},
         )
+        check_forecast_evaluation_rollback(cfg, conn, run_id)
         print("Сохранены исходные байты 14 файлов, 8 081 цикл и решение после обновления.")
 
 

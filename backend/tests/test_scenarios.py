@@ -11,9 +11,11 @@ from sqlalchemy import select
 
 from app.core.config import CONTRACTS_DIR
 from app.db import session as dbmod
+from app.db.models.forecasts import ForecastEvaluation
 from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.models.sources import RawRecord
+from app.forecasts.reconcile import reconcile_legacy
 from app.llm.port import ModelError
 from app.simulation import emulator, generator
 
@@ -566,3 +568,59 @@ def test_forecast_list_query_count_is_independent_of_forecasts_in_run(as_user):
     assert len(first) == 1 and len(later) == 3
     assert later[0]["evaluation"] and later[0]["target_shift_id"] and later[-1]["evaluation"] is None
     assert later_count == initial_count
+
+
+@pytest.mark.parametrize("single_step", [False, True])
+def test_late_quality_revises_forecast_evaluation(as_user, monkeypatch, single_step):
+    from dataclasses import replace
+
+    client = as_user("sergey")
+    run = _publish_and_run(client, _draft(client, days=5), seed=11)
+    with dbmod.session_factory()() as db:
+        schedule = emulator.events_for(db, db.get(SimulationRun, run["id"]))
+    quality = next(e for e in schedule if e.type == "quality" and e.row["shift_id"] == "D04")
+    closed = quality.available_at
+    delivered = closed + timedelta(minutes=5)
+    events = sorted(
+        (replace(e, available_at=delivered) if e is quality else e for e in schedule), key=lambda e: e.available_at
+    )
+    monkeypatch.setattr(emulator, "events_for", lambda db, run: events)
+    url = f"{ORG}/runs/{run['id']}/forecast-view"
+    if single_step:
+        _advance(run["id"], delivered)
+        issued = next(f for f in client.get(url).json()["forecasts"] if f["target_shift"] == "D04")
+        assert [e["status"] for e in issued["evaluation_history"]] == ["deferred", "evaluated"]
+        assert [e["revision"] for e in issued["evaluation_history"]] == [1, 2]
+        # База после обновления: осталась прежняя отсрочка, сводка уже была доставлена.
+        with dbmod.session_factory().begin() as db:
+            first, second = db.scalars(
+                select(ForecastEvaluation)
+                .where(ForecastEvaluation.forecast_id == issued["id"])
+                .order_by(ForecastEvaluation.revision)
+            ).all()
+            first.actual_revision = first.actual_shift_id = None
+            db.delete(second)
+        assert reconcile_legacy() == 1
+        assert reconcile_legacy() == 0
+        repaired = next(f for f in client.get(url).json()["forecasts"] if f["id"] == issued["id"])
+        assert repaired["evaluation_history"][0]["actual_revision"] is None
+        assert repaired["evaluation"] == issued["evaluation"]
+        return
+    _advance(run["id"], closed)
+    initial = next(f for f in client.get(url).json()["forecasts"] if f["target_shift"] == "D04")
+    deferred = initial["evaluation"]
+    assert deferred["status"] == "deferred" and "quality_missing" in deferred["reason"]
+    assert deferred["abs_error"] is None
+    _advance(run["id"], delivered)
+    view = client.get(url).json()
+    actual = next(f for f in view["forecasts"] if f["id"] == initial["id"])
+    assert actual["evaluation"]["status"] == "evaluated"
+    assert actual["evaluation"]["actual_good"] == int(quality.row["produced"]) - int(quality.row["rejected"])
+    assert actual["evaluation"]["abs_error"] == abs(actual["predicted_good"] - actual["evaluation"]["actual_good"])
+    assert actual["evaluation_history"] == [deferred, actual["evaluation"]]
+    assert view["summary"]["evaluated"] == 1 and view["summary"]["deferred"] == 0
+    for key in ("cutoff", "issued_at", "basis", "predicted_good", "range_low", "range_high"):
+        assert actual[key] == initial[key]
+    _advance(run["id"])
+    detail = client.get(f"{ORG}/forecasts/{actual['id']}").json()["forecast"]
+    assert detail["evaluation_history"] == actual["evaluation_history"]

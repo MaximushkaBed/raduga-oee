@@ -6,7 +6,9 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
+    CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
@@ -53,8 +55,21 @@ class ForecastEvaluation(Base):
     """Проверка прогноза по факту целевой смены; хранится отдельно, чтобы сам прогноз не менялся."""
 
     __tablename__ = "forecast_evaluations"
+    __table_args__ = (
+        UniqueConstraint("forecast_id", "revision", name="uq_forecast_evaluation_revision"),
+        UniqueConstraint("forecast_id", "actual_shift_id", "actual_revision", name="uq_forecast_evaluation_fact"),
+        CheckConstraint("revision > 0", name="ck_forecast_evaluation_revision"),
+        CheckConstraint(
+            "(actual_shift_id IS NULL) = (actual_revision IS NULL) AND actual_revision >= 0",
+            name="ck_forecast_evaluation_fact",
+        ),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    forecast_id: Mapped[str] = mapped_column(ForeignKey("forecasts.id"), unique=True)
+    forecast_id: Mapped[str] = mapped_column(ForeignKey("forecasts.id"))
+    revision: Mapped[int] = mapped_column(Integer, server_default="1")
+    # У оценок прежнего релиза версия фактической смены не была записана.
+    actual_shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", name="fk_forecast_evaluation_shift"))
+    actual_revision: Mapped[int | None] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(String(16))  # evaluated / deferred
     actual_good: Mapped[int | None] = mapped_column(Integer)  # None, если факт неполон (deferred)
     abs_error: Mapped[int | None] = mapped_column(Integer)  # |факт − прогноз|, штуки
