@@ -2,7 +2,7 @@
  * Строки таблицы сравнения двух смен (экраны 02 и 16). Все числа — с сервера
  * (`GET /shifts/{id}/analysis`), здесь только форматирование; неизвестное — «—», не 0.
  */
-import { date, int, minutes, pct } from '../../shared/format'
+import { date, fulfillmentPercent, int, minutes, pct } from '../../shared/format'
 import type { Analysis } from '../../shared/types'
 
 /** Строки таблицы сравнения: подпись и форматирование значения одной смены. */
@@ -21,7 +21,7 @@ export const COMPARE_ROWS: [string, (a: Analysis) => string][] = [
   ['Произведено, шт', (a) => int(a.metrics.produced)],
   ['Брак, шт', (a) => int(a.metrics.rejected)],
   ['Годные / задание', (a) => `${int(a.metrics.good)} / ${int(a.metrics.target_good)}`],
-  ['Выполнение задания', (a) => pct(a.metrics.fulfillment, 1)],
+  ['Выполнение задания', (a) => fulfillmentPercent(a.metrics.fulfillment)],
   ['Доступность A', (a) => pct(a.metrics.availability, 1)],
   ['Производительность P', (a) => pct(a.metrics.performance, 1)],
   ['Качество Q', (a) => pct(a.metrics.quality, 1)],

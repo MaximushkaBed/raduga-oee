@@ -39,6 +39,11 @@ export function pct(x: number | null | undefined, digits: 'auto' | 1 = 'auto') {
   return `${pct1.format(v)}%`
 }
 
+/** До достижения задания подпись ограничена 99,9%; остальные значения округляются до ближайшей десятой. */
+export function fulfillmentPercent(value: number | null) {
+  return pct(value !== null && value < 1 ? Math.min(value, 0.999) : value, 1)
+}
+
 /** Секунды → «50 мин» (округление до минуты); `null` → «—». */
 export const minutes = (sec: number | null | undefined) =>
   sec == null ? '—' : `${intFmt.format(Math.round(sec / 60))} мин`

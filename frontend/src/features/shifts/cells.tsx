@@ -5,7 +5,7 @@
  * не выполнено — янтарный, нет итога — штриховка, смена идёт — тёмно-серый. Неизвестное не рисуется как 0.
  */
 import { Link } from 'react-router-dom'
-import { int, pct } from '../../shared/format'
+import { fulfillmentPercent, int } from '../../shared/format'
 import { hasResult, type ShiftTone } from './tone'
 
 const TONE_LABEL: Record<ShiftTone, string> = {
@@ -44,7 +44,7 @@ export function OutputBar({
           <b>{int(good)}</b> <span className="muted">из {int(target)}</span>
         </span>
         <span className={known ? 'output-bar-pct' : 'muted small'}>
-          {known ? fulfillmentText(fulfillment, tone) : tone === 'open' ? 'на текущий момент' : 'по учтённой части'}
+          {known ? fulfillmentPercent(fulfillment) : tone === 'open' ? 'на текущий момент' : 'по учтённой части'}
         </span>
       </div>
       <div className="output-bar-track" aria-hidden="true">
@@ -52,15 +52,6 @@ export function OutputBar({
       </div>
     </div>
   )
-}
-
-/**
- * Доля выполнения с одним знаком. У невыполненной смены округляем вниз: 3 649 из 3 650 — это «99,9%»,
- * а не «100,0%» рядом с плашкой «Не выполнено».
- */
-function fulfillmentText(fulfillment: number | null, tone: ShiftTone): string {
-  if (fulfillment === null || tone !== 'below') return pct(fulfillment, 1)
-  return pct(Math.floor(fulfillment * 1000) / 1000, 1)
 }
 
 /** Остановки смены: всего и сколько ждут мастера (ссылка в очередь этой смены). */

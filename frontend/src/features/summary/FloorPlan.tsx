@@ -14,7 +14,7 @@
 import { useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
-import { minutes, pct } from '../../shared/format'
+import { fulfillmentPercent, minutes, pct } from '../../shared/format'
 import { plural } from '../../shared/plural'
 import { BuildingPlan } from './BuildingPlan'
 import { floorLayout, percent } from './floorLayout'
@@ -153,7 +153,7 @@ function MachineCard({ row: r, to }: { row: SummaryRow; to: string }) {
       <dl className="floor-metrics">
         <div>
           <dt>Выполнение</dt>
-          <dd>{unknown ? 'нет итога' : pct(r.fulfillment, 1)}</dd>
+          <dd>{unknown ? 'нет итога' : fulfillmentPercent(r.fulfillment)}</dd>
         </div>
         <div>
           <dt>OEE</dt>

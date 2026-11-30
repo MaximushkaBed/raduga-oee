@@ -4,7 +4,7 @@
  * интерфейс только форматирует (ADR-0004). Итоговые A/P/Q/OEE и выполнение есть только у полной смены
  * (закрыта, нет NO_SIGNAL, сводка ОТК `whole_shift`), иначе `null` → «—», причины — в `incomplete_reasons`.
  */
-import { int, pct } from '../../shared/format'
+import { fulfillmentPercent, int, pct } from '../../shared/format'
 import type { Metrics } from '../../shared/types'
 import { rejectShareText, shortfallText } from './shiftView'
 
@@ -22,7 +22,7 @@ export function OverviewKpis({
       {/* metrics.fulfillment = good / target_good; target_good — shifts.target_good */}
       <div className="kpi">
         <span className="kpi-label">Выполнение задания</span>
-        <b className="kpi-value">{pct(metrics.fulfillment, 1)}</b>
+        <b className="kpi-value">{fulfillmentPercent(metrics.fulfillment)}</b>
         <span className="kpi-sub">План {int(metrics.target_good)} шт</span>
       </div>
       {/* metrics.good = produced − rejected из quality_summaries (сводка ОТК, не сумма по cycles);

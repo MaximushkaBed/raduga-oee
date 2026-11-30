@@ -12,7 +12,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
-import { int, minutes, pct } from '../shared/format'
+import { fulfillmentPercent, int, minutes, pct } from '../shared/format'
 import { plural } from '../shared/plural'
 import { IconArrow, IconBack } from '../shared/icons'
 import { useAsync } from '../shared/useAsync'
@@ -76,7 +76,7 @@ export function ComparePage() {
 
   const rows: [string, string, string][] = [
     ['Годные изделия', int(orig.good), int(calc.good)],
-    ['Выполнение задания', pct(orig.fulfillment, 1), pct(calc.fulfillment, 1)],
+    ['Выполнение задания', fulfillmentPercent(orig.fulfillment), fulfillmentPercent(calc.fulfillment)],
     ['OEE', pct(orig.oee, 1), pct(calc.oee, 1)],
     ['Остановки', minutes(orig.stop_seconds), minutes(calc.stop_seconds)],
     ['Доля брака', pct(orig.reject_rate), pct(calc.reject_rate)],

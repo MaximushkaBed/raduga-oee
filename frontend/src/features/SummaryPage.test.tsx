@@ -60,6 +60,22 @@ const openCompare = (user: ReturnType<typeof userEvent.setup>) =>
 /** Текст ячейки с обычными пробелами: разделитель тысяч в ru-RU — неразрывный пробел. */
 const cellText = (c: HTMLElement) => (c.textContent ?? '').replace(/\s/g, ' ')
 
+it('S08: на плане и в таблице одинаковые 99,9% при недовыпуске одной детали', async () => {
+  const nearTarget = makeSummaryRow({
+    shift: 'S08',
+    good: 3649,
+    target_good: 3650,
+    fulfillment: 3649 / 3650,
+    shortfall: 1,
+  })
+  renderSummary(undefined, makeSummary({ machines: [nearTarget] }))
+  await loaded()
+  const card = screen.getByRole('link', { name: /TPA-01.*смена S08/s })
+  expect(card).toHaveTextContent('Не хватило 1 шт.')
+  expect(card).toHaveTextContent('99,9%')
+  expect(row(/TPA-01 · S08/)).toHaveTextContent('99,9%')
+})
+
 describe('SummaryPage: итоги дня и станки', () => {
   it('запрос с источником и днём из адреса', async () => {
     const { fetch } = renderSummary('/overview?source=stream-01&date=2026-11-01')
