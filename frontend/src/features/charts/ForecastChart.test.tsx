@@ -2,7 +2,7 @@
  * График «годные по сменам» (экраны 06, 07; ADR-0012): наблюдения, неполные смены, прогнозы с диапазоном,
  * факт после проверки. Главное — неизвестное (`good: null`) не рисуется как 0.
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ForecastChart, ForecastLegend } from './ForecastChart'
 import { makeForecast, makeForecastView, observation, scheduleDays } from '../../test/fixtures'
@@ -33,6 +33,25 @@ const yTicks = (container: HTMLElement) =>
   [...container.querySelectorAll('g > text.tick')].map((t) => Number((t.textContent ?? '').replace(/\s/g, '')))
 
 describe('ForecastChart', () => {
+  it('область смены показывает прогноз и диапазон, стрелки и касание открывают соседние смены', () => {
+    const { container } = renderChart({
+      forecasts: [makeForecast()],
+      observations: [observation('D07', '2026-11-07', null, false)],
+    })
+    const column = (shift: string) => container.querySelector(`rect[data-shift="${shift}"]`)!
+    fireEvent.pointerEnter(column('D08'))
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/Прогноз 1.400 шт/)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/Диапазон 1.300–1.500 шт/)
+    const chart = screen.getByRole('group')
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' })
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Неполные данные · выпуск неизвестен')
+    fireEvent.keyDown(chart, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    fireEvent.pointerDown(column('D21'), { pointerType: 'touch' })
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Факт пока неизвестен')
+    expect(screen.getByRole('tooltip')).not.toHaveTextContent('Прогноз')
+  })
+
   it('без наблюдений и прогнозов: ось расписания, план и подпись, без линий и точек', () => {
     const { container } = renderChart()
     expect(screen.getByRole('img', { name: 'Годные изделия по сменам: наблюдения и прогноз' })).toBeInTheDocument()

@@ -5,7 +5,8 @@
  * и равный шаг читается проще. Будущие дни показаны только подписями оси — значений там нет:
  * на виртуальный момент прогона эти смены ещё не наступили.
  */
-import { int } from '../../shared/format'
+import { useId, useState } from 'react'
+import { date, int } from '../../shared/format'
 import type { ForecastInfo, ForecastView } from '../../shared/types'
 
 const W = 860
@@ -51,6 +52,8 @@ export function ForecastChart({
   target: number
   highlight?: string | null
 }) {
+  const [selectedShift, select] = useState<string | null>(null)
+  const hintId = useId()
   const pad = { l: 56, r: 16, t: 30, b: 34 }
   // код смены → позиция на оси X
   const idx = new Map(days.map((d, i) => [d.shift, i]))
@@ -88,77 +91,157 @@ export function ForecastChart({
           .join(' ')
       : ''
 
+  const selectedIndex = days.findIndex((day) => day.shift === selectedShift)
+  const day = days[selectedIndex]
+  const observation = day && view.observations.find((o) => o.shift === day.shift)
+  const forecast = day && fs.find((f) => f.target_shift === day.shift)
+  const fact = forecast?.evaluation?.status === 'evaluated' ? forecast.evaluation.actual_good : null
+
   return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      className="fchart"
-      role="img"
-      aria-label="Годные изделия по сменам: наблюдения и прогноз"
+    <div
+      className="forecast-inspector"
+      role="group"
+      tabIndex={days.length ? 0 : undefined}
+      aria-label="Значения по сменам. Переключайте смены стрелками вправо и влево."
+      aria-describedby={day ? hintId : undefined}
+      onFocus={() => select((current) => current ?? days[nowIdx ?? 0]?.shift ?? null)}
+      onBlur={() => select(null)}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'touch') select(null)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          select(null)
+          return
+        }
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+        e.preventDefault()
+        const next = selectedIndex + (e.key === 'ArrowRight' ? 1 : -1)
+        select(days[Math.max(0, Math.min(days.length - 1, next))]?.shift ?? null)
+      }}
     >
-      {ticks.map((v) => (
-        <g key={v}>
-          <line x1={pad.l} x2={W - pad.r} y1={sy(v)} y2={sy(v)} className="grid" />
-          <text x={pad.l - 8} y={sy(v) + 4} textAnchor="end" className="tick">
-            {int(v)}
-          </text>
-        </g>
-      ))}
-      <line x1={pad.l} x2={W - pad.r} y1={sy(target)} y2={sy(target)} className="plan" />
-      <text x={W - pad.r - 4} y={sy(target) - 6} textAnchor="end" className="tick">
-        План {int(target)}
-      </text>
-      {fs.length > 1 && <polygon points={band} className="band" />}
-      {/* из одной точки многоугольник не построить — единственный прогноз показан узкой полосой */}
-      {fs.length === 1 && (
-        <rect
-          x={sx(idx.get(fs[0].target_shift) ?? 0) - 8}
-          y={sy(fs[0].range_high)}
-          width={16}
-          height={sy(fs[0].range_low) - sy(fs[0].range_high)}
-          rx={4}
-          className="band"
-        />
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="fchart"
+        role="img"
+        aria-label="Годные изделия по сменам: наблюдения и прогноз"
+      >
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={pad.l} x2={W - pad.r} y1={sy(v)} y2={sy(v)} className="grid" />
+            <text x={pad.l - 8} y={sy(v) + 4} textAnchor="end" className="tick">
+              {int(v)}
+            </text>
+          </g>
+        ))}
+        <line x1={pad.l} x2={W - pad.r} y1={sy(target)} y2={sy(target)} className="plan" />
+        <text x={W - pad.r - 4} y={sy(target) - 6} textAnchor="end" className="tick">
+          План {int(target)}
+        </text>
+        {fs.length > 1 && <polygon points={band} className="band" />}
+        {/* из одной точки многоугольник не построить — единственный прогноз показан узкой полосой */}
+        {fs.length === 1 && (
+          <rect
+            x={sx(idx.get(fs[0].target_shift) ?? 0) - 8}
+            y={sy(fs[0].range_high)}
+            width={16}
+            height={sy(fs[0].range_low) - sy(fs[0].range_high)}
+            rx={4}
+            className="band"
+          />
+        )}
+        {nowIdx !== null && (
+          <g>
+            <line x1={sx(nowIdx)} x2={sx(nowIdx)} y1={pad.t - 6} y2={H - pad.b} className="now" />
+            <rect x={sx(nowIdx) - 34} y={4} width={68} height={20} rx={10} className="now-pill" />
+            <text x={sx(nowIdx)} y={18} textAnchor="middle" className="now-text">
+              Сейчас
+            </text>
+          </g>
+        )}
+        {complete.length > 1 && <polyline points={linePts} className="obs" />}
+        {view.observations.map((o) =>
+          o.good == null ? null : (
+            <circle
+              key={o.shift}
+              cx={sx(idx.get(o.shift) ?? 0)}
+              cy={sy(o.good)}
+              r={o.complete ? 3 : 4}
+              className={o.complete ? 'obs-dot' : 'obs-partial'}
+            >
+              <title>{`${o.shift}: ${int(o.good)} годных${o.complete ? '' : ' (только наблюдаемая часть — неполные данные)'}`}</title>
+            </circle>
+          ),
+        )}
+        {fs.map((f) => (
+          <ForecastMark
+            key={f.id}
+            forecast={f}
+            x={sx(idx.get(f.target_shift) ?? 0)}
+            scaleY={sy}
+            highlighted={highlight === f.id}
+          />
+        ))}
+        {days.map((d, i) =>
+          i % step === 0 || i === days.length - 1 ? (
+            <text key={d.shift} x={sx(i)} y={H - 10} textAnchor="middle" className="tick">
+              {shortDate(d.date)}
+            </text>
+          ) : null,
+        )}
+        {day && (
+          <line x1={sx(selectedIndex)} x2={sx(selectedIndex)} y1={pad.t} y2={H - pad.b} className="forecast-cursor" />
+        )}
+        {days.map((d, i) => {
+          const left = i === 0 ? pad.l : (sx(i - 1) + sx(i)) / 2
+          const right = i === days.length - 1 ? W - pad.r : (sx(i + 1) + sx(i)) / 2
+          return (
+            <rect
+              key={d.shift}
+              data-shift={d.shift}
+              x={left}
+              width={right - left}
+              y={pad.t}
+              height={H - pad.b - pad.t}
+              fill="transparent"
+              onPointerEnter={() => select(d.shift)}
+              onPointerDown={() => select(d.shift)}
+            />
+          )
+        })}
+      </svg>
+      {day && (
+        <div
+          id={hintId}
+          role="tooltip"
+          className="forecast-tooltip"
+          style={{ left: `clamp(0px, calc(${(100 * sx(selectedIndex)) / W}% - 7rem), max(0px, 100% - 14rem))` }}
+        >
+          <strong>
+            {day.shift} · {date(day.date)}
+          </strong>
+          <span>План {int(forecast?.target_good ?? observation?.target_good ?? target)} шт</span>
+          {forecast && (
+            <>
+              <span>Прогноз {int(forecast.predicted_good)} шт</span>
+              <span>
+                Диапазон {int(forecast.range_low)}–{int(forecast.range_high)} шт
+              </span>
+            </>
+          )}
+          {fact != null ? (
+            <span>Факт {int(fact)} шт</span>
+          ) : observation ? (
+            <span>
+              {observation.complete ? 'Выпуск' : 'Неполные данные'} ·{' '}
+              {observation.good == null ? 'выпуск неизвестен' : `${int(observation.good)} шт`}
+            </span>
+          ) : (
+            <span>Факт пока неизвестен</span>
+          )}
+        </div>
       )}
-      {nowIdx !== null && (
-        <g>
-          <line x1={sx(nowIdx)} x2={sx(nowIdx)} y1={pad.t - 6} y2={H - pad.b} className="now" />
-          <rect x={sx(nowIdx) - 34} y={4} width={68} height={20} rx={10} className="now-pill" />
-          <text x={sx(nowIdx)} y={18} textAnchor="middle" className="now-text">
-            Сейчас
-          </text>
-        </g>
-      )}
-      {complete.length > 1 && <polyline points={linePts} className="obs" />}
-      {view.observations.map((o) =>
-        o.good == null ? null : (
-          <circle
-            key={o.shift}
-            cx={sx(idx.get(o.shift) ?? 0)}
-            cy={sy(o.good)}
-            r={o.complete ? 3 : 4}
-            className={o.complete ? 'obs-dot' : 'obs-partial'}
-          >
-            <title>{`${o.shift}: ${int(o.good)} годных${o.complete ? '' : ' (только наблюдаемая часть — неполные данные)'}`}</title>
-          </circle>
-        ),
-      )}
-      {fs.map((f) => (
-        <ForecastMark
-          key={f.id}
-          forecast={f}
-          x={sx(idx.get(f.target_shift) ?? 0)}
-          scaleY={sy}
-          highlighted={highlight === f.id}
-        />
-      ))}
-      {days.map((d, i) =>
-        i % step === 0 || i === days.length - 1 ? (
-          <text key={d.shift} x={sx(i)} y={H - 10} textAnchor="middle" className="tick">
-            {shortDate(d.date)}
-          </text>
-        ) : null,
-      )}
-    </svg>
+    </div>
   )
 }
 

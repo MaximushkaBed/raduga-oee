@@ -106,3 +106,25 @@
   border-radius: 50%;
   border: 2px dashed var(--mint);
 }
+
+.forecast-inspector {
+  position: relative;
+}
+.forecast-cursor {
+  stroke: var(--dark-muted);
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+.forecast-tooltip {
+  position: absolute;
+  top: 0;
+  width: min(14rem, 100%);
+  box-sizing: border-box;
+  display: grid;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 6px;
+  pointer-events: none;
+  font-size: 0.8125rem;
+}
