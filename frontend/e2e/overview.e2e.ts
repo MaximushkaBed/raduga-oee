@@ -174,6 +174,7 @@ test('руководитель скачивает сменный итог и м�
   const api = await loginAs('anna')
   const shift = await api.shiftId('S10')
   await page.goto(`/shifts/${shift}?source=${SOURCE}`)
+  await expect(page.getByText('OEE за наблюдаемое время — 78,8% за 350 мин.')).toBeVisible()
   const button = page.getByRole('button', { name: 'Скачать XLSX' })
   await page.route(
     '**/accounting.xlsx',

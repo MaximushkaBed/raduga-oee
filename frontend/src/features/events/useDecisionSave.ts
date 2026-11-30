@@ -16,7 +16,13 @@ import {
  * `Idempotency-Key` переиспользуется при повторе того же решения после сетевой ошибки (двух ревизий
  * не будет); новая причина или комментарий — новый ключ. После успеха или 409 ключ сбрасывается.
  */
-export function useDecisionSave(url: string, version: number, onSaved: () => Promise<void>) {
+export function useDecisionSave(
+  url: string,
+  version: number,
+  evidenceHash: string | undefined,
+  onSaved: () => Promise<void>,
+) {
+  const [reviewedHash, setReviewedHash] = useState(evidenceHash)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<DecisionFailure | null>(null)
   const idem = useRef<{ key: string; signature: string } | null>(null)
@@ -28,7 +34,7 @@ export function useDecisionSave(url: string, version: number, onSaved: () => Pro
   async function save(choice: string, comment: string, onDone: (result: DecisionResult) => void) {
     setSaving(true)
     setError(null)
-    const body = buildDecisionRequest(choice, comment, version)
+    const body = buildDecisionRequest(choice, comment, version, reviewedHash)
     const signature = decisionSignature(body)
     if (idem.current?.signature !== signature) idem.current = { key: crypto.randomUUID(), signature }
     try {
@@ -45,5 +51,10 @@ export function useDecisionSave(url: string, version: number, onSaved: () => Pro
     }
   }
 
-  return { saving, error, save }
+  function acceptEvidence() {
+    setReviewedHash(evidenceHash)
+    setError(null)
+  }
+
+  return { saving, error, save, acceptEvidence, evidenceChanged: reviewedHash !== evidenceHash }
 }

@@ -102,6 +102,38 @@ def test_s10_incomplete_has_no_full_metrics():
     assert c["good"] == 2757
 
 
+def test_observed_period_requires_matching_time_and_quality():
+    from dataclasses import replace
+
+    t = datetime(2026, 11, 1, tzinfo=UTC)
+    run_end = t + timedelta(minutes=1)
+    end = t + timedelta(minutes=2)
+    run = metrics.StateIn("r", t, run_end, "RUN")
+    gap = metrics.StateIn("g", run_end, end, "NO_SIGNAL")
+    cycle = metrics.CycleIn(1, run_end, 60, 2)
+    counts = metrics.QualityIn("observed_cycles_only", 2, 1)
+    shift = metrics.ShiftIn(t, end, 120, 60, 2, 3, [run, gap], [], counts, [cycle])
+
+    def observed(**changes):
+        candidate = replace(shift, **changes)
+        return metrics.observed_period(candidate, metrics.compute(candidate))
+
+    assert observed() == metrics.ObservedOee(0.5, 60)
+    assert observed(quality=replace(counts, rejected=2)) == metrics.ObservedOee(0, 60)
+    assert observed(as_of=run_end) is None
+    assert observed(quality=None).reason == "quality_missing"
+    assert observed(quality=replace(counts, scope="whole_shift")).reason == "quality_scope"
+    assert observed(quality=replace(counts, produced=3)).reason == "quality_mismatch"
+    assert observed(states=[gap]).reason == "state_coverage"
+    assert observed(states=[replace(gap, start=t)]).reason == "state_coverage"
+    assert observed(planned_seconds=90).reason == "state_coverage"
+    assert observed(cycles_loaded=False).reason == "cycle_coverage"
+    assert observed(cycles=[replace(cycle, end=end)]).reason == "cycle_coverage"
+    assert observed(cycles=[replace(cycle, duration_s=30)]).reason == "cycle_coverage"
+    assert observed(cycles=[replace(cycle, produced=1)] * 2).reason == "cycle_coverage"
+    assert observed(cycles=[replace(cycle, duration_s=1e300)]).reason == "cycle_coverage"
+
+
 def test_tpa02_ideal_time_per_unit():
     s, sh = _shift("S02")
     c = metrics.compute(shift_input(s, sh))

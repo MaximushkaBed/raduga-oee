@@ -25,6 +25,7 @@ export function DecisionForm({
   onSave,
   onRefresh,
   onCancel,
+  onReviewEvidence,
 }: {
   current: Decision | null
   suggested: string | null
@@ -38,6 +39,7 @@ export function DecisionForm({
   onSave: () => void
   /** «Обновить данные» после 409: перечитать событие с новой версией */
   onRefresh: () => void
+  onReviewEvidence?: () => void
   onCancel: () => void
 }) {
   const radios = useRef<HTMLDivElement>(null)
@@ -65,7 +67,15 @@ export function DecisionForm({
           placeholder="Например, где обнаружили неисправность и как восстановили работу"
         />
       </label>
-      {error && (
+      {onReviewEvidence && (
+        <div className="alert alert-info" role="alert">
+          Свидетельства обновились во время разбора. Прочитайте записи в разделе «Доказательства».
+          <button type="button" className="btn btn-ghost" onClick={onReviewEvidence}>
+            Проверил обновлённые записи
+          </button>
+        </div>
+      )}
+      {error && !onReviewEvidence && (
         <div className="alert alert-error" role="alert">
           {error.msg}
           {error.conflict && (
@@ -78,7 +88,12 @@ export function DecisionForm({
       <div className="actions">
         {!differs && suggested && !current ? (
           <>
-            <button type="button" className="btn btn-primary" onClick={onSave} disabled={saving || !choice}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onSave}
+              disabled={saving || !choice || !!onReviewEvidence}
+            >
               {saving ? 'Сохранение…' : 'Подтвердить'}
             </button>
             <button
@@ -90,7 +105,12 @@ export function DecisionForm({
             </button>
           </>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={onSave} disabled={saving || !choice}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onSave}
+            disabled={saving || !choice || !!onReviewEvidence}
+          >
             {saving ? 'Сохранение…' : 'Сохранить решение'}
           </button>
         )}

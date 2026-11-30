@@ -25,6 +25,7 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 EVENT_FIELDS = {
     "repair.transition": {"event_id", "revision", "version"},
     "http.request": {"method", "route", "status", "duration_ms"},
+    "db.readiness_failed": {"error_code"},
     "db.integrity_conflict": {"error_type"},
     "forecast.evaluation_prepared": {"forecast_id", "revision", "status"},
     "forecast.reconcile_failed": set(),
@@ -33,6 +34,7 @@ EVENT_FIELDS = {
     "tour.step_completed": {"session_id", "step", "tour"},
     "tour.purged": {"session_id"},
     "investigation.similar_stops": {"event_id", "count"},
+    "decision.evidence_changed": {"event_id", "revision"},
     "decision.confirmed": {"event_id", "revision"},
     "proposal.created": {"event_id", "proposal_id"},
     "proposal.withdrawn": {"event_id", "proposal_id"},

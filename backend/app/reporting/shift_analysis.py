@@ -155,6 +155,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
     return {
         **report,
         "basis": basis(report["metrics"]),
+        "observed_period": metrics.observed_period(inp, report["metrics"]),
         "episodes": [
             {
                 **ep,

@@ -22,19 +22,30 @@ export interface DecisionRequest {
   comment: string | null
   /** версия события, которую видел мастер; если событие успели изменить, сервер ответит 409 */
   expected_version: number
+  expected_evidence_hash?: string
 }
 
 /**
  * Собирает тело `PUT /events/{id}/decision`. Комментарий обрезается по краям так же, как на сервере:
  * «Меняли форму » и «Меняли форму» — одно и то же решение и при повторе дают один ключ.
  */
-export function buildDecisionRequest(category: string, comment: string, expectedVersion: number): DecisionRequest {
-  return { category, comment: comment.trim() || null, expected_version: expectedVersion }
+export function buildDecisionRequest(
+  category: string,
+  comment: string,
+  expectedVersion: number,
+  evidenceHash?: string,
+): DecisionRequest {
+  return {
+    category,
+    comment: comment.trim() || null,
+    expected_version: expectedVersion,
+    expected_evidence_hash: evidenceHash,
+  }
 }
 
 /** Отпечаток содержимого решения: при его смене повтор — уже другое намерение и нужен новый ключ. */
 export function decisionSignature(r: DecisionRequest): string {
-  return JSON.stringify([r.category, r.comment, r.expected_version])
+  return JSON.stringify([r.category, r.comment, r.expected_version, r.expected_evidence_hash])
 }
 
 /** Заголовки запроса решения: ключ идемпотентности одной попытки сохранения. */

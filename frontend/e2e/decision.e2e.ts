@@ -158,3 +158,43 @@ test.describe('Экран 03: анализ ИИ без ключа модели',
     await expect(page.getByRole('button', { name: 'Повторить анализ' })).toBeVisible()
   })
 })
+
+test('правка свидетельств требует прочитать новые записи и сохраняет черновик мастера', async ({
+  page,
+  loginAs,
+  apiAs,
+}) => {
+  const master = await loginAs('sergey')
+  const operator = await apiAs('dmitry')
+  const shift = await master.shiftId('S09')
+  const events = await master.events(shift)
+  const event = events[events.length - 1]
+  const stop = await master.get<{ start: string; end: string }>(`/events/${event.id}`)
+  await page.goto(`/events/${event.id}?source=${SOURCE}&shift=${shift}&status=all`)
+  await page.getByRole('radio', { name: 'Поломка' }).check()
+  const comment = page.getByLabel(/Что произошло/)
+  await comment.fill('Осмотр выполнен')
+  const save = page.getByRole('button', { name: 'Сохранить решение' })
+  // Изменение фиксируется после чтения карточки и до получения команды сервером.
+  await page.route(
+    `**/events/${event.id}/decision`,
+    async (route) => {
+      await operator.post('/notes', {
+        shift_id: shift,
+        start: stop.start,
+        end: stop.end,
+        comment: 'Новая запись оператора S09',
+      })
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await save.click()
+  await page.getByRole('button', { name: 'Обновить данные' }).click()
+  await expect(page.getByText('Новая запись оператора S09', { exact: true })).toBeVisible()
+  await expect(save).toBeDisabled()
+  await expect(comment).toHaveValue('Осмотр выполнен')
+  await page.getByRole('button', { name: 'Проверил обновлённые записи' }).click()
+  await save.click()
+  await expect(page.locator('.decision-current')).toContainText('Осмотр выполнен')
+})

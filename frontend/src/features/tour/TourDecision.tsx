@@ -26,9 +26,10 @@ export function TourDecision({
   const [editing, setEditing] = useState(!current)
   const [choice, setChoice] = useState<string | null>(current?.category ?? suggested)
   const [comment, setComment] = useState('')
-  const { saving, error, save } = useDecisionSave(
+  const { saving, error, save, evidenceChanged, acceptEvidence } = useDecisionSave(
     tourUrl(sessionId, `/workspace/events/${encodeURIComponent(event.id)}/decision`),
     event.version,
+    event.evidence_hash,
     onSaved,
   )
 
@@ -44,6 +45,7 @@ export function TourDecision({
             onClick={() => {
               setChoice(current?.category ?? suggested)
               setComment(current?.comment ?? '')
+              acceptEvidence()
               setEditing(true)
             }}
           >
@@ -74,6 +76,7 @@ export function TourDecision({
           })
         }}
         onRefresh={() => void onSaved()}
+        onReviewEvidence={evidenceChanged ? acceptEvidence : undefined}
         onCancel={() => setEditing(false)}
       />
     </div>

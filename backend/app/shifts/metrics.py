@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from app.shifts.intervals import cycle_window_error
 
@@ -325,6 +326,71 @@ def compute(shift: ShiftIn) -> dict:
         "overrun": overrun,
         "losses": losses,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedOee:
+    """OEE за известное плановое время. Секунды включают работу и остановки."""
+
+    oee: float
+    observed_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class UnavailableObservedOee:
+    """Причина, по которой выпуск ОТК нельзя отнести к известному времени."""
+
+    reason: Literal["quality_missing", "quality_scope", "state_coverage", "cycle_coverage", "quality_mismatch"]
+    oee: None = None
+
+
+def _covers_once(parts: list[Interval], expected: list[Interval]) -> bool:
+    ordered = sorted(parts, key=lambda iv: iv.start)
+    if any(a.end > b.start for a, b in zip(ordered, ordered[1:], strict=False)):
+        return False
+    return merged_intervals(ordered) == merged_intervals(expected)
+
+
+def observed_period(shift: ShiftIn, calc: dict) -> ObservedOee | UnavailableObservedOee | None:
+    """Для закрытой неполной смены сопоставляет плановые интервалы, зарегистрированные циклы и ОТК."""
+    if calc["complete"] or calc["open"]:
+        return None
+    if shift.quality is None:
+        return UnavailableObservedOee("quality_missing")
+    if shift.quality.scope != "observed_cycles_only":
+        return UnavailableObservedOee("quality_scope")
+
+    window = Interval(shift.start, shift.end)
+    planned = _subtract(window, shift.breaks)
+    timeline: list[Interval] = []
+    running: list[Interval] = []
+    for st in shift.states:
+        if st.state not in ("RUN", "STOP", "NO_SIGNAL"):
+            continue
+        interval = _clip(Interval(st.start, st.end or shift.horizon), window)
+        if interval:
+            parts = _subtract(interval, shift.breaks)
+            timeline.extend(parts)
+            if st.state == "RUN":
+                running.extend(parts)
+    known = calc["run_seconds"] + calc["stop_seconds"]
+    oee = overall_equipment_effectiveness(calc["good"], calc["ideal_seconds_per_unit"], known)
+    if oee is None or "planned_time_mismatch" in calc["incomplete_reasons"] or not _covers_once(timeline, planned):
+        return UnavailableObservedOee("state_coverage")
+    if not shift.cycles_loaded:
+        return UnavailableObservedOee("cycle_coverage")
+    if {"cycles_quality_mismatch", "rejected_exceeds_produced"}.intersection(calc["diagnostics"]):
+        return UnavailableObservedOee("quality_mismatch")
+
+    # Совпадения количества изделий мало: тот же выпуск мог прийти из другого интервала.
+    cycles = []
+    for cycle in shift.cycles:
+        if cycle_window_error(shift.start, shift.end, cycle.end, cycle.duration_s):
+            return UnavailableObservedOee("cycle_coverage")
+        cycles.append(Interval(cycle.start, cycle.end))
+    if not _covers_once(cycles, running):
+        return UnavailableObservedOee("cycle_coverage")
+    return ObservedOee(oee, known)
 
 
 def _live(
