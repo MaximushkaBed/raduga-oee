@@ -74,7 +74,9 @@
 .st-unknown {
   stroke: var(--ink-faint);
 }
-.statebar rect.hl {
+.statebar rect.hl,
+.statebar a:hover rect,
+.statebar a:focus-visible rect {
   stroke: var(--ink);
   stroke-width: 2;
 }

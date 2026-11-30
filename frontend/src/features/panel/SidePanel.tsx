@@ -27,12 +27,18 @@ export function SidePanel({
     close.current = onClose
   }, [onClose])
   useEffect(() => {
-    heading.current?.focus()
+    const opener = document.activeElement
+    heading.current?.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close.current()
     }
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      if (opener?.isConnected && (opener instanceof HTMLElement || opener instanceof SVGElement)) {
+        opener.focus({ preventScroll: true })
+      }
+    }
   }, [])
 
   return (

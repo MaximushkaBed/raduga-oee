@@ -15,12 +15,16 @@ export function ShiftChartsPanel({
   onTab,
   episode,
   onSelectEpisode,
+  stopLinks,
+  selectedStop,
 }: {
   analysis: Analysis
   tab: Tab
   onTab: (tab: Tab) => void
   episode: number | null
   onSelectEpisode: (i: number) => void
+  stopLinks: ReadonlyMap<string, string>
+  selectedStop?: string
 }) {
   const hasUnknown = analysis.states.some((s) => s.state === 'NO_SIGNAL')
   return (
@@ -50,7 +54,6 @@ export function ShiftChartsPanel({
           </div>
         </>
       )}
-      {tab === 'states' && <StatesTab analysis={analysis} />}
       {tab === 'output' && (
         <>
           <OutputChart analysis={analysis} />
@@ -62,9 +65,19 @@ export function ShiftChartsPanel({
         </>
       )}
       <div className="statebar-wrap">
-        <StateBar states={analysis.states} start={analysis.context.start} end={analysis.context.end} aligned />
-        <StateLegend withUnknown={hasUnknown} />
+        <StateBar
+          states={analysis.states}
+          start={analysis.context.start}
+          end={analysis.context.end}
+          stopLinks={stopLinks}
+          highlight={selectedStop}
+          showTimes={tab === 'states'}
+          height={tab === 'states' ? 34 : 22}
+          aligned
+        />
+        <StateLegend withUnknown={hasUnknown} stopsOpenDetails={stopLinks.size > 0} />
       </div>
+      {tab === 'states' && <StatesTab analysis={analysis} />}
     </div>
   )
 }

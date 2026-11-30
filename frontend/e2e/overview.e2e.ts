@@ -11,6 +11,33 @@ import { expect, SOURCE, test } from './fixtures'
 const n = (text: string) => new RegExp(text.replace(' ', '\\s'))
 
 test.describe('Экран 01: обзор смены S01', () => {
+  test('лента открывает выбранную остановку и возвращает фокус после закрытия', async ({ page, loginAs }) => {
+    const api = await loginAs('anna')
+    const s01 = await api.shiftId('S01')
+    await page.goto(`/shifts/${s01}?source=${SOURCE}`)
+    const bar = page.getByRole('group', { name: 'Ход смены по состояниям' })
+    const first = bar.getByRole('link', { name: /09:40–10:10/ })
+    const dialog = page.getByRole('dialog', { name: 'Разбор остановки' })
+
+    await expect(bar.getByRole('link')).toHaveCount(2)
+    await first.click()
+    await expect(dialog.getByRole('heading', { name: 'Остановка 09:40–10:10' })).toBeVisible()
+    await expect(dialog.getByText('Зафиксировано падение давления в контуре')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(first).toBeFocused()
+
+    await page.getByRole('tab', { name: 'Ход смены' }).click()
+    const second = bar.getByRole('link', { name: /14:00–14:20/ })
+    await second.focus()
+    await second.press('Enter')
+    await expect(dialog.getByRole('heading', { name: 'Остановка 14:00–14:20' })).toBeVisible()
+    await page.goBack()
+    await expect(dialog).toHaveCount(0)
+    await expect(second).toBeFocused()
+    await expect(page.getByRole('tab', { name: 'Ход смены' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   test('контрольные числа ТЗ: 1 368 годных, OEE 76 %, брак 72 шт, простой 50 мин (D02, D03)', async ({
     page,
     loginAs,

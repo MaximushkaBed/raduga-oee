@@ -1,21 +1,12 @@
-/** Вкладка «Ход смены» экрана 01: крупная лента состояний и таблица интервалов с исходной записью. */
+/** Таблица под лентой вкладки «Ход смены» связывает интервал с исходной записью. */
 import { minutes, range } from '../../shared/format'
 import type { Analysis } from '../../shared/types'
-import { StateBar } from '../charts'
 import { intervalSeconds, stateTitle } from './shiftView'
 
 /** Колонка «Запись» — идентификатор строки источника, чтобы интервал можно было найти в исходных данных. */
 export function StatesTab({ analysis }: { analysis: Analysis }) {
   return (
     <div className="states-tab">
-      <StateBar
-        states={analysis.states}
-        start={analysis.context.start}
-        end={analysis.context.end}
-        showTimes
-        height={34}
-        aligned
-      />
       <table className="table compact">
         <thead>
           <tr>

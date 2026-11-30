@@ -71,7 +71,7 @@ test('графики обзора смены подписаны, полоса э
   await expect(page.getByRole('heading', { level: 1, name: /^Смена .+ · / })).toBeVisible()
 
   await expect(page.getByRole('img', { name: /идеальный цикл 30 с/ })).toBeVisible()
-  await expect(page.getByRole('img', { name: 'Ход смены по состояниям' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Ход смены по состояниям' })).toBeVisible()
   await expect(page.getByRole('img', { name: /^Остановки \d+, замедления \d+, брак \d+ шт$/ })).toBeVisible()
   expect(await unnamedButtons(page)).toEqual([])
 

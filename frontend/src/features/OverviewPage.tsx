@@ -62,6 +62,9 @@ export function OverviewPage() {
     )
 
   const mt = a.metrics
+  // Лента и список событий связываются по записи источника, даже если время интервала уточнилось.
+  const stopLinks = new Map(a.events.map((e) => [e.record_id, '?' + withPanel(search, { kind: 'event', id: e.id })]))
+  const selectedStop = panel?.kind === 'event' ? a.events.find((e) => e.id === panel.id)?.record_id : undefined
 
   return (
     <Shell crumbs={[AREA_CRUMB, `Смена ${a.context.shift}`]}>
@@ -91,7 +94,15 @@ export function OverviewPage() {
       {showFormula && mt.complete && <OeeFormula metrics={mt} />}
 
       <section className="grid-2">
-        <ShiftChartsPanel analysis={a} tab={tab} onTab={setTab} episode={episode} onSelectEpisode={selectEpisode} />
+        <ShiftChartsPanel
+          analysis={a}
+          tab={tab}
+          onTab={setTab}
+          episode={episode}
+          onSelectEpisode={selectEpisode}
+          stopLinks={stopLinks}
+          selectedStop={selectedStop}
+        />
         <OverviewAside analysis={a} source={source} shiftId={shiftId} onSelectEpisode={selectEpisode} />
       </section>
 

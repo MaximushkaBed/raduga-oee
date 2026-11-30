@@ -5,6 +5,7 @@
  * подписи читались на телефоне; ось X — миллисекунды эпохи, подписи — время Алматы.
  */
 import { useId, useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import type { Analysis, Episode, StateRow } from '../../shared/types'
 import { int, ms, range, STATE_TITLES, time, timeSec } from '../../shared/format'
 import { useChartWidth } from './useChartWidth'
@@ -217,6 +218,7 @@ export function StateBar({
   showTimes = false,
   height = 22,
   aligned = false,
+  stopLinks,
 }: {
   states: StateRow[]
   start: string
@@ -225,6 +227,7 @@ export function StateBar({
   showTimes?: boolean
   height?: number
   aligned?: boolean
+  stopLinks?: ReadonlyMap<string, string>
 }) {
   // id штриховки уникален для каждого экземпляра: на странице бывает несколько лент; «:» из useId недопустим в url(#…)
   const pid = useId().replace(/:/g, '')
@@ -237,7 +240,13 @@ export function StateBar({
   const visible = states.filter((s) => ms(s.end) > x0 && ms(s.start) < x1)
   const H = height + (showTimes ? 18 : 0)
   return (
-    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="statebar" role="img" aria-label="Ход смены по состояниям">
+    <svg
+      ref={svgRef}
+      viewBox={`0 0 ${W} ${H}`}
+      className="statebar"
+      role={stopLinks?.size ? 'group' : 'img'}
+      aria-label="Ход смены по состояниям"
+    >
       <defs>
         <pattern id={`hatch-${pid}`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           {/* цвета штриховки — токены из CSS (components/charts.css), как у образца в легенде */}
@@ -248,7 +257,9 @@ export function StateBar({
       {visible.map((s) => {
         const xa = sx(ms(s.start)) + STATE_GAP
         const xb = sx(ms(s.end)) - STATE_GAP
-        return (
+        const label = `${STATE_TITLES[s.state] ?? s.state} ${range(s.start, s.end)}`
+        const to = s.state === 'STOP' ? stopLinks?.get(s.record_id) : undefined
+        const segment = (
           <rect
             key={s.record_id}
             x={xa}
@@ -259,8 +270,15 @@ export function StateBar({
             className={`${STATE_CLASS[s.state] ?? ''}${highlight === s.record_id ? ' hl' : ''}`}
             fill={s.state === 'NO_SIGNAL' ? `url(#hatch-${pid})` : undefined}
           >
-            <title>{`${STATE_TITLES[s.state] ?? s.state} ${range(s.start, s.end)}`}</title>
+            <title>{label}</title>
           </rect>
+        )
+        return to ? (
+          <Link key={s.record_id} to={to} aria-label={`Разобрать: ${label}`} aria-haspopup="dialog" preventScrollReset>
+            {segment}
+          </Link>
+        ) : (
+          segment
         )
       })}
       {showTimes &&
@@ -283,14 +301,20 @@ export function StateBar({
 }
 
 /** Легенда ленты состояний; «Нет связи» показывается, только если такие интервалы есть. */
-export function StateLegend({ withUnknown }: { withUnknown: boolean }) {
+export function StateLegend({
+  withUnknown,
+  stopsOpenDetails = false,
+}: {
+  withUnknown: boolean
+  stopsOpenDetails?: boolean
+}) {
   return (
     <div className="legend">
       <span>
         <i className="sw st-run" /> Работа
       </span>
       <span>
-        <i className="sw st-stop" /> Остановка
+        <i className="sw st-stop" /> {stopsOpenDetails ? 'Остановка · открыть разбор' : 'Остановка'}
       </span>
       <span>
         <i className="sw st-break" /> Перерыв
