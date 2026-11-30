@@ -19,6 +19,7 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
+from app.investigations.review import ShiftReview
 from app.llm.port import ModelError
 from app.observability.formatter import log_event
 from app.reporting import overview as shift_overview
@@ -36,6 +37,8 @@ from app.reporting.schemas import (
     EpisodeList,
     MachineExplanation,
     MachineHistory,
+    RecoveryPair,
+    RecoveryReport,
     SearchQuery,
     SearchResponse,
     ShiftAnalysisReport,
@@ -47,6 +50,7 @@ from app.reporting.shift_workbook import XLSX_MEDIA, ShiftWorkbook
 from app.reporting.source_detail import source_detail
 from app.reporting.subscriptions import Snapshot, read_snapshot
 from app.shifts import queries as shift_queries
+from app.shifts.comparison import ComparisonUnavailable, ShiftRecovery
 from app.sources import queries as source_queries
 
 router = APIRouter(prefix=API_PREFIX)
@@ -90,6 +94,37 @@ def analysis(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session 
     """Разбор смены: показатели, основания OEE, эпизоды, остановки. Право production.read на станок."""
     shift = shift_queries.get_shift(db, ctx, shift_id)
     return shift_analysis.shift_analysis(db, ctx, shift)
+
+
+@router.post("/organizations/{org_slug}/shifts/{shift_id}/plan-options", response_model=RecoveryReport)
+def plan_options(
+    shift_id: str, body: RecoveryPair, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+):
+    """Сравнить два варианта выпуска без записи. Требуется production.read на станок."""
+    shift = shift_queries.get_shift(db, ctx, shift_id)
+    confirmed = ShiftReview.for_shift(db, shift.id).confirmed_categories()
+    try:
+        model = ShiftRecovery.from_shift(shift_queries.shift_input(db, shift), set(confirmed))
+        variants = [model.estimate(v.stop_percent, v.pace_percent) for v in body.variants]
+    except ComparisonUnavailable as exc:
+        log_event(logger, logging.INFO, "shift.plan_options", shift_id=shift.id, outcome=exc.code)
+        message = (
+            "Для оценки нужна завершённая смена с полным покрытием и сводкой ОТК за всю смену."
+            if exc.code == "incomplete_shift"
+            else str(exc)
+        )
+        raise HTTPException(422, {"code": exc.code, "message": message}) from exc
+    log_event(logger, logging.INFO, "shift.plan_options", shift_id=shift.id, outcome="calculated")
+    return {
+        "target_good": model.target_good,
+        "original_good": model.good,
+        "ideal_cycle_s": model.ideal_cycle_s,
+        "active_cavities": model.cavities,
+        "good_share": model.good_share,
+        "confirmed_stop_seconds": model.confirmed_seconds,
+        "slow_cycle_s": model.slow_cycle_s,
+        "variants": variants,
+    }
 
 
 @router.get(

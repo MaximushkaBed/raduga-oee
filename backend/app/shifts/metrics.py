@@ -131,20 +131,20 @@ def _clip(interval: Interval, window: Interval) -> Interval | None:
     return Interval(start, end) if end > start else None
 
 
-def _union_seconds(intervals: list[Interval]) -> float:
-    """Длительность объединения полуоткрытых интервалов, с: пересечения не считаются дважды."""
-    total = 0.0
-    cur: Interval | None = None
+def merged_intervals(intervals: list[Interval]) -> list[Interval]:
+    """Непересекающиеся интервалы в порядке времени. Исходные записи сохраняют свои границы."""
+    merged: list[Interval] = []
     for iv in sorted(intervals, key=lambda x: x.start):
-        if cur is None or iv.start > cur.end:
-            if cur is not None:
-                total += (cur.end - cur.start).total_seconds()
-            cur = Interval(iv.start, iv.end)
+        if not merged or iv.start > merged[-1].end:
+            merged.append(Interval(iv.start, iv.end))
         else:
-            cur.end = max(cur.end, iv.end)
-    if cur is not None:
-        total += (cur.end - cur.start).total_seconds()
-    return total
+            merged[-1].end = max(merged[-1].end, iv.end)
+    return merged
+
+
+def _union_seconds(intervals: list[Interval]) -> float:
+    """Длительность объединения полуоткрытых интервалов, с."""
+    return sum(((iv.end - iv.start).total_seconds() for iv in merged_intervals(intervals)), 0.0)
 
 
 def _subtract(iv: Interval, holes: list[Interval]) -> list[Interval]:
@@ -362,16 +362,19 @@ class SlowdownDetector:
     ideal_cycle_s: float
     active_cavities: int
 
+    def is_slow(self, cycle: CycleIn, threshold: float = SLOW_THRESHOLD) -> bool:
+        """Проверяет превышение норматива и принадлежность всего цикла смене."""
+        return (
+            cycle.duration_s > self.ideal_cycle_s * (1 + threshold)
+            and cycle_window_error(self.start, self.end, cycle.end, cycle.duration_s) is None
+        )
+
     def detect(self, cycles: Iterable[CycleIn], threshold: float = SLOW_THRESHOLD) -> list[dict]:
         """Собирает серии медленных циклов по номеру. Разрыв или цикл за границами смены завершает серию."""
-        limit = self.ideal_cycle_s * (1 + threshold)
         episodes: list[dict] = []
         series: list[CycleIn] = []
         for cycle in sorted(cycles, key=lambda c: c.cycle_no):
-            slow = (
-                cycle.duration_s > limit
-                and cycle_window_error(self.start, self.end, cycle.end, cycle.duration_s) is None
-            )
+            slow = self.is_slow(cycle, threshold)
             if series and (not slow or not cycle.follows(series[-1])):
                 episodes.append(self._episode(len(episodes) + 1, series))
                 series.clear()
@@ -406,10 +409,18 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
     return detector.detect(shift.cycles, threshold)
 
 
+def planned_union_seconds(intervals: list[Interval], window: Interval, exclusions: list[Interval]) -> float:
+    """Секунды объединения интервалов в окне за вычетом перерывов и прочих исключений."""
+    parts = []
+    for interval in intervals:
+        if clipped := _clip(interval, window):
+            parts.extend(_subtract(clipped, exclusions))
+    return _union_seconds(parts)
+
+
 def planned_stop_seconds(stop: Interval, window: Interval, breaks: list[Interval]) -> float:
     """Учтённая часть STOP в доступном окне смены за вычетом плановых перерывов."""
-    clipped = _clip(stop, window)
-    return _union_seconds(_subtract(clipped, breaks)) if clipped else 0.0
+    return planned_union_seconds([stop], window, breaks)
 
 
 def downtime_by_category_seconds(shift: ShiftIn, categories: dict[str, str]) -> dict[str, float]:

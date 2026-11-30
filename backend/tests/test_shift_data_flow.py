@@ -208,3 +208,12 @@ def test_late_facts_after_shift_end_reach_comparison_and_investigation(as_user):
     overview = client.get(f"{ORG}/overview", params={"source": source, "date": "2026-11-11"}).json()
     row = next(r for r in overview["machines"] if r["shift_id"] == shift_id)
     assert (row["good"], row["oee"], row["stop_seconds"], row["pending_events"]) == (2, 0.5, 30, 1)
+    # Та же остановка остаётся вне возвращаемого времени, пока мастер не подтвердит новую версию.
+    body = {"variants": [{"stop_percent": 100, "pace_percent": 0}, {"stop_percent": 100, "pace_percent": 100}]}
+    path = f"{ORG}/shifts/{shift_id}/plan-options"
+    stale = client.post(path, json=body).json()
+    assert stale["confirmed_stop_seconds"] == 0
+    client.put(event_url + "/decision", json={"expected_version": 1, "category": "failure"}).raise_for_status()
+    revised = client.post(path, json=body).json()
+    assert revised["confirmed_stop_seconds"] == 30
+    assert [row["good"] for row in revised["variants"]] == [3, 4]

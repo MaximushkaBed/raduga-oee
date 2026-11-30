@@ -26,8 +26,8 @@ function renderShell({
   return { user, ...view }
 }
 
-/** Дождаться загрузки сессии: меню строится по разрешениям. */
-const ready = () => screen.findAllByRole('link')
+/** Имя в профиле появляется после загрузки разрешений. Справка доступна уже на первом рендере. */
+const ready = () => screen.findByTitle(makeMe().user.display_name)
 
 const mainNav = () => screen.getByRole('navigation', { name: 'Основная навигация' })
 const bottomNav = () => screen.getByRole('navigation', { name: 'Служебные разделы' })

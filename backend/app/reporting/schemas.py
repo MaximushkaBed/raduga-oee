@@ -462,3 +462,39 @@ class AnalyticsDashboard(BaseModel):
     pareto: DashboardPareto
     shifts: list[DashboardShift]
     machine_cards: list[DashboardMachine]
+
+
+class RecoveryCondition(BaseModel, extra="forbid"):
+    """Процент возврата подтверждённого STOP и сокращения превышения цикла над нормативом."""
+
+    stop_percent: float = Field(ge=0, le=100, allow_inf_nan=False)
+    pace_percent: float = Field(ge=0, le=100, allow_inf_nan=False)
+
+
+class RecoveryPair(BaseModel, extra="forbid"):
+    """Два пользовательских варианта в порядке отображения."""
+
+    variants: tuple[RecoveryCondition, RecoveryCondition]
+
+
+class RecoveryResult(RecoveryCondition):
+    """Ожидаемый выпуск при заданных условиях одной смены."""
+
+    recovered_stop_seconds: float
+    target_cycle_s: float | None
+    produced: float
+    good: float
+    remaining_good: float
+
+
+class RecoveryReport(BaseModel):
+    """Общие основания и результаты вариантов, рассчитанные по одной версии исходных данных."""
+
+    target_good: int
+    original_good: int
+    ideal_cycle_s: float
+    active_cavities: int
+    good_share: float
+    confirmed_stop_seconds: float
+    slow_cycle_s: float | None
+    variants: tuple[RecoveryResult, RecoveryResult]
