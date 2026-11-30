@@ -1,6 +1,7 @@
 """Контракт наблюдателя на двух одноразовых клонах и локальном bare origin."""
 import json
 from pathlib import Path
+import selectors
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,7 @@ class WatchTest(unittest.TestCase):
             self.assertTrue(state["checkout"]["dirty"])
             watch("sync")
             self.assertEqual(json.loads(watch("status"))["last_change_id"], state["last_change_id"])
+            git(publisher, "config", "user.name", "Оксана")
             file.write_text("вторая версия\n")
             git(publisher, "commit", "-am", "Вторая", "-m", "Тело сообщения")
             second = git(publisher, "rev-parse", "HEAD")
@@ -58,8 +60,42 @@ class WatchTest(unittest.TestCase):
             watch("sync")
             events = json.loads(watch("recent", "--limit", "2"))
             self.assertEqual({e["kind"] for e in events}, {"deleted", "rewritten"})
+            rewrite_id = json.loads(watch("status"))["last_change_id"]
+            self.assertEqual([e["id"] for e in events], [rewrite_id, rewrite_id - 1])
+            author_events = json.loads(watch("recent", "--author", "Оксана", "--files", "--limit", "2"))
+            self.assertEqual({e["ref"] for e in author_events}, {"main", "temporary"})
+            for arrival in author_events:
+                self.assertEqual([c["sha"] for c in arrival["commits"]], [second])
+                self.assertEqual(arrival["commits"][0]["files"], json.loads(watch("show", second))["files"])
+            self.assertEqual(json.loads(watch("recent", "--author", "Другой автор")), [])
+            forward = json.loads(watch("recent", "--author", "Оксана", "--after", str(state["last_change_id"])))
+            self.assertEqual([e["id"] for e in forward], [e["id"] for e in reversed(author_events)])
+            # Читатель восстанавливает пропущенные события из журнала, даже когда ветки уже удалены.
+            process = subprocess.Popen(
+                [sys.executable, str(Path(__file__).with_name("watch.py")), "--repo", str(reader),
+                 "--state-dir", str(root / "state"), "follow", "--author", "Оксана", "--files", "--after", "0"],
+                stdout=subprocess.PIPE,
+            )
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(process.stdout, selectors.EVENT_READ)
+                    self.assertTrue(selector.select(timeout=5), "Не пришло событие автора")
+                    self.assertEqual(json.loads(process.stdout.readline()), author_events[-1])
+                    self.assertEqual(json.loads(process.stdout.readline()), author_events[0])
+                    file.write_text("новое наблюдение\n")
+                    git(publisher, "commit", "-am", "Новое изменение")
+                    third = git(publisher, "rev-parse", "HEAD")
+                    git(publisher, "push", "origin", "HEAD:live")
+                    watch("sync")
+                    self.assertTrue(selector.select(timeout=7), "Читатель пропустил новую ветку")
+                    live = json.loads(process.stdout.readline())
+                    self.assertEqual(live["ref"], "live")
+                    self.assertEqual(live["commits"][-1]["sha"], third)
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+                process.stdout.close()
             final_id = json.loads(watch("status"))["last_change_id"]
-            self.assertEqual([e["id"] for e in events], [final_id, final_id - 1])
 
             # Размер страницы меньше накопленного журнала, первая отсечка задаётся явно.
             pages = []

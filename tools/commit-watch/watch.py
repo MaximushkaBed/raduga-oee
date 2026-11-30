@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 
 
 def utc():
@@ -146,6 +147,38 @@ def checkout_status(repo):
     return result
 
 
+def read_changes(db, after, limit, author, include_files):
+    """Фильтр автора применяется до лимита событий и повторно к коммитам смешанной публикации."""
+    filters = []
+    args = []
+    if after is not None:
+        filters.append("ch.id > ?")
+        args.append(after)
+    if author is not None:
+        filters.append("""EXISTS (SELECT 1 FROM arrivals a JOIN commits c ON c.sha=a.sha
+                                  WHERE a.change_id=ch.id AND c.author=?)""")
+        args.append(author)
+    where = " WHERE " + " AND ".join(filters) if filters else ""
+    direction = "ASC" if after is not None else "DESC"
+    changes = db.execute(f"SELECT ch.* FROM changes ch{where} ORDER BY ch.id {direction} LIMIT ?", (*args, limit))
+    events = []
+    for row in changes:
+        event = dict(row)
+        fields = "c.sha,c.author,c.subject,c.message" + (",c.files" if include_files else "")
+        query = f"SELECT {fields} FROM arrivals a JOIN commits c ON c.sha=a.sha WHERE a.change_id=?"
+        params = [row["id"]]
+        if author is not None:
+            query += " AND c.author=?"
+            params.append(author)
+        commits = [dict(c) for c in db.execute(query + " ORDER BY a.rowid", params)]
+        if include_files:
+            for commit in commits:
+                commit["files"] = json.loads(commit["files"])
+        event["commits"] = commits
+        events.append(event)
+    return events
+
+
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
@@ -157,6 +190,11 @@ def cli():
     recent = cmd.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
     recent.add_argument("--after", type=int, help="Номер последнего обработанного события; 0 начинает обход")
+    follow = cmd.add_parser("follow", help="Показывать новые публикации из журнала по мере поступления")
+    follow.add_argument("--after", type=int, help="Продолжить с номера события; по умолчанию ждать новых")
+    for reader in (recent, follow):
+        reader.add_argument("--author", help="Точное имя автора Git, например Оксана")
+        reader.add_argument("--files", action="store_true", help="Показать пути и число изменённых строк")
     show = cmd.add_parser("show")
     show.add_argument("sha")
     show.add_argument("--patch", action="store_true")
@@ -197,23 +235,30 @@ def cli():
                "commit_count": db.execute("SELECT count(*) FROM commits").fetchone()[0],
                "last_change_id": db.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0],
                "checkout": checkout_status(repo)}
-    elif args.command == "recent":
-        if not 1 <= args.limit <= 1000:
-            raise ValueError("limit должен быть в диапазоне 1–1000")
-        out = []
-        if args.after is None:
-            rows = db.execute("SELECT * FROM changes ORDER BY id DESC LIMIT ?", (args.limit,))
+    elif args.command in ("recent", "follow"):
+        if args.after is not None and args.after < 0:
+            raise ValueError("after должен быть неотрицательным")
+        if args.command == "recent":
+            if not 1 <= args.limit <= 1000:
+                raise ValueError("limit должен быть в диапазоне 1–1000")
+            out = read_changes(db, args.after, args.limit, args.author, args.files)
         else:
-            if args.after < 0:
-                raise ValueError("after должен быть неотрицательным")
-            rows = db.execute("SELECT * FROM changes WHERE id>? ORDER BY id ASC LIMIT ?", (args.after, args.limit))
-        for row in rows:
-            event = dict(row)
-            event["commits"] = [dict(c) for c in db.execute("""
-                SELECT c.sha,c.author,c.subject,c.message FROM arrivals a JOIN commits c ON c.sha=a.sha
-                WHERE a.change_id=? ORDER BY a.rowid
-            """, (row["id"],))]
-            out.append(event)
+            cursor = args.after
+            if cursor is None:
+                cursor = db.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0]
+            try:
+                while True:
+                    # Запоминаем верхнюю границу до чтения, чтобы не пропустить параллельную публикацию.
+                    latest = db.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0]
+                    if latest > cursor:
+                        events = read_changes(db, cursor, 100, args.author, args.files)
+                        for event in events:
+                            print(json.dumps(event, ensure_ascii=False), flush=True)
+                        cursor = events[-1]["id"] if events else latest
+                        continue
+                    time.sleep(2)
+            except KeyboardInterrupt:
+                return
     else:
         if not 4 <= len(args.sha) <= 64 or any(ch not in "0123456789abcdef" for ch in args.sha):
             raise ValueError("Укажите SHA коммита")
