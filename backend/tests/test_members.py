@@ -204,6 +204,7 @@ def test_owner_grants_privileged_with_separate_scopes(app_, as_user):
     caps = c.get(f"{ORG}/capabilities").json()["permissions"]
     assert caps["decisions.confirm"]["machines"] == ["TPA-02"]  # мастер только на TPA-02
     assert caps["production.read"]["machines"] == ["TPA-01", "TPA-02"]  # чтение шире за счёт наблюдателя
+    assert caps["demos.use"]["any"]  # учебный тур доступен любой роли (permissions.json)
     dup = owner.put(
         f"{ORG}/members/{mem['id']}/assignments",
         json={"assignments": [target[0], target[0]], "expected_revision": mem["revision"] + 1},

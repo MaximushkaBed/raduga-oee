@@ -45,6 +45,8 @@ CAPABILITY_PERMISSIONS = (
     "runs.control_own",
     "org.members.read",
     "org.members.invite",
+    # кнопка «Начать» учебного тура в справке; старт тура проверяет право сам (demo/tours/sessions.py)
+    "demos.use",
 )
 
 # Порядок источников в переключателе: учебный импорт, поток со станка, прогоны; прочие — в конце.

@@ -1,0 +1,160 @@
+/*
+ * Экран 15 — учебный разбор S01 (TourPage, features/tour/): баннер демонстрации, полоса шагов,
+ * основная колонка и направляющая панель справа; на узком экране панель уходит под содержимое.
+ */
+.tour-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: var(--lime-soft);
+  border-radius: var(--radius-panel);
+  padding: 12px 16px;
+}
+.tour-play {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--lime);
+  font-size: 11px;
+}
+.tour-copy {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.tour-copy::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lime-strong);
+}
+
+.tour-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  list-style: none;
+  margin: 18px 0 22px;
+  padding: 0;
+}
+.tour-steps a,
+.tour-steps span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+.tour-steps .current {
+  font-weight: 700;
+}
+.tour-dot {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--chip);
+  font-size: 13px;
+  font-weight: 650;
+}
+.tour-dot.done,
+.tour-steps .current .tour-dot {
+  background: var(--lime);
+}
+
+.tour-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 32px;
+}
+.tour-main h1 {
+  margin-bottom: 6px;
+}
+.tour-side {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  border-left: 1px solid var(--divider);
+  padding-left: 28px;
+}
+.tour-side h2 {
+  font-size: 26px;
+}
+.tour-side p {
+  margin: 0;
+}
+.tour-side .btn {
+  justify-content: center;
+}
+.tour-badge {
+  justify-self: start;
+  background: var(--lime-soft);
+  border-radius: 999px;
+  padding: 2px 12px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.tour-facts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 12px 0 20px;
+  border-bottom: 1px solid var(--divider);
+  padding-bottom: 14px;
+}
+.tour-facts > div {
+  padding: 0 16px;
+  border-left: 1px solid var(--divider);
+}
+.tour-facts > div:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+.tour-facts dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.tour-facts dd {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+.tour-facts .status {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+@media (max-width: 1180px) {
+  .tour-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tour-side {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--divider);
+    padding-top: 20px;
+  }
+  .tour-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .tour-facts > div:nth-child(4) {
+    border-left: 0;
+    padding-left: 0;
+  }
+}
+@media (max-width: 600px) {
+  .tour-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tour-facts > div:nth-child(n) {
+    border-left: 0;
+    padding-left: 0;
+  }
+}

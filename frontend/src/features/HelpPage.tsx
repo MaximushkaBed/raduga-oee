@@ -3,12 +3,13 @@
  * Данные: `GET /api/v1/help/articles?type=article&q=` — поиск по названию и описанию делает сервер;
  * без `type` каталог отдал бы и демонстрации. Запрос хранится в адресе (`?q=`), чтобы результат можно
  * было открыть по ссылке и вернуться к нему кнопкой «назад».
- * Демонстрации пока неактивны: экрана учебного тура (15) ещё нет (см. `help/help.ts`).
+ * Из демонстраций пока работает тур S01 (экран 15, `TourPage`), остальные помечены «скоро».
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
-import { api, qs } from '../shared/api'
+import { useSession } from '../app/session'
+import { api, errorText, qs } from '../shared/api'
 import {
   IconBell,
   IconChevron,
@@ -22,6 +23,7 @@ import {
 import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
+import { startTour, stepPath } from './tour/tour'
 import { DEMOS, QUERY_MAX, SEARCH_DELAY_MS, type ArticleList, type ArticleSummary } from './help/help'
 
 /** Значок статьи по slug; новая статья без своего значка получает общий. */
@@ -105,11 +107,38 @@ function Articles({ rows, query }: { rows: ArticleSummary[]; query: string }) {
   )
 }
 
+/**
+ * Демонстрации. «Начать» открывает или возобновляет личную копию тура (повторный старт сервер
+ * не дублирует) и ведёт на её текущий шаг; без права `demos.use` кнопка неактивна.
+ */
 function Demos() {
+  const { org, caps } = useSession()
+  const navigate = useNavigate()
+  const canUse = !!caps?.permissions['demos.use']?.any
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function start() {
+    setBusy(true)
+    setError('')
+    try {
+      const tour = await startTour(org!)
+      navigate(stepPath(tour.id, tour.current_step))
+    } catch (e) {
+      setError(errorText(e, 'Не удалось открыть демонстрацию.'))
+      setBusy(false)
+    }
+  }
+
   return (
     <section aria-labelledby="help-demos">
       <h2 id="help-demos">Попробовать на примере</h2>
-      <p className="muted">Пошаговые демонстрации на отдельной копии учебных данных появятся на следующем этапе.</p>
+      <p className="muted">Демонстрации работают на отдельной копии учебных данных — рабочие смены не меняются.</p>
+      {error && (
+        <div className="alert alert-error" role="alert">
+          {error}
+        </div>
+      )}
       <ul className="help-list">
         {DEMOS.map((d) => (
           <li key={d.title} className="help-row help-demo">
@@ -122,9 +151,21 @@ function Demos() {
                 {d.text} · {d.steps} {plural(d.steps, 'шаг', 'шага', 'шагов')}
               </span>
             </span>
-            <button type="button" className="btn btn-primary" disabled title="Учебные сессии — следующий этап">
-              Скоро
-            </button>
+            {d.tour ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void start()}
+                disabled={busy || !canUse}
+                title={canUse ? undefined : 'Нет права на учебные сессии в этой организации'}
+              >
+                {busy ? 'Открываем…' : 'Начать'}
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary" disabled title="Этот пример — следующий этап">
+                Скоро
+              </button>
+            )}
           </li>
         ))}
       </ul>

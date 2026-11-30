@@ -24,6 +24,7 @@ import { RunPage, ScenariosPage } from './features/EmulatorPage'
 import { EpisodePage } from './features/EpisodePage'
 import { HelpPage } from './features/HelpPage'
 import { HelpArticlePage } from './features/HelpArticlePage'
+import { TourPage } from './features/TourPage'
 import { Shell } from './app/Shell'
 import { Empty, Loading } from './features/common'
 
@@ -86,6 +87,8 @@ export default function App() {
         <Route path="/sources/:sourceSlug" element={<SourceDetailPage />} />
         <Route path="/help" element={<HelpPage />} />
         <Route path="/help/:slug" element={<HelpArticlePage />} />
+        <Route path="/demo/sessions/:sessionId" element={<TourPage />} />
+        <Route path="/demo/sessions/:sessionId/steps/:step" element={<TourPage />} />
         <Route
           path="*"
           element={

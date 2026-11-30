@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { api, orgUrl } from '../../shared/api'
+import { api } from '../../shared/api'
 import {
   buildDecisionRequest,
   decisionFailure,
@@ -9,12 +9,13 @@ import {
 } from './decision'
 
 /**
- * Сохранение решения мастера (`PUT /events/{id}/decision`) с защитой от гонок и повторов (ADR-0006).
+ * Сохранение решения мастера (`PUT …/events/{id}/decision`) с защитой от гонок и повторов (ADR-0006).
+ * `url` — адрес команды: рабочая организация (экран 03) или личная копия учебного тура (экран 15).
  * `expected_version`: если событие успели изменить, сервер отвечает 409 и экран предлагает «Обновить данные».
  * `Idempotency-Key` переиспользуется при повторе того же решения после сетевой ошибки (двух ревизий
  * не будет); новая причина или комментарий — новый ключ. После успеха или 409 ключ сбрасывается.
  */
-export function useDecisionSave(org: string, eventId: string, version: number, onSaved: () => Promise<void>) {
+export function useDecisionSave(url: string, version: number, onSaved: () => Promise<void>) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<DecisionFailure | null>(null)
   const idem = useRef<{ key: string; signature: string } | null>(null)
@@ -30,7 +31,7 @@ export function useDecisionSave(org: string, eventId: string, version: number, o
     const signature = decisionSignature(body)
     if (idem.current?.signature !== signature) idem.current = { key: crypto.randomUUID(), signature }
     try {
-      await api.put(orgUrl(org, `/events/${eventId}/decision`), body, decisionHeaders(idem.current.key))
+      await api.put(url, body, decisionHeaders(idem.current.key))
       idem.current = null
       onDone()
       await onSaved()

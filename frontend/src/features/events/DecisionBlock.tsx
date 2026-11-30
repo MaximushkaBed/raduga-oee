@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { qs } from '../../shared/api'
+import { orgUrl, qs } from '../../shared/api'
 import { dateTime } from '../../shared/format'
 import type { Decision, EventDetail, EventRow } from '../../shared/types'
 import { choiceDiffers, nextPendingEvent } from './decision'
@@ -45,7 +45,7 @@ export function DecisionBlock({
   const [choice, setChoice] = useState<string | null>(current?.category ?? suggested)
   const [comment, setComment] = useState('')
   const [justSaved, setJustSaved] = useState(false)
-  const { saving, error, save } = useDecisionSave(org, event.id, event.version, onSaved)
+  const { saving, error, save } = useDecisionSave(orgUrl(org, `/events/${event.id}/decision`), event.version, onSaved)
 
   // предложение ИИ может прийти позже монтирования (анализ закончился) — тогда предвыбираем его
   useEffect(() => {

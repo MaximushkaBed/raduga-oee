@@ -40,18 +40,45 @@ const article = (overrides: Partial<Article> = {}): Article => ({
 })
 
 describe('HelpPage: каталог', () => {
-  it('инструкции ведут в статьи, демонстрации неактивны с пометкой «Скоро»', async () => {
+  it('инструкции ведут в статьи; из демонстраций работает только тур S01, без права — неактивен', async () => {
     renderApp('/help', { routes: { [`GET ${LIST}`]: reply({ data: [OEE, CSV], total: 2 }) } })
     const row = await screen.findByRole('link', { name: /Как считается OEE/ })
     expect(row).toHaveAttribute('href', '/help/oee')
     expect(screen.getByRole('link', { name: /Загрузить CSV/ })).toHaveAttribute('href', '/help/csv-import')
     const demos = screen.getByRole('region', { name: 'Попробовать на примере' })
-    expect(within(demos).getAllByRole('button', { name: 'Скоро' })).toHaveLength(3)
-    within(demos)
-      .getAllByRole('button')
-      .forEach((b) => expect(b).toBeDisabled())
+    const soon = within(demos).getAllByRole('button', { name: 'Скоро' })
+    expect(soon).toHaveLength(2)
+    soon.forEach((b) => expect(b).toBeDisabled())
+    // по умолчанию в caps нет demos.use
+    expect(within(demos).getByRole('button', { name: 'Начать' })).toBeDisabled()
     expect(demos).toHaveTextContent('S10: 100 минут без связи · 3 шага')
     expect(screen.getByRole('link', { name: 'Помощь' })).toHaveClass('active')
+  })
+
+  it('«Начать» открывает личную копию тура в текущей организации и ведёт на её текущий шаг', async () => {
+    const { fetch } = renderApp('/help', {
+      caps: makeCaps(['production.read', 'demos.use']),
+      routes: {
+        [`GET ${LIST}`]: reply({ data: [OEE], total: 1 }),
+        'POST /api/v1/demo/sessions': reply({ id: 'tour-9', current_step: 3 }, 200),
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Начать' }))
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/demo/sessions/tour-9/steps/3'))
+    expect(fetch.callsTo('POST', '/api/v1/demo/sessions')[0].body).toEqual({ tour: 's01', organization: 'demo' })
+  })
+
+  it('отказ сервера при старте тура — текст ошибки, кнопка снова доступна', async () => {
+    renderApp('/help', {
+      caps: makeCaps(['demos.use']),
+      routes: {
+        [`GET ${LIST}`]: reply({ data: [OEE], total: 1 }),
+        'POST /api/v1/demo/sessions': errorReply(503, 'demo_dataset_unavailable', 'Учебный набор временно недоступен.'),
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Начать' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Учебный набор временно недоступен.')
+    expect(screen.getByRole('button', { name: 'Начать' })).toBeEnabled()
   })
 
   it('поиск: запрос уходит на сервер после паузы и попадает в адрес; демонстрации скрыты', async () => {

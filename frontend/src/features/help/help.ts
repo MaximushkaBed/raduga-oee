@@ -47,12 +47,12 @@ export const QUERY_MAX = 200
 export const isAppPath = (path: string) => /^\/(?!\/)/.test(path)
 
 /**
- * Учебные демонстрации из ТЗ (spec/docs/help_and_demo.md). Сервер уже ведёт тур S01
- * (`/api/v1/demo/sessions`, docs/architecture/demo-s01.md), но экрана тура в интерфейсе ещё нет,
- * поэтому карточки неактивны с пометкой «скоро» — заглушка не выдаётся за работающий тур.
+ * Учебные демонстрации из ТЗ (spec/docs/help_and_demo.md). `tour` — ключ тура, который ведёт сервер
+ * (`/api/v1/demo/sessions`, docs/architecture/demo-s01.md); у остальных сервера ещё нет, и их
+ * карточки неактивны с пометкой «скоро» — заглушка не выдаётся за работающий тур.
  */
-export const DEMOS: { title: string; text: string; steps: number }[] = [
-  { title: 'Разбор смены S01', text: 'План, потери и решение мастера', steps: 4 },
+export const DEMOS: { title: string; text: string; steps: number; tour?: 's01' }[] = [
+  { title: 'Разбор смены S01', text: 'План, потери и решение мастера', steps: 4, tour: 's01' },
   { title: 'Когда не хватает данных', text: 'S10: 100 минут без связи', steps: 3 },
   { title: '21 день работы станка', text: 'Ускорение, прогноз и проверка', steps: 4 },
 ]
