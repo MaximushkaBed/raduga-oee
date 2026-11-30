@@ -50,6 +50,7 @@ EVENT_FIELDS = {
     "worker.step_failed": {"component"},
     "assessment.queued": {"assessment_id"},
     "assessment.reused": {"assessment_id"},
+    "assessment.evaluated": {"case_id", "outcome", "duration_ms", "error_code"},
     "assessment.claimed": {"assessment_id", "attempt"},
     "assessment.internal_error": {"assessment_id", "attempt"},
     "assessment.interrupted": {"count"},

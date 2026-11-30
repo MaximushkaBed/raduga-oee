@@ -40,8 +40,24 @@ _load_dotenv()
 
 
 @dataclass(frozen=True)
+class ModelSettings:
+    """Настройки анализатора доступны и для автономного прогона без БД."""
+
+    ai_provider: str
+    ai_model: str
+    ai_effort: str
+
+    @classmethod
+    def from_env(cls) -> ModelSettings:
+        """Читает текущую конфигурацию без ключа доступа."""
+        return cls(
+            os.getenv("AI_PROVIDER") or "openai", os.getenv("AI_MODEL") or "gpt-5-mini", os.getenv("AI_EFFORT") or "low"
+        )
+
+
+@dataclass(frozen=True)
 class Settings:
-    """Снимок настроек: БД, провайдер и модель ИИ, срок сессии (дни), cookie, пояс отображения, путь к SPA."""
+    """Снимок настроек сервера и модели."""
 
     database_url: str
     ai_provider: str
@@ -75,11 +91,12 @@ def database_url(url: str | None = None) -> str:
 
 def get_settings() -> Settings:
     """Читает окружение заново при каждом вызове (тесты меняют его); пустое значение = значение по умолчанию."""
+    model = ModelSettings.from_env()
     return Settings(
         database_url=database_url(),
-        ai_provider=(os.environ.get("AI_PROVIDER") or "openai"),
-        ai_model=(os.environ.get("AI_MODEL") or "gpt-5-mini"),
-        ai_effort=(os.environ.get("AI_EFFORT") or "low"),
+        ai_provider=model.ai_provider,
+        ai_model=model.ai_model,
+        ai_effort=model.ai_effort,
         session_days=int(os.environ.get("SESSION_DAYS") or "7"),
         cookie_secure=(os.environ.get("COOKIE_SECURE") or "false").lower() == "true",
         display_tz=(os.environ.get("DISPLAY_TZ") or "Asia/Almaty"),

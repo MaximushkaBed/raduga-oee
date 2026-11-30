@@ -1,0 +1,17 @@
+{
+  "version": "stop-causes-1",
+  "cases": [
+    {"id":"D01","family":"nozzle_heater","split":"dev","machine":"Обрыв цепи нагревателя сопла.","note":"Возобновили литьё после замены нагревателя.","expected":"failure","allowed":["M01","N01"]},
+    {"id":"D02","family":"mould_exchange","split":"dev","machine":"Режим смены формы.","note":"Установили форму для нового заказа.","expected":"changeover","allowed":["M01","N01"]},
+    {"id":"D03","family":"empty_hopper","split":"dev","machine":"В бункере закончилась гранула.","note":null,"expected":"material_wait","allowed":["M01"]},
+    {"id":"D04","family":"crew_briefing","split":"dev","machine":"Автоматический цикл приостановлен.","note":"Мастер собрал смену на инструктаж. После инструктажа продолжили выпуск.","expected":"other","allowed":["M01","N01"],"required":["N01"]},
+    {"id":"D05","family":"drive_or_setup","split":"dev","machine":"Отключение привода по перегрузке.","note":"Остановили для перехода на другую форму, неисправности не было.","expected":"needs_clarification","allowed":["M01","N01"],"required":["M01","N01"]},
+    {"id":"D06","family":"empty_interval","split":"dev","machine":null,"note":null,"expected":"insufficient_evidence","allowed":[]},
+    {"id":"H01","family":"cooling_leak","split":"holdout","machine":"Падение давления охлаждения.","note":"Устранили течь в контуре охлаждения и вернули станок в работу.","expected":"failure","allowed":["M01","N01"]},
+    {"id":"H02","family":"colour_transition","split":"holdout","machine":null,"note":"Переход на белый пластик по новому заказу. Сменили материал и продули цилиндр.","expected":"changeover","allowed":["N01"]},
+    {"id":"H03","family":"supply_delay","split":"holdout","machine":null,"note":"Станок ждал доставку партии сырья со склада.","expected":"material_wait","allowed":["N01"]},
+    {"id":"H04","family":"inventory_count","split":"holdout","machine":"Цикл остановлен с панели.","note":"По распоряжению начальника сделали паузу для инвентаризации готовых изделий.","expected":"other","allowed":["M01","N01"],"required":["N01"]},
+    {"id":"H05","family":"pump_or_material","split":"holdout","machine":"Сработала защита гидронасоса. Автоматический цикл прерван.","note":"Причиной остановки было ожидание материала. Ждали мешки со склада.","expected":"needs_clarification","allowed":["M01","N01"],"required":["M01","N01"]},
+    {"id":"H06","family":"generic_stop","split":"holdout","machine":"Автоматический цикл остановлен.","note":null,"expected":"insufficient_evidence","allowed":["M01"]}
+  ]
+}

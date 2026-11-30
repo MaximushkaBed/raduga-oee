@@ -104,6 +104,10 @@ class AssessmentResult:
     request_id: str | None
 
 
+class EvidenceReferenceError(ModelError):
+    """Некорректная ссылка на свидетельство в структурированном ответе модели."""
+
+
 def validate_output(data: Any, supplied_ids: set[str]) -> dict:
     """Проверка ответа модели по контракту: нормализованный словарь или ModelError('invalid_output').
 
@@ -113,8 +117,8 @@ def validate_output(data: Any, supplied_ids: set[str]) -> dict:
     одно свидетельство; insufficient_evidence — без категории.
     """
 
-    def bad(reason: str):
-        raise ModelError(
+    def bad(reason: str, error_type: type[ModelError] = ModelError):
+        raise error_type(
             "invalid_output",
             f"Ответ модели не прошёл проверку: {reason}.",
             raw_output=json.dumps(data, ensure_ascii=False),
@@ -135,14 +139,16 @@ def validate_output(data: Any, supplied_ids: set[str]) -> dict:
     if not isinstance(explanation, str) or not (1 <= len(explanation.strip()) <= EXPLANATION_MAX_CHARS):
         bad("объяснение пустое или длиннее 700 символов")
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
-        bad("evidence_ids не список уникальных строк")
+        bad("evidence_ids не список уникальных строк", EvidenceReferenceError)
     unknown = set(ids) - supplied_ids
     if unknown:
-        bad("ссылка на непереданную запись " + ", ".join(sorted(unknown)))
+        bad("ссылка на непереданную запись " + ", ".join(sorted(unknown)), EvidenceReferenceError)
     if not isinstance(conflict, bool):
         bad("conflict не логическое значение")
-    if status == "proposed" and (category is None or not ids):
+    if status == "proposed" and category is None:
         bad("предложение без категории или свидетельств")
+    if status == "proposed" and not ids:
+        bad("предложение без категории или свидетельств", EvidenceReferenceError)
     if status == "insufficient_evidence" and category is not None:
         bad("при нехватке свидетельств категория должна отсутствовать")
     return {
@@ -172,7 +178,9 @@ def run_assessment(inp: AssessmentInput) -> AssessmentResult:
         # В исходных данных один record_id может встретиться и у сообщения, и у заметки.
         # В ответе модели нет типа записи, поэтому такая ссылка не указывает на конкретное свидетельство.
         if any(occurrences[record_id] > 1 for record_id in validated["evidence_ids"]):
-            raise ModelError("invalid_output", "Ответ модели ссылается на неоднозначный идентификатор свидетельства.")
+            raise EvidenceReferenceError(
+                "invalid_output", "Ответ модели ссылается на неоднозначный идентификатор свидетельства."
+            )
     except ModelError as e:
         e.raw_output = reply.text
         e.request_id = reply.request_id
