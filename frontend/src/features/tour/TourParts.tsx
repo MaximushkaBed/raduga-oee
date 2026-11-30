@@ -4,6 +4,7 @@
  */
 import { Link } from 'react-router-dom'
 import { dateTime, int, minutes, pct, range } from '../../shared/format'
+import { incompleteTitle } from '../../shared/incomplete'
 import { plural } from '../../shared/plural'
 import type { EventDetail } from '../../shared/types'
 import { reviewTitle, reviewTone } from '../events/labels'
@@ -66,7 +67,9 @@ export function TourKpis({ overview }: { overview: TourOverview }) {
         </div>
       </section>
       {overview.incomplete_reasons.length > 0 && (
-        <div className="alert alert-info">Данные неполные: {overview.incomplete_reasons.join('; ')}.</div>
+        <div className="alert alert-info">
+          Данные неполные: {overview.incomplete_reasons.map(incompleteTitle).join('; ')}.
+        </div>
       )}
     </>
   )

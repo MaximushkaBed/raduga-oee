@@ -40,14 +40,14 @@ describe('Shell: меню по разрешениям', () => {
   it('со всеми разрешениями — все разделы', async () => {
     renderShell()
     await ready()
-    expect(linkNames(mainNav())).toEqual(['Обзор', 'Смены', 'События', 'Прогноз', 'Сценарии'])
+    expect(linkNames(mainNav())).toEqual(['Обзор', 'Смены', 'События', 'Аналитика', 'Прогноз', 'Сценарии'])
     expect(linkNames(bottomNav())).toEqual(['Источники', 'Настройки', 'Помощь'])
   })
 
   it('только чтение производства — нет прогноза, сценариев, источников и настроек', async () => {
     renderShell({ permissions: ['production.read'] })
     await ready()
-    expect(linkNames(mainNav())).toEqual(['Обзор', 'Смены', 'События'])
+    expect(linkNames(mainNav())).toEqual(['Обзор', 'Смены', 'События', 'Аналитика'])
     expect(linkNames(bottomNav())).toEqual(['Помощь'])
   })
 

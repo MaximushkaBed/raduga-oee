@@ -15,6 +15,7 @@ import {
   IconBell,
   IconCalendar,
   IconDatabase,
+  IconGrid,
   IconHelp,
   IconLayers,
   IconLogo,
@@ -35,6 +36,7 @@ const MAIN: NavItem[] = [
   { to: '/overview', label: 'Обзор', icon: <IconOverview />, needs: 'production.read' },
   { to: '/shifts', label: 'Смены', icon: <IconCalendar />, needs: 'production.read' },
   { to: '/events', label: 'События', icon: <IconBell />, needs: 'production.read' },
+  { to: '/analytics', label: 'Аналитика', icon: <IconGrid />, needs: 'production.read' },
   { to: '/forecasts', label: 'Прогноз', icon: <IconTrend />, needs: 'scenarios.read' },
   { to: '/scenarios', label: 'Сценарии', icon: <IconLayers />, needs: 'scenarios.read' },
 ]

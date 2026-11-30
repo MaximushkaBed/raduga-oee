@@ -36,6 +36,7 @@
 @import './screens/members.css';
 @import './screens/help.css';
 @import './screens/tour.css';
+@import './screens/analytics.css';
 
 @import './screens/scenario-new.css';
 @import './screens/scenario-run.css';

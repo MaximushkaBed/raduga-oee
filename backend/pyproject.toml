@@ -50,7 +50,13 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Расчёты и правила работают без HTTP, ORM и провайдера модели"
 type = "forbidden"
-source_modules = ["app.shifts.metrics", "app.shifts.comparison", "app.forecasts.baseline", "app.investigations.policy"]
+source_modules = [
+    "app.shifts.metrics",
+    "app.shifts.comparison",
+    "app.shifts.correlation",
+    "app.forecasts.baseline",
+    "app.investigations.policy",
+]
 forbidden_modules = ["fastapi", "sqlalchemy", "pydantic", "openai", "app.db", "app.llm"]
 
 [[tool.importlinter.contracts]]

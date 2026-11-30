@@ -144,3 +144,35 @@ class SourceDetail(BaseModel):
     duplicate_records: int | None
     records_by_schema: dict[str, int] | None
     production: SourceProduction | None
+
+
+class CorrelationMetric(BaseModel):
+    """Показатель строки и столбца матрицы."""
+
+    key: str
+    title: str
+    unit: str
+
+
+class CorrelationCell(BaseModel):
+    """Коэффициент пары показателей по сменам, где известны оба."""
+
+    r: float | None = Field(description="Коэффициент Пирсона от -1 до 1; null — см. reason.")
+    n: int = Field(description="Число смен, по которым посчитан коэффициент.")
+    reason: Literal["too_few_shifts", "constant"] | None
+    definitional: bool = Field(description="Пара связана расчётной формулой, высокая связь ожидаема.")
+
+
+class CorrelationReport(BaseModel):
+    """Матрица корреляций показателей полных смен источника; cells[i][j] — пара metrics[i] и metrics[j]."""
+
+    source: str
+    machine: str | None
+    machines: list[str] = Field(description="Станки источника в области пользователя — для выбора фильтра.")
+    method: Literal["pearson"]
+    min_shifts: int
+    shifts_used: int
+    shifts_excluded: int
+    excluded_reasons: dict[str, int] = Field(description="Код причины неполноты → число смен с этой причиной.")
+    metrics: list[CorrelationMetric]
+    cells: list[list[CorrelationCell]]

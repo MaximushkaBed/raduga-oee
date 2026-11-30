@@ -36,6 +36,8 @@ EVENT_FIELDS = {
     "import.previewed": {"batch_id", "source_id", "can_commit", "new_records"},
     "import.committed": {"batch_id", "source_id", "inserted", "replayed"},
     "import.rejected": {"batch_id", "error_code"},
+    # объём выборки матрицы корреляций: сколько смен вошло и сколько исключено как неполные
+    "analytics.correlations": {"source_id", "shifts_used", "shifts_excluded"},
     "simulation.created": {"run_id", "kind"},
     "simulation.command": {"run_id", "action", "status"},
     "simulation.transaction_failed": {"run_id"},

@@ -19,7 +19,16 @@ from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
 from app.reporting import overview as shift_overview
 from app.reporting import shift_analysis
-from app.reporting.schemas import CyclePage, CyclePageQuery, EpisodeList, SourceDetail, StreamTarget, TimeWindow
+from app.reporting.correlations import correlation_report
+from app.reporting.schemas import (
+    CorrelationReport,
+    CyclePage,
+    CyclePageQuery,
+    EpisodeList,
+    SourceDetail,
+    StreamTarget,
+    TimeWindow,
+)
 from app.reporting.source_detail import source_detail
 from app.reporting.subscriptions import Snapshot, read_snapshot
 from app.shifts import queries as shift_queries
@@ -108,6 +117,20 @@ def overview(
         raise forbidden("Нет доступа к производственным данным.")
     src = source_queries.get_source(db, ctx, source)
     return shift_overview.overview_summary(db, ctx, src, date)
+
+
+@router.get("/organizations/{org_slug}/analytics/correlations", response_model=CorrelationReport)
+def correlations(
+    source: str,
+    machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Матрица корреляций показателей полных смен источника. Право production.read; станки — из области."""
+    if not ctx.can_any("production.read"):
+        raise forbidden("Нет доступа к производственным данным.")
+    src = source_queries.get_source(db, ctx, source)
+    return correlation_report(db, ctx, src, machine)
 
 
 def visible_snapshot(request: Request, org_slug: str, target: StreamTarget) -> Snapshot:

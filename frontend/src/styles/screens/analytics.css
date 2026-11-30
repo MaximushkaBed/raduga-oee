@@ -1,0 +1,102 @@
+/*
+ * Раздел «Аналитика» (AnalyticsPage, features/analytics/): тепловая карта корреляций.
+ * Цвет ячейки — смесь токена с фоном по силе связи (--strength = |r| из разметки): синий (--cobalt) —
+ * растут вместе, красный (--stopped) — в разные стороны. Число в ячейке дублирует цвет.
+ * Все классы с префиксом corr-: общий .formula (components/kpis.css) уже занят блоком формулы OEE.
+ */
+.corr-basis {
+  margin: 0 0 12px;
+}
+.corr-strong {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+
+/* на узком экране карта прокручивается внутри себя, страница вбок не уезжает */
+.corr-scroll {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+.corr-table {
+  border-collapse: separate;
+  border-spacing: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.corr-table th {
+  font-weight: 550;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+.corr-table thead th {
+  vertical-align: bottom;
+  width: 96px;
+  padding: 0 4px 6px;
+  /* «Производительность» шире ячейки: перенос по слогам (lang="ru") вместо наезда на соседний заголовок */
+  hyphens: auto;
+  text-align: center;
+  line-height: 1.2;
+}
+.corr-table tbody th {
+  text-align: right;
+  padding-right: 10px;
+  white-space: nowrap;
+}
+.corr-cell {
+  width: 88px;
+  height: 46px;
+  text-align: center;
+  border-radius: 6px;
+  font-weight: 650;
+  background: var(--surface-muted);
+}
+/* до 65% насыщенности: тёмный текст остаётся читаемым и на самой сильной связи */
+.corr-cell.corr-pos {
+  background: color-mix(in srgb, var(--cobalt) calc(var(--strength) * 65%), var(--surface));
+}
+.corr-cell.corr-neg {
+  background: color-mix(in srgb, var(--stopped) calc(var(--strength) * 65%), var(--surface));
+}
+.corr-cell.corr-none {
+  color: var(--muted);
+}
+.corr-cell.corr-diag {
+  background: var(--chip);
+}
+.corr-formula {
+  outline: 2px dashed var(--ink-faint);
+  outline-offset: -4px;
+}
+
+.corr-legend {
+  display: grid;
+  gap: 6px;
+  max-width: 520px;
+  margin-top: 16px;
+}
+.corr-scale {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--stopped) 65%, var(--surface)),
+    var(--surface),
+    color-mix(in srgb, var(--cobalt) 65%, var(--surface))
+  );
+  border: 1px solid var(--divider);
+}
+.corr-scale-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.corr-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 12px;
+  vertical-align: middle;
+  border-radius: 3px;
+}
