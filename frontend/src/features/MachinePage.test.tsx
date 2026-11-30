@@ -6,7 +6,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { renderApp } from '../test/render-app'
-import { errorReply, reply } from '../test/test-utils'
+import { errorReply, makeCaps, reply } from '../test/test-utils'
 import { findingText, type HistoryShift, type MachineHistory } from './machine/history'
 
 const URL = '/api/v1/organizations/demo/machines/TPA-02/history'
@@ -77,9 +77,59 @@ describe('findingText', () => {
 })
 
 describe('MachinePage', () => {
+  it('техник запрашивает пояснение и открывает рекомендованную проверку в смене выбранного источника', async () => {
+    const user = userEvent.setup()
+    const explain = URL.replace('/history', '/explanation')
+    const observation = 'Остановки повторяются в середине смены.'
+    const details =
+      'Сопоставьте интервалы остановок с записями мастера. По неполной смене учтена только часть выпуска. ' +
+      'Отдельно проверьте участки без связи, прежде чем сверять выпуск с заданием и данными отдела технического контроля.'
+    const { fetch } = renderApp('/machines/TPA-02?source=training-01', {
+      caps: makeCaps(['production.read', 'ai.ask']),
+      routes: {
+        [`GET ${URL}`]: reply(history()),
+        [`POST ${explain}`]: reply({
+          explanation: observation + ' ' + details,
+          checks: [
+            {
+              action: 'stops',
+              shift: 'S04',
+              shift_id: 's04',
+              basis: {
+                open: false,
+                complete: true,
+                good: 3535,
+                target_good: 3650,
+                rejected: 50,
+                stop_seconds: 3000,
+                no_signal_seconds: 0,
+                pending_events: 2,
+              },
+            },
+          ],
+          shifts_considered: 2,
+          model: 'fixture',
+        }),
+      },
+    })
+    const ask = await screen.findByRole('button', { name: 'Объяснить работу станка с ИИ' })
+    expect(fetch.callsTo('POST', explain)).toHaveLength(0)
+    await user.click(ask)
+    expect(await screen.findByText(observation)).toBeVisible()
+    expect(screen.getByText(details)).not.toBeVisible()
+    await user.click(screen.getByText('Подробнее о наблюдении'))
+    expect(screen.getByText(details)).toBeVisible()
+    expect(screen.getByText('Простой 50 мин · на проверке 2')).toBeVisible()
+    const link = screen.getByRole('link', { name: /остановки.*S04/i })
+    expect(link.getAttribute('href')).toContain('shift=s04')
+    expect(link.getAttribute('href')).toContain('source=training-01')
+    expect(fetch.callsTo('POST', explain)[0].search.get('source')).toBe('training-01')
+  })
+
   it('находка с оговоркой о малой выборке, смены внахлёст ведут в разбор смены', async () => {
     renderApp('/machines/TPA-02?source=training-01', { routes: { [`GET ${URL}`]: reply(history()) } })
     expect(await screen.findByRole('heading', { level: 1, name: 'Станок TPA-02' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Объяснить работу станка с ИИ' })).toBeNull()
     expect(screen.getByText(/Остановки — чаще всего на 6–7-м часу смены/)).toBeInTheDocument()
     expect(screen.getByText(/Смен 2 — это наблюдение, а не правило/)).toBeInTheDocument()
     const rows = within(screen.getByRole('list', { name: /Смены станка по времени/ })).getAllByRole('listitem')

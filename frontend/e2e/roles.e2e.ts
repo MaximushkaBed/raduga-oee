@@ -110,6 +110,23 @@ test.describe('Стартовый экран и меню по роли (ADR-0007
     await expect(page.getByRole('heading', { name: /Разбор остановок.*TPA-01/ })).toBeVisible()
   })
 
+  test('пояснение доступно на рабочем экране и в истории станка, при отключённой модели можно перейти к смене', async ({
+    page,
+    loginAs,
+  }) => {
+    await loginAs('irina')
+    await page.goto('/')
+    const ask = page.getByRole('button', { name: 'Объяснить работу станка с ИИ' })
+    await ask.click()
+    const advice = page.getByRole('region', { name: 'Пояснение ИИ по TPA-02' })
+    await expect(advice.getByRole('alert')).toContainText('ИИ на этом стенде не подключён')
+    await page.getByRole('link', { name: 'История TPA-02' }).click()
+    await expect(page.getByRole('heading', { name: 'Станок TPA-02' })).toBeVisible()
+    await ask.click()
+    await advice.getByRole('link', { name: 'Открыть смену S10' }).click()
+    await expect(page.getByRole('heading', { name: 'Смена S10 · TPA-02' })).toBeVisible()
+  })
+
   test('администратор без производственной роли не видит смены (R05)', async ({ page, loginAs, apiAs }) => {
     await loginAs('alexey')
     const owner = await apiAs('sergey')

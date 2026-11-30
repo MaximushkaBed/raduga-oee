@@ -7,7 +7,8 @@ import { useState } from 'react'
 import { useSession } from '../../app/session'
 import { api, orgUrl } from '../../shared/api'
 import { IconSpark } from '../../shared/icons'
-import { canExplain, explanationErrorText, type ForecastExplanation } from './explanation'
+import { canExplain, explanationErrorText } from '../../shared/aiExplanation'
+import type { ForecastExplanation } from './explanation'
 
 export function ForecastExplanationBlock({ forecastId, machine }: { forecastId: string; machine: string }) {
   const { org, caps } = useSession()

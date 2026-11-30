@@ -5,6 +5,7 @@ import { date } from '../../shared/format'
 import { useAsync } from '../../shared/useAsync'
 import { PageState } from '../common'
 import { findingText, type MachineHistory } from './history'
+import { MachineExplanation } from './MachineExplanation'
 
 export function MachineFindings({ org, machine, source }: { org: string; machine: string; source: string }) {
   const url = `/machines/${encodeURIComponent(machine)}`
@@ -56,6 +57,9 @@ export function MachineFindings({ org, machine, source }: { org: string; machine
             ? 'По доступным сменам повторений по часам не найдено.'
             : 'В выбранном источнике ещё нет смен этого станка.'}
         </p>
+      )}
+      {data && !error && data.shifts.length > 0 && (
+        <MachineExplanation machine={machine} source={source} latest={data.shifts[data.shifts.length - 1]} />
       )}
     </section>
   )

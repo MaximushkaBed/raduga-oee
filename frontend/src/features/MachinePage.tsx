@@ -15,6 +15,7 @@ import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
 import { CycleOverlay, HourBars, ShiftRaster } from './machine/MachineCharts'
+import { MachineExplanation } from './machine/MachineExplanation'
 import { FEW_SHIFTS, findingText, type MachineHistory } from './machine/history'
 import { OutputBar, TonePill } from './shifts/cells'
 import { hasResult, shiftTone } from './shifts/tone'
@@ -33,7 +34,7 @@ export function MachinePage() {
   const shiftUrl = (id: string) => `/shifts/${id}${qs({ source })}`
   const go = (m: string, s: string) => navigate(`/machines/${encodeURIComponent(m)}${qs({ source: s })}`)
 
-  if (!h.data)
+  if (h.error || !h.data || h.data.machine !== machine || h.data.source !== source)
     return (
       <Shell crumbs={crumbs}>
         <PageState error={h.error} onRetry={() => void h.reload()} />
@@ -101,6 +102,12 @@ export function MachinePage() {
                 Смен {n} — это наблюдение, а не правило. На прогоне сценария за 21 день закономерность видна надёжнее.
               </p>
             )}
+            <MachineExplanation
+              key={JSON.stringify([org, source, machine])}
+              machine={machine}
+              source={source}
+              latest={d.shifts[n - 1]}
+            />
           </section>
 
           <section className="panel" aria-labelledby="machine-raster">

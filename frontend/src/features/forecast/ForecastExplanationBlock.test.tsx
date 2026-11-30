@@ -9,7 +9,7 @@ import { renderApp } from '../../test/render-app'
 import { errorReply, makeCaps, reply, type MockHandler } from '../../test/test-utils'
 import { forecastFor, makeForecastDetail } from '../../test/data/forecast'
 import { ApiError } from '../../shared/api'
-import { canExplain, explanationErrorText } from './explanation'
+import { canExplain, explanationErrorText } from '../../shared/aiExplanation'
 
 const ORG = '/api/v1/organizations/demo'
 const fc = forecastFor(15)
