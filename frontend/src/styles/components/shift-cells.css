@@ -130,3 +130,15 @@
   padding: 2px 0 0;
   background: transparent;
 }
+
+/* заголовок дня в списке смен (экран 02): дата над сменами станков этого дня */
+.day-row > th {
+  text-align: left;
+  font-weight: 650;
+  padding: 14px 10px 6px;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--divider);
+}
+.shift-machine {
+  font-weight: 650;
+}

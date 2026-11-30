@@ -36,8 +36,7 @@ describe('ShiftsPage: таблица смен', () => {
     const row = await screen.findByRole('row', { name: /S01/ })
     expect(row).toHaveClass('tone-row', 'below')
     expect(cells('S01')).toEqual([
-      'S011 ноября 2026 г.Не выполнено',
-      'TPA-01Крышка 38 мм',
+      'TPA-01Крышка 38 мм · смена S01Не выполнено',
       `1${NBSP}368 из 1${NBSP}50091,2%`,
       '76,0%',
       'Полные',
@@ -48,7 +47,7 @@ describe('ShiftsPage: таблица смен', () => {
   it('неполная смена: «нет итога», выпуск «по учтённой части», без связи — плашкой; на проверке — ссылка', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [makeShift(), incompleteShift()] }))
     await screen.findByRole('row', { name: /S03/ })
-    const [shift, , output, oee, data, events] = cells('S03')
+    const [shift, output, oee, data, events] = cells('S03')
     expect(shift).toContain('Нет итога')
     expect(output).toBe(`1${NBSP}102 из 1${NBSP}500по учтённой части`)
     expect(oee).toBe('нет итога')
@@ -62,29 +61,29 @@ describe('ShiftsPage: таблица смен', () => {
   it('неизвестные годные — «—», а не 0', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [incompleteShift({ good: null })] }))
     await screen.findByRole('row', { name: /S03/ })
-    expect(cells('S03')[2]).toBe(`— из 1${NBSP}500по учтённой части`)
+    expect(cells('S03')[1]).toBe(`— из 1${NBSP}500по учтённой части`)
   })
 
-  it('итоги: число смен и станков с правильным окончанием, сколько с неполными данными', async () => {
+  it('итоги: число смен, станков и дней с правильным окончанием, сколько с неполными данными', async () => {
     renderShifts(
       '/shifts?source=training-01',
       reply({ data: [makeShift(), incompleteShift(), makeShift({ id: 's2', external_id: 'S02' })] }),
     )
     expect(await screen.findByText(/с неполными данными/)).toHaveTextContent(
-      '3 смены · 2 станка · 1 с неполными данными',
+      '3 смены · 2 станка · 2 дня · 1 с неполными данными',
     )
   })
 
-  it('один станок и одна смена — «1 смена · 1 станок»', async () => {
+  it('один станок и одна смена — «1 смена · 1 станок · 1 день»', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
     expect(await screen.findByText(/с неполными данными/)).toHaveTextContent(
-      '1 смена · 1 станок · 0 с неполными данными',
+      '1 смена · 1 станок · 1 день · 0 с неполными данными',
     )
   })
 
   it('пустой список — нулевые итоги', async () => {
     renderShifts()
-    expect(await screen.findByText(/с неполными данными/)).toHaveTextContent('0 смен · 0 станков')
+    expect(await screen.findByText(/с неполными данными/)).toHaveTextContent('0 смен · 0 станков · 0 дней')
   })
 
   it('источник из адреса уходит в запрос — переход «назад» не переключает его молча', async () => {
@@ -128,6 +127,28 @@ describe('ShiftsPage: таблица смен', () => {
     await waitFor(() => expect(screen.getByText('Загрузка…')).toBeInTheDocument())
     expect(await screen.findByRole('alert')).toHaveTextContent('Объект не найден или недоступен в вашей области.')
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+})
+
+describe('ShiftsPage: группировка по дням', () => {
+  it('смены одного дня — под общей датой с итогом дня, разные дни — отдельными группами', async () => {
+    renderShifts(
+      '/shifts?source=training-01',
+      reply({
+        data: [makeShift(), makeShift({ id: 's2', external_id: 'S02', machine: 'TPA-02' }), incompleteShift()],
+      }),
+    )
+    const day1 = await screen.findByRole('rowheader', { name: /1 ноября 2026/ })
+    expect(day1).toHaveTextContent('2 станка · 2 не выполнены')
+    expect(screen.getByRole('rowheader', { name: /2 ноября 2026/ })).toHaveTextContent('1 станок · 1 без итога')
+    // группа дня — свой tbody: строки S01 и S02 под первой датой, S03 — под второй
+    const groups = screen.getAllByRole('rowgroup').slice(1)
+    expect(
+      within(groups[0])
+        .getAllByRole('link', { name: /^S0/ })
+        .map((a) => a.textContent),
+    ).toEqual(['S01', 'S02'])
+    expect(within(groups[1]).getByRole('link', { name: 'S03' })).toBeInTheDocument()
   })
 })
 
