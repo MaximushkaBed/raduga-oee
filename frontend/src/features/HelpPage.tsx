@@ -3,7 +3,7 @@
  * Данные: `GET /api/v1/help/articles?type=article&q=` — поиск по названию и описанию делает сервер;
  * без `type` каталог отдал бы и демонстрации. Запрос хранится в адресе (`?q=`), чтобы результат можно
  * было открыть по ссылке и вернуться к нему кнопкой «назад».
- * Из демонстраций пока работает тур S01 (экран 15, `TourPage`), остальные помечены «скоро».
+ * Из демонстраций работают туры S01 и S10 (экран 15, `TourPage`), остальные помечены «скоро».
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -23,7 +23,7 @@ import {
 import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
-import { startTour, stepPath } from './tour/tour'
+import { startTour, stepPath, type TourKind } from './tour/tour'
 import { DEMOS, QUERY_MAX, SEARCH_DELAY_MS, type ArticleList, type ArticleSummary } from './help/help'
 
 /** Значок статьи по slug; новая статья без своего значка получает общий. */
@@ -115,18 +115,18 @@ function Demos() {
   const { org, caps } = useSession()
   const navigate = useNavigate()
   const canUse = !!caps?.permissions['demos.use']?.any
-  const [busy, setBusy] = useState(false)
+  const [opening, setOpening] = useState<TourKind | null>(null)
   const [error, setError] = useState('')
 
-  async function start() {
-    setBusy(true)
+  async function start(kind: TourKind) {
+    setOpening(kind)
     setError('')
     try {
-      const tour = await startTour(org!)
+      const tour = await startTour(org!, kind)
       navigate(stepPath(tour.id, tour.current_step))
     } catch (e) {
       setError(errorText(e, 'Не удалось открыть демонстрацию.'))
-      setBusy(false)
+      setOpening(null)
     }
   }
 
@@ -155,11 +155,12 @@ function Demos() {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => void start()}
-                disabled={busy || !canUse}
+                aria-label={`Начать: ${d.title}`}
+                onClick={() => d.tour && void start(d.tour)}
+                disabled={opening !== null || !canUse}
                 title={canUse ? undefined : 'Нет права на учебные сессии в этой организации'}
               >
-                {busy ? 'Открываем…' : 'Начать'}
+                {opening === d.tour ? 'Открываем…' : 'Начать'}
               </button>
             ) : (
               <button type="button" className="btn btn-primary" disabled title="Этот пример — следующий этап">

@@ -4,6 +4,8 @@
  * проходит обычную проверку прав (docs/architecture/README.md, раздел о справке).
  */
 
+import type { TourKind } from '../tour/tour'
+
 /** Переход из статьи к экрану; `roles` — названия ролей с правом `permission` (из матрицы сервера). */
 export interface RelatedAction {
   title: string
@@ -51,8 +53,8 @@ export const isAppPath = (path: string) => /^\/(?!\/)/.test(path)
  * (`/api/v1/demo/sessions`, docs/architecture/demo-s01.md); у остальных сервера ещё нет, и их
  * карточки неактивны с пометкой «скоро» — заглушка не выдаётся за работающий тур.
  */
-export const DEMOS: { title: string; text: string; steps: number; tour?: 's01' }[] = [
+export const DEMOS: { title: string; text: string; steps: number; tour?: TourKind }[] = [
   { title: 'Разбор смены S01', text: 'План, потери и решение мастера', steps: 4, tour: 's01' },
-  { title: 'Когда не хватает данных', text: 'S10: 100 минут без связи', steps: 3 },
+  { title: 'Когда не хватает данных', text: 'S10: 100 минут без связи', steps: 3, tour: 's10' },
   { title: '21 день работы станка', text: 'Ускорение, прогноз и проверка', steps: 4 },
 ]

@@ -42,6 +42,10 @@ const overview = (pending = 2): TourOverview => ({
   oee: 0.76,
   incomplete_reasons: [],
   pending_events: pending,
+  observed_good: null,
+  no_signal_seconds: 0,
+  signal_gap: null,
+  coverage: 1,
 })
 
 /**

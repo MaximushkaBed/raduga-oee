@@ -1,13 +1,12 @@
 /**
- * Экран 15 «Учебный разбор S01» — `/demo/sessions/:sessionId/steps/:step`.
+ * Экран 15 «Учебные разборы S01 и S10» — `/demo/sessions/:sessionId/steps/:step`.
  *
  * Данные: `GET /demo/sessions/{id}` (прогресс), `…/workspace/shifts/{shift}/analysis` (показатели копии),
- * `…/workspace/events/{event}` (остановка D0 с записями и решением). Всё — в личной копии учебных
+ * `…/workspace/events/{event}` (свидетельства выбранной остановки). Всё — в личной копии учебных
  * данных: рабочая организация не меняется (docs/architecture/demo-s01.md).
  *
  * Правила: шаг засчитывает сервер. «Далее» на текущем шаге — `POST …/steps/{n}/complete`, на уже
- * пройденном — просто переход. Шаг 3 засчитывается только с версией сохранённого решения: нажатие
- * без решения ничего не подделывает. «Выйти из демо» сохраняет прогресс до конца срока копии.
+ * пройденном — просто переход. На шаге 3 сервер проверяет версию решения S01 или область ОТК в S10. «Выйти из демо» сохраняет прогресс до конца срока копии.
  */
 import { useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
@@ -21,13 +20,13 @@ import type { EventDetail } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
 import { EvidenceList } from './events/EvidenceList'
+import { IncompleteShiftStep } from './tour/IncompleteShiftStep'
 import { TourDecision } from './tour/TourDecision'
 import { TourDecisionSummary, TourEventFacts, TourKpis, TourStepper } from './tour/TourParts'
 import {
-  completeBody,
+  type QualityScope,
   DECISION_STEP,
-  STEP_COUNT,
-  STEP_GUIDE,
+  TOURS,
   startTour,
   stepPath,
   tourUrl,
@@ -42,7 +41,6 @@ const CRUMBS = [
     Помощь
   </Link>,
   'Демонстрация',
-  'Разбор смены S01',
 ]
 
 export function TourPage() {
@@ -50,7 +48,7 @@ export function TourPage() {
   const session = useAsync(() => api.get<TourSession>(tourUrl(sessionId)), [sessionId])
   const s = session.data
 
-  if (!s)
+  if (!s || s.id !== sessionId || session.error)
     return (
       <Shell crumbs={CRUMBS}>
         {session.error?.status === 404 ? (
@@ -70,7 +68,7 @@ export function TourPage() {
 
   const step = visibleStep(rawStep, s)
   if (step === null) return <Navigate to={stepPath(s.id, s.current_step)} replace />
-  return <TourScreen session={s} step={step} onSession={session.setData} reloadSession={session.reload} />
+  return <TourScreen key={s.id} session={s} step={step} onSession={session.setData} reloadSession={session.reload} />
 }
 
 function TourScreen({
@@ -96,6 +94,11 @@ function TourScreen({
       ]),
     [s.id, s.shift_id, s.event_id, s.completed_steps],
   )
+  const [scope, setScope] = useState<QualityScope | null>(null)
+  const scenario = TOURS[s.tour]
+  const guide = scenario.guide[step]
+  const stepCount = s.steps.length
+  const decisionStep = s.tour === 's01' && step === DECISION_STEP
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
 
@@ -115,18 +118,17 @@ function TourScreen({
   const isCurrent = step === s.current_step && !s.completed
   // Шаг решения засчитывается с версией решения из карточки D0. Прогресс и карточка перечитываются
   // параллельно, и «можно завершить» может прийти раньше самой карточки с решением — тогда ждём её.
-  const canAdvance = !isCurrent || (s.can_complete_step && (step !== DECISION_STEP || !!event?.decision))
+  const submission = guide.submission?.({ revision: event?.decision?.revision ?? null, scope })
+  const materialReady = !!work.data && !work.error && (s.tour !== 's10' || step !== 2 || !!work.data[0].signal_gap)
+  const canAdvance = materialReady && (!isCurrent || (s.can_complete_step && submission !== null))
 
   const next = () =>
     run(async () => {
       if (isCurrent) {
-        const r = await api.post<TourSession>(
-          tourUrl(s.id, `/steps/${step}/complete`),
-          completeBody(step, event?.decision?.revision ?? null),
-        )
+        const r = await api.post<TourSession>(tourUrl(s.id, `/steps/${step}/complete`), submission ?? undefined)
         onSession(r)
       }
-      if (step < STEP_COUNT) navigate(stepPath(s.id, step + 1))
+      if (step < stepCount) navigate(stepPath(s.id, step + 1))
     }, 'Не удалось перейти к следующему шагу.')
 
   const exit = () =>
@@ -140,7 +142,7 @@ function TourScreen({
 
   const restart = () =>
     run(async () => {
-      const fresh = await startTour(org!, s.id)
+      const fresh = await startTour(org!, s.tour, s.id)
       navigate(stepPath(fresh.id, fresh.current_step))
     }, 'Не удалось начать заново.')
 
@@ -149,12 +151,12 @@ function TourScreen({
   }
 
   return (
-    <Shell crumbs={CRUMBS}>
+    <Shell crumbs={[...CRUMBS, scenario.title]}>
       <div className="tour-banner">
         <span className="tour-play" aria-hidden="true">
           ▶
         </span>
-        <b>Демонстрация · Разбор смены S01</b>
+        <b>Демонстрация · {scenario.title}</b>
         <span className="tour-copy">Учебная копия</span>
         <button type="button" className="link" onClick={() => void exit()} disabled={busy}>
           Выйти из демо
@@ -163,25 +165,39 @@ function TourScreen({
       <TourStepper session={s} step={step} />
       <div className="tour-layout">
         <div className="tour-main">
-          {work.data && event ? (
-            <StepBody step={step} sessionId={s.id} overview={work.data[0]} event={event} onSaved={onDecisionSaved} />
+          {work.data && event && !work.error ? (
+            s.tour === 's10' ? (
+              <IncompleteShiftStep
+                step={step}
+                overview={work.data[0]}
+                event={event}
+                completed={s.completed}
+                scope={scope}
+                onScope={(value) => {
+                  setScope(value)
+                  setActionError('')
+                }}
+              />
+            ) : (
+              <StepBody step={step} sessionId={s.id} overview={work.data[0]} event={event} onSaved={onDecisionSaved} />
+            )
           ) : (
             <PageState error={work.error} onRetry={() => void work.reload()} />
           )}
         </div>
         <aside className="tour-side" aria-label="Подсказка шага">
           <span className="tour-badge">
-            Шаг {step} из {STEP_COUNT}
+            Шаг {step} из {stepCount}
           </span>
-          <h2>{STEP_GUIDE[step].title}</h2>
-          <p>{STEP_GUIDE[step].text}</p>
-          {step === DECISION_STEP && work.data && !event?.decision && <Forecast overview={work.data[0]} />}
+          <h2>{guide.title}</h2>
+          <p>{guide.text}</p>
+          {decisionStep && work.data && !event?.decision && <Forecast overview={work.data[0]} />}
           {actionError && (
             <div className="alert alert-error" role="alert">
               {actionError}
             </div>
           )}
-          {s.completed && step === STEP_COUNT ? (
+          {s.completed && step === stepCount ? (
             <>
               <div className="alert alert-ok" role="status">
                 Демонстрация пройдена.
@@ -201,9 +217,9 @@ function TourScreen({
                 onClick={() => void next()}
                 disabled={busy || !canAdvance}
               >
-                {STEP_GUIDE[step].next}
+                {guide.next}
               </button>
-              {!canAdvance && step === DECISION_STEP && !event?.decision && (
+              {!canAdvance && decisionStep && !event?.decision && (
                 <p className="muted small">Сначала сохраните решение.</p>
               )}
             </>
@@ -252,7 +268,7 @@ function StepBody({
         <TourKpis overview={overview} />
       </>
     )
-  if (step === STEP_COUNT)
+  if (step === 4)
     return (
       <>
         <h1>Результат</h1>
