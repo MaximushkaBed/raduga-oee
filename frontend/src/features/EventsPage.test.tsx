@@ -211,11 +211,32 @@ describe('EventsPage: доказательства и исходная запи�
     expect(Object.fromEntries(req.search)).toEqual({
       schema: 'controller_messages',
       record_id: 'ctl-101',
+      machine: 'TPA-01',
       shift: 'S01',
     })
 
     await user.click(within(dialog).getByRole('button', { name: 'Закрыть' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('потоковое сообщение без CSV-пакета показывает номер, время записи на сервере и исходное время станка', async () => {
+    const user = userEvent.setup()
+    const row = {
+      ...makeRawRecord(),
+      filename: 'stream',
+      batch_id: null,
+      seq: 17,
+      available_at: '2026-11-01T04:41:00Z',
+      ingested_at: '2026-12-01T04:45:11Z',
+      payload: { time: '2026-11-01T09:40:07+05:00', message: 'PRESSURE_DROP' },
+    }
+    await openEvents({ ...pageRoutes(), [`GET ${ORG}/sources/training-01/records`]: reply({ data: [row] }) })
+    await user.click(within(evidenceList()).getAllByRole('button', { name: /Открыть в источнике/ })[0])
+    const dialog = screen.getByRole('dialog', { name: 'Исходная запись' })
+    expect(await within(dialog).findByText(/Потоковая запись № 17/)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent(/Принято сервером.*09:45/)
+    expect(dialog).toHaveTextContent(/Доступно с.*09:41/)
+    expect(dialog).toHaveTextContent('2026-11-01T09:40:07+05:00')
   })
 
   it('ошибка загрузки исходной записи — текст сервера в окне', async () => {

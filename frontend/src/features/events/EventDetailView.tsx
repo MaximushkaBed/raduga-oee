@@ -42,7 +42,7 @@ export function EventDetailView({
   queue: EventRow[]
   onNext: (id: string) => void
 }) {
-  const { raw, open: openRaw, close: closeRaw } = useRawRecord(org, source, event.shift)
+  const { raw, open: openRaw, close: closeRaw } = useRawRecord(org, source, event.shift, event.machine)
   const assessment = useEventAssessment(org, event, explainOnOpen, onChanged, refreshAssessment)
   // На полном экране очередь уже перечитывает карточку при переходах ремонта. Панель смены подписана отдельно.
   useLiveUpdates(

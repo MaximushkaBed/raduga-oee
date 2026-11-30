@@ -158,7 +158,7 @@ def ingest_events(
         prev = sources_crud.record_by_key(db, org.id, source.id, STREAM_TYPES[etype], key)
         if prev is not None:
             if prev.payload_hash != payload_hash:
-                raise StreamError(i, "conflict_existing_key")
+                raise StreamError(i, "conflict_existing_key", "cycle_no" if etype == "cycle" else None)
             stats["duplicate"] += 1
             continue
 
@@ -171,7 +171,7 @@ def ingest_events(
             break_start=p["start"] if etype == "planned_break" else None,
         )
         if duplicate_fact:
-            raise StreamError(i, "conflict_existing_key")
+            raise StreamError(i, "conflict_existing_key", "cycle_no" if etype == "cycle" else None)
         if etype == "shift":
             # Смена уже есть в источнике, хотя её исходной записи нет: не перезаписываем молча.
             if shift is not None:

@@ -13,7 +13,7 @@ export interface RawRecordState {
  * Исходная строка CSV для записи-доказательства («Открыть в источнике»): `GET /sources/{s}/records`
  * по схеме, id записи и смене. Окно открывается сразу с «Загрузка…», затем показывает строку или ошибку.
  */
-export function useRawRecord(org: string, source: string, shift: string) {
+export function useRawRecord(org: string, source: string, shift: string, machine: string) {
   const [raw, setRaw] = useState<RawRecordState | null>(null)
   // номер последнего открытия: ответ на прежний клик (или после «Закрыть») не должен подменить окно
   const seq = useRef(0)
@@ -24,7 +24,7 @@ export function useRawRecord(org: string, source: string, shift: string) {
     let next: RawRecordState
     try {
       const r = await api.get<{ data: RawRecord[] }>(
-        orgUrl(org, `/sources/${source}/records${qs({ schema, record_id: recordId, shift })}`),
+        orgUrl(org, `/sources/${source}/records${qs({ schema, record_id: recordId, shift, machine })}`),
       )
       // пустой ответ — запись не найдена; без этого окно навсегда осталось бы в «Загрузка…»
       next = r.data[0] ? { ev: recordId, data: r.data[0] } : { ev: recordId, error: 'Исходная запись не найдена.' }

@@ -1,7 +1,7 @@
 /**
- * Окно «Исходная запись»: строка CSV, из которой импортировано свидетельство, с файлом, номером
- * строки и пакетом импорта — чтобы мастер мог сверить вывод с источником (ADR-0003: факты не меняются).
+ * Оригинал свидетельства: реквизиты CSV или порядок и время доставки из потока (ADR-0003).
  */
+import { dateTime } from '../../shared/format'
 import type { RawRecordState } from './useRawRecord'
 
 /** Показывает загрузку, ошибку или поля исходной строки. */
@@ -18,7 +18,29 @@ export function RawRecordDialog({ raw, onClose }: { raw: RawRecordState; onClose
       {raw.data && (
         <>
           <div className="muted small">
-            Файл {raw.data.filename}, строка {raw.data.row} · пакет импорта {raw.data.batch_id.slice(0, 8)}
+            {raw.data.batch_id != null ? (
+              <>
+                Файл {raw.data.filename}, строка {raw.data.row} · пакет импорта {raw.data.batch_id.slice(0, 8)}
+              </>
+            ) : (
+              <>
+                Потоковая запись{raw.data.seq != null && ` № ${raw.data.seq}`}
+                <div>
+                  {raw.data.ingested_at ? (
+                    <>
+                      Принято сервером <time dateTime={raw.data.ingested_at}>{dateTime(raw.data.ingested_at)}</time>
+                    </>
+                  ) : (
+                    'Время приёма неизвестно'
+                  )}
+                </div>
+                {raw.data.available_at && raw.data.available_at !== raw.data.ingested_at && (
+                  <div>
+                    Доступно с <time dateTime={raw.data.available_at}>{dateTime(raw.data.available_at)}</time>
+                  </div>
+                )}
+              </>
+            )}
           </div>
           <table className="table compact">
             <tbody>
