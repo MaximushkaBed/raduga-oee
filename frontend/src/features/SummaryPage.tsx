@@ -70,7 +70,7 @@ export function SummaryPage() {
         onSource={setSource}
       />
       <SummaryKpis totals={o.totals} rows={o.machines} />
-      <FloorPlan area={AREA_CRUMB} rows={o.machines} attention={o.attention} shiftUrl={open} />
+      <FloorPlan area={AREA_CRUMB} rows={o.machines} attention={o.attention} shiftUrl={open} source={source} />
       <PendingEventsPanel pending={o.pending_events} source={source} canDecide={o.permissions?.decide ?? true} />
 
       <section className="panel" aria-labelledby="summary-shifts">

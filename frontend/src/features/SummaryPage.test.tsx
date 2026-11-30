@@ -94,7 +94,11 @@ describe('SummaryPage: итоги дня и станки', () => {
     const r = row(/TPA-01 · S01/)
     expect(r).toHaveClass('tone-row', 'below')
     const cells = within(r).getAllByRole('cell').map(cellText)
-    expect(cells[0]).toBe('TPA-01 · S01Крышка 38 ммНе выполнено')
+    expect(cells[0]).toBe('TPA-01 · S01Крышка 38 мм · история станкаНе выполнено')
+    expect(within(r).getByRole('link', { name: 'история станка' })).toHaveAttribute(
+      'href',
+      '/machines/TPA-01?source=training-01',
+    )
     expect(cells[1]).toBe('1 368 из 1 50091,2%')
     expect(cells.slice(2, 4)).toEqual(['76,0%', '50 мин'])
     expect(cells[5]).toBe('2 всего1 на проверке')
@@ -159,8 +163,14 @@ describe('SummaryPage: внимание и очередь', () => {
     await loaded()
     const plan = screen.getByRole('region', { name: 'Схема участка «Пластмассы»' })
     expect(plan).toHaveTextContent('Условный план')
-    const cards = within(within(plan).getByRole('list', { name: 'Станки участка' })).getAllByRole('link')
+    const list = within(plan).getByRole('list', { name: 'Станки участка' })
+    // карточка — ссылка на смену; под мини-графиком — отдельная ссылка на историю станка
+    const cards = [...list.querySelectorAll<HTMLAnchorElement>('a.floor-machine')]
     expect(cards).toHaveLength(2)
+    expect(within(list).getByRole('link', { name: 'История TPA-01 →' })).toHaveAttribute(
+      'href',
+      '/machines/TPA-01?source=training-01',
+    )
     expect(cards[0]).toHaveAttribute('href', '/shifts/shift-s01?source=training-01')
     expect(cards[0]).toHaveClass('below')
     expect(cards[0]).toHaveTextContent('TPA-01Не выполнил задание')

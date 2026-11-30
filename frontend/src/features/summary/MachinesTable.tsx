@@ -53,7 +53,10 @@ export function MachinesTable({
                       {r.machine} · {r.shift}
                     </b>
                   </Link>
-                  <div className="muted small">{r.product}</div>
+                  <div className="muted small">
+                    {r.product} ·{' '}
+                    <Link to={`/machines/${encodeURIComponent(r.machine)}${qs({ source })}`}>история станка</Link>
+                  </div>
                   <TonePill tone={tone} />
                   {tone === 'none' && (
                     <details className="summary-why">

@@ -227,3 +227,71 @@ class SearchData(BaseModel):
 
 class SearchResponse(BaseModel):
     data: SearchData
+
+
+class HistoryPart(BaseModel):
+    """Отрезок ленты состояний смены в секундах от её начала."""
+
+    state: str
+    from_s: float
+    to_s: float
+
+
+class HistoryShift(BaseModel):
+    """Смена станка в истории: итог, лента от начала смены и средний цикл по 15-минутным ячейкам."""
+
+    shift_id: str
+    shift: str
+    date: str
+    product: str
+    start: str
+    end: str
+    complete: bool
+    open: bool
+    incomplete_reasons: list[str]
+    good: int | None
+    target_good: int
+    fulfillment: float | None
+    oee: float | None
+    stop_seconds: float
+    no_signal_seconds: float
+    ideal_cycle_s: float
+    timeline: list[HistoryPart]
+    cycle_bins: list[float | None] = Field(description="Средний цикл в ячейке, с; null — циклов не было.")
+
+
+class HourStats(BaseModel):
+    """Час смены по всем сменам станка: секунды состояний и в скольких сменах они были."""
+
+    hour: int
+    run_seconds: float
+    stop_seconds: float
+    no_signal_seconds: float
+    stop_shifts: int
+    no_signal_shifts: int
+
+
+class HistoryFinding(BaseModel):
+    """Повторяющаяся закономерность по часам смены — не причина; число смен рядом."""
+
+    state: Literal["STOP", "NO_SIGNAL"]
+    from_hour: int
+    to_hour: int
+    share: float = Field(description="Доля минут состояния за все смены, пришедшаяся на окно часов.")
+    shifts_in_window: int
+    shifts_with_state: int
+    shifts_total: int
+
+
+class MachineHistory(BaseModel):
+    """История станка в источнике: смены, разбивка по часам смены, находки и профиль цикла (медиана по сменам)."""
+
+    machine: str
+    source: str
+    machines: list[str]
+    hours: int
+    cycle_bin_minutes: int
+    shifts: list[HistoryShift]
+    by_hour: list[HourStats]
+    findings: list[HistoryFinding]
+    cycle_profile: list[float | None]

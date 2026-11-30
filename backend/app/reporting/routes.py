@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
@@ -21,11 +21,13 @@ from app.reporting import overview as shift_overview
 from app.reporting import search as production_search
 from app.reporting import shift_analysis
 from app.reporting.correlations import correlation_report
+from app.reporting.machine_history import machine_history
 from app.reporting.schemas import (
     CorrelationReport,
     CyclePage,
     CyclePageQuery,
     EpisodeList,
+    MachineHistory,
     SearchQuery,
     SearchResponse,
     SourceDetail,
@@ -128,6 +130,18 @@ def overview(
         raise forbidden("Нет доступа к производственным данным.")
     src = source_queries.get_source(db, ctx, source)
     return shift_overview.overview_summary(db, ctx, src, date)
+
+
+@router.get("/organizations/{org_slug}/machines/{machine}/history", response_model=MachineHistory)
+def machine_history_route(
+    machine: Annotated[str, Path(min_length=1, max_length=64)],
+    source: str,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """История станка в источнике: смены внахлёст, часы смены, находки. Право production.read на станок."""
+    src = source_queries.get_source(db, ctx, source)
+    return machine_history(db, ctx, src, machine)
 
 
 @router.get("/organizations/{org_slug}/analytics/correlations", response_model=CorrelationReport)

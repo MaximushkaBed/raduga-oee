@@ -13,6 +13,7 @@
  */
 import { useRef } from 'react'
 import { Link } from 'react-router-dom'
+import { qs } from '../../shared/api'
 import { minutes, pct } from '../../shared/format'
 import { plural } from '../../shared/plural'
 import { BuildingPlan } from './BuildingPlan'
@@ -41,11 +42,13 @@ export function FloorPlan({
   rows,
   attention,
   shiftUrl,
+  source,
 }: {
   area: string
   rows: SummaryRow[]
   attention: AttentionItem[]
   shiftUrl: (shiftId: string) => string
+  source: string
 }) {
   const layout = floorLayout(rows.length)
   // ширина карточки — доля пролёта, чтобы три карточки ряда не налезали друг на друга
@@ -100,6 +103,9 @@ export function FloorPlan({
                 >
                   <MachineCard row={r} to={shiftUrl(r.shift_id)} />
                   <ShiftStrip row={r} />
+                  <Link className="floor-history" to={`/machines/${encodeURIComponent(r.machine)}${qs({ source })}`}>
+                    История {r.machine} →
+                  </Link>
                 </li>
               ))}
             </ul>

@@ -6,7 +6,7 @@
  * флажками и сравнить (`shifts/selection.ts`); клик по строке по-прежнему открывает смену.
  */
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
@@ -129,7 +129,14 @@ export function ShiftsPage() {
                         <TonePill tone={tone} />
                       </td>
                       <td>
-                        <span className="nowrap">{s.machine}</span>
+                        <Link
+                          className="nowrap"
+                          to={`/machines/${encodeURIComponent(s.machine)}${qs({ source })}`}
+                          onClick={(e) => e.stopPropagation()}
+                          title="История станка"
+                        >
+                          {s.machine}
+                        </Link>
                         <div className="muted small">{s.product}</div>
                       </td>
                       <td className="output-cell">

@@ -26,6 +26,7 @@ import { HelpPage } from './features/HelpPage'
 import { HelpArticlePage } from './features/HelpArticlePage'
 import { TourPage } from './features/TourPage'
 import { AnalyticsPage } from './features/AnalyticsPage'
+import { MachinePage } from './features/MachinePage'
 import { Shell } from './app/Shell'
 import { Empty, Loading } from './features/common'
 
@@ -79,6 +80,7 @@ export default function App() {
         <Route path="/events" element={<EventsIndex />} />
         <Route path="/events/:eventId" element={<EventsPage />} />
         <Route path="/analytics" element={<AnalyticsPage />} />
+        <Route path="/machines/:machine" element={<MachinePage />} />
         <Route path="/scenarios" element={<ScenariosPage />} />
         <Route path="/scenarios/new" element={<ScenarioNewPage />} />
         <Route path="/scenarios/compare" element={<ComparePage />} />
