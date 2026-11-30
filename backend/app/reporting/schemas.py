@@ -184,7 +184,12 @@ SearchKind = Literal["machine", "shift", "event", "scenario"]
 class SearchQuery(BaseModel):
     """Фильтры поиска страницы. Курсор указывает на ранее видимый результат того же запроса."""
 
-    q: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00]+$")
+    q: str = Field(
+        min_length=1,
+        max_length=200,
+        pattern=r"^[^\x00]+$",
+        description="Код или буквальная подстрока. В названиях и свидетельствах слова также ищутся по русским словоформам.",
+    )
     source: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00]+$")
     kind: SearchKind | None = None
     machine: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00]+$")

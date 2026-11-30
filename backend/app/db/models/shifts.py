@@ -16,6 +16,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    column,
+    func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -123,7 +126,16 @@ class ControllerMessage(Base):
     """Сообщение контроллера станка — одно из двух типов свидетельств для разбора остановки."""
 
     __tablename__ = "controller_messages"
-    __table_args__ = (UniqueConstraint("shift_id", "record_id"),)
+    __table_args__ = (
+        UniqueConstraint("shift_id", "record_id"),
+        Index("ix_shifts_message_fts", text("to_tsvector('russian'::regconfig, message)"), postgresql_using="gin"),
+        Index(
+            "ix_shifts_message_substring",
+            func.lower(column("message")).label("search_text"),
+            postgresql_using="gin",
+            postgresql_ops={"search_text": "public.gin_trgm_ops"},
+        ),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))
     record_id: Mapped[str] = mapped_column(String(64))

@@ -1,4 +1,4 @@
-# Физическая схема БД `61c99e28b7bb`
+# Физическая схема БД `9041983d5955`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -112,6 +112,8 @@
 - `controller_messages_shift_id_fkey` — `FOREIGN KEY (shift_id) REFERENCES shifts(id)`
 - `controller_messages_pkey` — `PRIMARY KEY (id)`
 - `controller_messages_shift_id_record_id_key` — `UNIQUE (shift_id, record_id)`
+- `CREATE INDEX ix_shifts_message_fts ON public.controller_messages USING gin (to_tsvector('russian'::regconfig, message))`
+- `CREATE INDEX ix_shifts_message_substring ON public.controller_messages USING gin (lower(message) gin_trgm_ops)`
 
 ## cycles
 
@@ -349,6 +351,8 @@
 - `master_notes_shift_id_fkey` — `FOREIGN KEY (shift_id) REFERENCES shifts(id)`
 - `master_notes_pkey` — `PRIMARY KEY (id)`
 - `master_notes_shift_id_record_id_revision_key` — `UNIQUE (shift_id, record_id, revision)`
+- `CREATE INDEX ix_investigations_comment_fts ON public.master_notes USING gin (to_tsvector('russian'::regconfig, comment))`
+- `CREATE INDEX ix_investigations_comment_substring ON public.master_notes USING gin (lower(comment) gin_trgm_ops)`
 
 ## memberships
 

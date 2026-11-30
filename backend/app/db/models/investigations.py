@@ -16,6 +16,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    column,
+    func,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -37,6 +39,15 @@ class MasterNote(Base):
     __table_args__ = (
         UniqueConstraint("shift_id", "record_id", "revision"),
         CheckConstraint('"end" > start AND revision > 0', name="ck_master_notes_window"),
+        Index(
+            "ix_investigations_comment_fts", text("to_tsvector('russian'::regconfig, comment)"), postgresql_using="gin"
+        ),
+        Index(
+            "ix_investigations_comment_substring",
+            func.lower(column("comment")).label("search_text"),
+            postgresql_using="gin",
+            postgresql_ops={"search_text": "public.gin_trgm_ops"},
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     shift_id: Mapped[str] = mapped_column(ForeignKey("shifts.id"))

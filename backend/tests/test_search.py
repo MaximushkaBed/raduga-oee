@@ -122,3 +122,52 @@ def test_cursor_rechecks_current_scope(as_user):
     finally:
         with session_factory().begin() as db:
             db.get(RoleAssignment, key).scope_ids = previous
+
+
+def test_russian_word_forms_rank_and_current_note(as_user):
+    operator = as_user("dmitry")
+    events = operator.get(ORG + "/events", params={"source": "training-01"}).json()["data"]
+    left, right = events[:2]
+    for event, comment in [(left, "Проверка аварийного резервного насоса"), (right, "Аварийный насос выключен")]:
+        operator.post(
+            ORG + "/notes",
+            json={"shift_id": event["shift_id"], "start": event["start"], "end": event["end"], "comment": comment},
+        ).raise_for_status()
+    filters = {"kind": "event", "source": "training-01", "machine": "TPA-01", "limit": 1}
+    first = search(operator, "аварийный насос", **filters)
+    assert first["counts"] == {"event": 2} and first["items"][0]["id"] == right["id"]
+    second = search(operator, "аварийный насос", cursor=first["next_cursor"], **filters)
+    assert second["items"][0]["id"] == left["id"] and "насоса" in second["items"][0]["snippet"]
+    assert second["next_cursor"] is None
+    assert search(operator, "насос резервный", **filters)["items"][0]["id"] == left["id"]
+    assert search(operator, "аварийный % насос", **filters)["total"] == 0
+
+
+def test_literal_symbols_and_last_cursor_share_one_result_set(as_user):
+    from sqlalchemy import event as sql_events
+
+    from app.db.session import engine
+
+    client = as_user("sergey")
+    stop = client.get(ORG + "/events", params={"source": "training-01"}).json()["data"][0]
+    phrase = r"датчик%_\контроль"
+    client.post(
+        ORG + "/notes",
+        json={"shift_id": stop["shift_id"], "start": stop["start"], "end": stop["end"], "comment": phrase},
+    ).raise_for_status()
+    hit = search(client, phrase)["items"][0]
+    assert hit["id"] == stop["id"] and hit["snippet"] == phrase
+    assert search(client, r"датчик%X\контроль")["total"] == 0
+    selects = []
+
+    def count_reads(conn, cursor, statement, parameters, context, many):
+        if "stop_events" in statement:
+            selects.append(statement)
+
+    sql_events.listen(engine(), "before_cursor_execute", count_reads)
+    try:
+        after = search(client, phrase, cursor="event." + stop["id"])
+    finally:
+        sql_events.remove(engine(), "before_cursor_execute", count_reads)
+    assert after == {"items": [], "counts": {"event": 1}, "total": 1, "next_cursor": None}
+    assert len(selects) == 1
