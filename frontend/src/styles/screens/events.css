@@ -277,6 +277,24 @@
   margin: 8px 0;
   padding-left: 22px;
 }
+/* списки-карточки в раскрывающихся блоках (похожие остановки, записи мастера, исключённые смены):
+   у каждой записи своя рамка, а абзацы внутри — без браузерных отступов */
+.history > ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.history > ul > li {
+  padding: 8px 12px;
+  border-left: 3px solid var(--divider);
+  border-radius: 6px;
+  background: var(--surface-muted);
+}
+.history > ul > li p {
+  margin: 2px 0 0;
+}
 
 /*
  * Предложения сотрудников (ProposalsBlock): светлая панель с рамкой — не синяя, как анализ ИИ,

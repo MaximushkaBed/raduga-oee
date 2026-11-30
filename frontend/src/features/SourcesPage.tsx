@@ -19,7 +19,7 @@ import { ErrorBox, Loading } from './common'
 import { codeTitle, type Report, type SourceInfo } from './source/importCodes'
 
 /** Подписи статусов пакета; незнакомый статус показывается как есть. */
-const BATCH_STATUS: Record<string, string> = { committed: 'принят', preview: 'проверка' }
+const BATCH_STATUS: Record<string, string> = { committed: 'принят', preview: 'ждёт подтверждения' }
 
 /** Список источников и форма импорта CSV. */
 export function SourcesPage() {
@@ -73,7 +73,9 @@ export function SourcesPage() {
       <div className="page-head">
         <div>
           <h1>Источники</h1>
-          <div className="subtitle">Загрузка CSV со станков: проверка, затем явное принятие пакета</div>
+          <div className="subtitle">
+            Загрузите CSV со станков: сначала система проверит файлы, затем вы подтвердите загрузку
+          </div>
         </div>
       </div>
       {list.error && <ErrorBox error={list.error} />}

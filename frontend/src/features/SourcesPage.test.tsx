@@ -70,7 +70,7 @@ describe('SourcesPage: источники и история пакетов', () 
     expect(committed).toHaveTextContent('shifts.csv, cycles.csv')
     expect(committed).toHaveTextContent('412')
     expect(committed).not.toHaveTextContent('b1c2d3e4-0000')
-    expect(screen.getByRole('row', { name: /ffff0000/ })).toHaveTextContent('проверка')
+    expect(screen.getByRole('row', { name: /ffff0000/ })).toHaveTextContent('ждёт подтверждения')
   })
 
   it('неизвестный статус пакета показывается как есть', async () => {
