@@ -6,6 +6,7 @@ from typing import Literal, Self
 from pydantic import AwareDatetime, BaseModel, Field, computed_field, field_validator, model_validator
 
 from app.investigations.schemas import RepairOrderOut
+from app.shifts.metrics import ObservedOee, UnavailableObservedOee
 
 
 class StreamTarget(BaseModel):
@@ -135,6 +136,7 @@ class ShiftAnalysisReport(BaseModel, extra="allow"):
     """Разбор смены сохраняет существующие поля отчёта и добавляет проверенный итог для учёта."""
 
     accounting: AccountingSummary
+    observed_period: ObservedOee | UnavailableObservedOee | None
 
 
 class ImportedFile(BaseModel):

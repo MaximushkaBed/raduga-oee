@@ -292,6 +292,13 @@ export interface Analysis {
   cycles: { no: number; end: string; duration_s: number; produced: number }[]
   events: EventRow[]
   downtime_by_category_seconds: Record<string, number>
+  observed_period?:
+    | { oee: number; observed_seconds: number }
+    | {
+        oee: null
+        reason: 'quality_missing' | 'quality_scope' | 'state_coverage' | 'cycle_coverage' | 'quality_mismatch'
+      }
+    | null
   accounting?: AccountingSummary
   permissions: { decide: boolean; ask_ai: boolean; raw_read: boolean }
 }

@@ -5,8 +5,17 @@
 import { minutes, pct, timeSec } from '../../shared/format'
 import type { Analysis } from '../../shared/types'
 
+const observedReason = {
+  quality_missing: 'Нет сводки ОТК.',
+  quality_scope: 'Сводка ОТК охватывает всю смену. Выпуск за известное время отдельно не указан.',
+  state_coverage: 'По ленте состояний нельзя установить наблюдаемое плановое время.',
+  cycle_coverage: 'Интервалы циклов не подтверждают всё зарегистрированное время работы.',
+  quality_mismatch: 'Количество изделий в записях циклов и ОТК не согласовано.',
+}
+
 export function DataAlerts({ analysis }: { analysis: Analysis }) {
   const mt = analysis.metrics
+  const period = analysis.observed_period
   return (
     <>
       {mt.open && mt.live && (
@@ -27,7 +36,15 @@ export function DataAlerts({ analysis }: { analysis: Analysis }) {
           {mt.quality_scope === 'observed_cycles_only' && (
             <>Сводка качества относится только к зарегистрированным циклам. </>
           )}
-          Полный OEE и выполнение задания неизвестны; числа ниже относятся к наблюдаемой части.
+          Полный OEE и выполнение задания неизвестны.
+          {/* observed_period.oee — годные из ОТК × идеальное время изделия / секунды RUN и STOP из ленты станка. */}
+          {period && (
+            <div>
+              {period.oee === null
+                ? `OEE за наблюдаемое время неизвестен. ${observedReason[period.reason]}`
+                : `OEE за наблюдаемое время — ${pct(period.oee, 1)} за ${minutes(period.observed_seconds)}.`}
+            </div>
+          )}
         </div>
       )}
     </>

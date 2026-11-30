@@ -41,6 +41,7 @@ const s01 = (overrides: Partial<Analysis> = {}) =>
 const s10 = () =>
   makeAnalysis({
     context: { ...makeAnalysis().context, shift: 'S10', shift_id: 'shift-s01' },
+    observed_period: { oee: 0.787714, observed_seconds: 21000 },
     states: [
       state('st-1', 'RUN', at('08:00:00'), at('10:00:00')),
       state('st-2', 'NO_SIGNAL', at('10:00:00'), at('11:40:00')),
@@ -226,7 +227,7 @@ describe('OverviewPage: неизвестное — «—», а не 0 (D08, D13)
     await loaded()
     expect(kpi('Выполнение задания')).toHaveTextContent(/^Выполнение задания—План/)
     expect(kpi('Годные изделия (наблюдаемые)')).toHaveTextContent(`2 757Недовыпуск не установлен`)
-    expect(kpi('OEE')).toHaveTextContent('OEE—нет полного покрытия')
+    expect(kpi('OEE')).toHaveTextContent('OEE—есть интервалы без связи')
     expect(within(kpi('OEE')).getByRole('button')).toBeDisabled()
     expect(kpi('Брак')).toHaveTextContent('Брак— шт—')
     for (const k of ['Выполнение задания', 'OEE', 'Брак'])
@@ -241,6 +242,25 @@ describe('OverviewPage: неизвестное — «—», а не 0 (D08, D13)
     expect(alert).toHaveTextContent('Нет связи 100 мин, покрытие 77,8%.')
     expect(alert).toHaveTextContent('Сводка качества относится только к зарегистрированным циклам.')
     expect(alert).toHaveTextContent('Полный OEE и выполнение задания неизвестны')
+    expect(alert).toHaveTextContent('OEE за наблюдаемое время — 78,8% за 350 мин.')
+  })
+
+  it('объясняет, почему без сводки ОТК нельзя дать OEE даже за известное время', async () => {
+    const analysis = s10()
+    analysis.metrics = makeMetrics({
+      complete: false,
+      oee: null,
+      quality_scope: null,
+      good: null,
+      rejected: null,
+      produced: null,
+      incomplete_reasons: ['quality_missing'],
+    })
+    analysis.observed_period = { oee: null, reason: 'quality_missing' }
+    renderOverview(undefined, reply(analysis))
+    await loaded()
+    expect(kpi('OEE')).toHaveTextContent('нет сводки ОТК')
+    expect(screen.getByText('OEE за наблюдаемое время неизвестен. Нет сводки ОТК.')).toBeInTheDocument()
   })
 
   it('«нет связи» на ленте — штриховка, в легенде — «Нет связи (неизвестно)»; «Что, если» не предлагается', async () => {

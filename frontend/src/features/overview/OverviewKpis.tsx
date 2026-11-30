@@ -5,6 +5,7 @@
  * (закрыта, нет NO_SIGNAL, сводка ОТК `whole_shift`), иначе `null` → «—», причины — в `incomplete_reasons`.
  */
 import { fulfillmentPercent, int, pct } from '../../shared/format'
+import { incompleteTitle } from '../../shared/incomplete'
 import type { Metrics } from '../../shared/types'
 import { rejectShareText, shortfallText } from './shiftView'
 
@@ -28,7 +29,9 @@ export function OverviewKpis({
       {/* metrics.good = produced − rejected из quality_summaries (сводка ОТК, не сумма по cycles);
           недовыпуск metrics.shortfall = max(target_good − good, 0) в штуках */}
       <div className="kpi">
-        <span className="kpi-label">Годные изделия{!metrics.complete && ' (наблюдаемые)'}</span>
+        <span className="kpi-label">
+          Годные изделия{(metrics.open || metrics.quality_scope === 'observed_cycles_only') && ' (наблюдаемые)'}
+        </span>
         <b className="kpi-value">{int(metrics.good)}</b>
         <span className="kpi-sub">{shortfallText(metrics.shortfall, metrics.overrun)}</span>
       </div>
@@ -49,7 +52,7 @@ export function OverviewKpis({
           <span className="kpi-sub">
             {metrics.complete
               ? `${pct(metrics.availability, 1)} × ${pct(metrics.performance)} × ${pct(metrics.quality)}`
-              : 'нет полного покрытия'}
+              : metrics.incomplete_reasons.map(incompleteTitle).join(' · ') || 'недостаточно данных'}
           </span>
         </button>
       </div>
