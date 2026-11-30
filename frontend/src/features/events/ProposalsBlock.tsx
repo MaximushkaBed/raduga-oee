@@ -51,7 +51,11 @@ export function ProposalsBlock({
         Предложения сотрудников{event.proposals.length > 0 && ` (${event.proposals.length})`}
       </h3>
       <p className="muted small">Мнение сотрудников о причине. Окончательную причину сохраняет мастер.</p>
-      {withdrawError && <p role="alert">{withdrawError}</p>}
+      {withdrawError && (
+        <div className="alert alert-error" role="alert">
+          {withdrawError}
+        </div>
+      )}
       <ProposalList
         withdraw={withdraw}
         withdrawing={withdrawing}

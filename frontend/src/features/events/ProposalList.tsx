@@ -59,16 +59,6 @@ export function ProposalList({
             <p className="proposal-category">
               Предлагает: <b>{proposalCategoryTitle(p.category)}</b>
             </p>
-            {p.can_withdraw && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={withdrawing !== null}
-                onClick={() => withdraw(p.id)}
-              >
-                {withdrawing === p.id ? 'Отзываем…' : 'Отозвать предложение'}
-              </button>
-            )}
             {p.comment && <p className="proposal-comment">«{p.comment}»</p>}
             {p.evidence.length === 0 ? (
               <p className="muted small">Без ссылок на свидетельства.</p>
@@ -104,6 +94,19 @@ export function ProposalList({
                     )
                   })}
                 </ul>
+              </div>
+            )}
+            {/* отзыв — действие над всей карточкой, поэтому кнопка под ней, а не между полями */}
+            {p.can_withdraw && (
+              <div className="proposal-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={withdrawing !== null}
+                  onClick={() => withdraw(p.id)}
+                >
+                  {withdrawing === p.id ? 'Отзываем…' : 'Отозвать предложение'}
+                </button>
               </div>
             )}
           </li>

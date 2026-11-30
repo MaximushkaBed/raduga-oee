@@ -285,7 +285,8 @@
 .proposal-comment {
   margin: 8px 0 0 54px;
 }
-.proposal-refs {
+.proposal-refs,
+.proposal-actions {
   margin: 8px 0 0 54px;
 }
 .proposal-refs ul {
