@@ -62,13 +62,18 @@ def list_runs(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_
 
 @router.get("/organizations/{org_slug}/runs/{run_id}")
 def get_run(run_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Карточка прогона с лентой событий. Право scenarios.read на станок прогона."""
+    """Карточка прогона с лентой событий. Право scenarios.read на станок прогона.
+
+    Для завершённого воспроизведения comparison.identical учитывает показатели и окна остановок.
+    comparison.first_stop_difference содержит первый различающийся record_id и интервалы replay/template
+    (start, end в ISO 8601). Отсутствующий интервал и отсутствие расхождения обозначаются null.
+    """
     return run_queries.run_dict(db, ctx, run_queries.get_run(db, ctx, run_id))
 
 
 @router.post("/organizations/{org_slug}/runs/{run_id}/commands")
 def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Команда прогону (пауза, скорость, следующая смена…). Только владелец прогона с runs.control_own."""
+    """Команда владельца прогона с runs.control_own. Возвращает ту же карточку и сверку, что GET runs/{run_id}."""
     run = run_queries.get_run(db, ctx, run_id)
     if run.created_by != ctx.user.id or not ctx.can("runs.control_own", run_queries.run_machine(db, run)):
         raise forbidden("Управлять прогоном может только его владелец.")

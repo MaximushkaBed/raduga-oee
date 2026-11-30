@@ -463,6 +463,27 @@ describe('RunPage: живой экран воспроизведения', () => 
     expect(fetch.callsTo('POST', `${ORG}/runs`)[0].body).toEqual({ template_shift_id: 'shift-s01', speed: 5000 })
   })
 
+  it('указывает запись STOP и исходный интервал, если остановка потерялась в прогоне', async () => {
+    const done = makeRun({
+      status: 'completed',
+      comparison: {
+        ...comparison(),
+        identical: false,
+        stop_events: { replay: 1, template: 2 },
+        first_stop_difference: {
+          record_id: 'S01-D0',
+          replay: null,
+          template: { start: at('09:40:00'), end: at('10:10:00') },
+        },
+      },
+    })
+    renderRun(reply(done), { analysis: reply(makeAnalysis()) })
+    const row = await screen.findByRole('row', { name: /Остановка S01-D0/ })
+    expect(row).toHaveTextContent('Нет записи')
+    expect(row).toHaveTextContent('09:40:00–10:10:00')
+    expect(screen.getByText('есть расхождения')).toBeInTheDocument()
+  })
+
   it('сверка с расхождением помечена, неизвестное значение — «—», а не 0', async () => {
     const done = makeRun({
       status: 'completed',

@@ -14,11 +14,11 @@ from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso
 from app.db.models.accounts import User
-from app.db.models.shifts import Shift
+from app.db.models.shifts import Shift, StopEvent
 from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.models.sources import DataSource, RawRecord
 from app.shifts import metrics
-from app.shifts.queries import shift_events, shift_input
+from app.shifts.queries import shift_input
 from app.simulation import generator
 from app.simulation.emulator import SPEEDS, generator_version
 
@@ -90,6 +90,37 @@ def run_machine(db: Session, run: SimulationRun) -> str:
     if run.kind == "scenario":
         return db.get(ScenarioVersion, run.scenario_version_id).spec["machine_id"]
     return db.get(Shift, run.template_shift_id).machine.external_id
+
+
+def _replay_comparison(db: Session, replay: Shift, template: Shift) -> dict:
+    """Сверяет показатели и закрытые остановки. Один record_id обозначает одно исходное наблюдение STOP."""
+    replay_calc = metrics.compute(shift_input(db, replay, with_cycles=False))
+    template_calc = metrics.compute(shift_input(db, template, with_cycles=False))
+    keys = {k: {"replay": replay_calc[k], "template": template_calc[k]} for k in REPLAY_COMPARISON_KEYS}
+
+    stops = {replay.id: {}, template.id: {}}
+    rows = db.execute(
+        select(StopEvent.shift_id, StopEvent.state_record_id, StopEvent.start, StopEvent.end).where(
+            StopEvent.shift_id.in_(stops)
+        )
+    )
+    for shift_id, record_id, start, end in rows:
+        stops[shift_id][record_id] = (start, end)
+
+    actual, expected = stops[replay.id], stops[template.id]
+    difference = None
+    for record_id in sorted(actual.keys() | expected.keys()):
+        if actual.get(record_id) != expected.get(record_id):
+            difference = {"record_id": record_id}
+            for side, window in (("replay", actual.get(record_id)), ("template", expected.get(record_id))):
+                difference[side] = {"start": iso(window[0]), "end": iso(window[1])} if window else None
+            break
+    return {
+        "keys": keys,
+        "stop_events": {"replay": len(actual), "template": len(expected)},
+        "first_stop_difference": difference,
+        "identical": difference is None and all(v["replay"] == v["template"] for v in keys.values()),
+    }
 
 
 def run_dict(db: Session, ctx: OrgContext, run: SimulationRun, with_feed: bool = True) -> dict:
@@ -178,16 +209,7 @@ def run_dict(db: Session, ctx: OrgContext, run: SimulationRun, with_feed: bool =
             else None
         )
         if run.kind == "replay" and run.status == "completed" and replay_shift is not None:
-            replay_calc = metrics.compute(shift_input(db, replay_shift))
-            template_calc = metrics.compute(shift_input(db, tpl))
-            out["comparison"] = {
-                "keys": {k: {"replay": replay_calc[k], "template": template_calc[k]} for k in REPLAY_COMPARISON_KEYS},
-                "stop_events": {
-                    "replay": len(shift_events(db, replay_shift)),
-                    "template": len(shift_events(db, tpl)),
-                },
-                "identical": all(replay_calc[k] == template_calc[k] for k in REPLAY_COMPARISON_KEYS),
-            }
+            out["comparison"] = _replay_comparison(db, replay_shift, tpl)
     return out
 
 

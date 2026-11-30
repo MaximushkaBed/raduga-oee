@@ -305,6 +305,11 @@ export interface RunInfo {
   comparison?: {
     keys: Record<string, { replay: number | null; template: number | null }>
     stop_events: { replay: number; template: number }
+    first_stop_difference?: {
+      record_id: string
+      replay: { start: string; end: string } | null
+      template: { start: string; end: string } | null
+    } | null
     identical: boolean
   }
 }

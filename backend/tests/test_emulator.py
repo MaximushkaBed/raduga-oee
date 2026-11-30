@@ -68,7 +68,7 @@ def test_events_arrive_in_order_without_future(as_user):
     assert "messages" in r["counts"] and "notes" not in r["counts"]  # заметка 09:41–10:10 публикуется в конце интервала
 
 
-def test_stop_appears_when_it_ends_and_final_equals_s01(as_user):
+def test_stop_appears_when_it_ends_and_final_equals_s01(as_user, monkeypatch):
     c = as_user("sergey")
     run = _start(c)
     _advance_to(run["id"], "10:11")
@@ -80,9 +80,12 @@ def test_stop_appears_when_it_ends_and_final_equals_s01(as_user):
     detail = c.get(f"{ORG}/events/{events[0]['id']}").json()
     assert [x["record_id"] for x in detail["evidence"]] == ["S01-A0", "S01-N0"]
 
+    # Перезапущенный исполнитель восстанавливает расписание из CSV и продолжает с курсора в БД.
+    monkeypatch.setattr(emulator, "_cache", {})
     _advance_to(run["id"])
     r = c.get(f"{ORG}/runs/{run['id']}").json()
     assert r["status"] == "completed" and r["events_delivered"] == r["events_total"]
+    assert r["comparison"]["first_stop_difference"] is None
     assert r["comparison"]["identical"] and r["comparison"]["stop_events"] == {"replay": 2, "template": 2}
     a = c.get(f"{ORG}/shifts/{r['replay_shift_id']}/analysis").json()
     assert a["status"] == "completed" and a["metrics"]["oee"] == pytest.approx(0.76) and a["metrics"]["good"] == 1368
@@ -221,3 +224,31 @@ def test_replay_requires_csv_template(as_user):
     run = _start(c)
     response = c.post(f"{ORG}/runs", json={"template_shift_id": run["replay_shift_id"]})
     assert response.status_code == 422 and response.json()["error"]["code"] == "template_without_source_rows"
+
+
+def test_replay_comparison_detects_changed_and_missing_stop(as_user):
+    from app.db.models.shifts import StopEvent
+
+    client = as_user("sergey")
+    run = _start(client)
+    _advance_to(run["id"])
+    url = f"{ORG}/runs/{run['id']}"
+    shift_id = run["replay_shift_id"]
+    with dbmod.session_factory().begin() as db:
+        stop = db.scalars(select(StopEvent).where(StopEvent.shift_id == shift_id).order_by(StopEvent.start)).first()
+        record_id, stop_id = stop.state_record_id, stop.id
+        stop.end -= timedelta(minutes=1)
+    comparison = client.get(url).json()["comparison"]
+    assert comparison["stop_events"] == {"replay": 2, "template": 2}
+    assert comparison["keys"]["oee"] == {"replay": 0.76, "template": 0.76}
+    assert not comparison["identical"]
+    mismatch = comparison["first_stop_difference"]
+    assert mismatch["record_id"] == record_id
+    assert mismatch["replay"]["end"].endswith("10:09:00+05:00")
+    assert mismatch["template"]["end"].endswith("10:10:00+05:00")
+    with dbmod.session_factory().begin() as db:
+        db.delete(db.get(StopEvent, stop_id))
+    comparison = client.get(url).json()["comparison"]
+    assert comparison["stop_events"] == {"replay": 1, "template": 2}
+    assert not comparison["identical"]
+    assert comparison["first_stop_difference"] == {**mismatch, "replay": None}
