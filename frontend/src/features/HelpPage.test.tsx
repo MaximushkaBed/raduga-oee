@@ -46,9 +46,12 @@ describe('HelpPage: каталог', () => {
     expect(row).toHaveAttribute('href', '/help/oee')
     expect(screen.getByRole('link', { name: /Загрузить CSV/ })).toHaveAttribute('href', '/help/csv-import')
     const demos = screen.getByRole('region', { name: 'Попробовать на примере' })
-    const soon = within(demos).getAllByRole('button', { name: 'Скоро' })
-    expect(soon).toHaveLength(1)
-    soon.forEach((b) => expect(b).toBeDisabled())
+    // пример на 21 день — готовый прогон стенда: карточка ведёт на «Прогноз», а не висит «скоро»
+    expect(within(demos).queryByRole('button', { name: 'Скоро' })).toBeNull()
+    expect(within(demos).getByRole('link', { name: 'Смотреть: 21 день работы станка' })).toHaveAttribute(
+      'href',
+      '/forecasts',
+    )
     // по умолчанию в caps нет demos.use
     expect(within(demos).getByRole('button', { name: 'Начать: Разбор смены S01' })).toBeDisabled()
     expect(within(demos).getByRole('button', { name: 'Начать: Когда не хватает данных' })).toBeDisabled()

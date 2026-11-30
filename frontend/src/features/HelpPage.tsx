@@ -148,7 +148,8 @@ function Demos() {
             <span className="help-row-text">
               <b>{d.title}</b>
               <span className="muted">
-                {d.text} · {d.steps} {plural(d.steps, 'шаг', 'шага', 'шагов')}
+                {d.text}
+                {d.steps !== undefined && ` · ${d.steps} ${plural(d.steps, 'шаг', 'шага', 'шагов')}`}
               </span>
             </span>
             {d.tour ? (
@@ -162,6 +163,10 @@ function Demos() {
               >
                 {opening === d.tour ? 'Открываем…' : 'Начать'}
               </button>
+            ) : d.to ? (
+              <Link className="btn btn-primary" to={d.to} aria-label={`Смотреть: ${d.title}`}>
+                Смотреть
+              </Link>
             ) : (
               <button type="button" className="btn btn-primary" disabled title="Этот пример — следующий этап">
                 Скоро
