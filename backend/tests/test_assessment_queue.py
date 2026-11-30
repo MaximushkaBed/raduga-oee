@@ -66,6 +66,21 @@ def _proposal(category):
     }
 
 
+def test_opening_panel_reuses_finished_assessment(as_user, fake_model, assessment_worker):
+    client = as_user("sergey")
+    event_id = _events(client, 1)[0]
+    url = f"{ORG}/events/{event_id}/assessments"
+    model = fake_model(_proposal("failure"))
+    first = _enqueue(client, event_id)
+    assert assessment_worker() >= 1
+    response = client.post(url, params={"if_missing": True})
+    assert response.status_code == 200
+    assert response.json()["assessment_id"] == first
+    assert response.json()["status"] == "proposed"
+    assert assessment_worker() == 0
+    model.generate.assert_called_once()
+
+
 def test_queue_reads_latest_assessments_in_one_query(as_user):
     """При совпадении времени очередь и карточка выбирают одну и ту же попытку, включая ошибку."""
     client = as_user("sergey")

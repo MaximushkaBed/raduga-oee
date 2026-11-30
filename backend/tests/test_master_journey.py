@@ -142,6 +142,7 @@ def test_master_journey_import_decide_reimport(as_user, journey_source):
     assert decision["category"] == "failure" and decision["revision"] == 1
     assert decision["author"] == "Сергей Волков"
     cats = body["downtime_by_category_seconds"]
+    assert body["allocation"] == {"from_category": "pending", "to_category": "failure", "seconds": 1800}
     assert (cats["failure"], cats["pending"], cats["total"]) == (1800, 1200, 3000)
     assert body["invariants"]["stop_seconds"] == 3000 and body["invariants"]["oee"] == pytest.approx(0.76)
     assert body["pending_count"] == 1

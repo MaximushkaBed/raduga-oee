@@ -67,23 +67,33 @@ def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = D
 
 
 @router.post(
-    "/organizations/{org_slug}/events/{event_id}/assessments", status_code=202, response_model=AssessmentAccepted
+    "/organizations/{org_slug}/events/{event_id}/assessments",
+    status_code=202,
+    response_model=AssessmentAccepted,
+    responses={200: {"model": AssessmentAccepted, "description": "Сохранённая оценка при открытии панели"}},
 )
 def assess(
     org_slug: str,
     event_id: str,
     request: Request,
+    response: Response,
+    if_missing: bool = False,
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
-    """Постановка анализа причины ИИ в очередь (202, status=running; результат — опросом события).
+    """Поставить анализ причины в очередь. Новая или выполняемая оценка возвращает 202.
 
+    При if_missing=true завершённая попытка возвращает 200. Результат доступен в карточке события.
     Право ai.ask на станок. Модель вызывает отдельный исполнитель (app.investigations.worker, ADR-0015).
     После ожидания блокировки сервер повторно проверяет сессию, доступ к станку и право запуска.
     Выход из аккаунта даёт 401, станок вне области — 404.
     """
     stop_event = stop_events.get_event(db, ctx, event_id, permission="production.read")
-    assessment = assessments.start_assessment(db, ctx, stop_event, lambda: refresh_org_context(request, db, org_slug))
+    assessment = assessments.start_assessment(
+        db, ctx, stop_event, lambda: refresh_org_context(request, db, org_slug), if_missing=if_missing
+    )
+    if assessment.status != "running":
+        response.status_code = 200
     return {
         "assessment_id": assessment.id,
         "status": assessment.status,
@@ -155,7 +165,10 @@ def decide(
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
-    """Решение мастера о причине (новая версия; 409 при устаревшей версии). Право decisions.confirm."""
+    """Сохранить причину с правом decisions.confirm. Устаревшая версия даёт 409.
+
+    Ответ содержит переход категорий и учтённые секунды принятой ревизии, общий простой и OEE смены.
+    """
     stop_event = stop_events.get_event(db, ctx, event_id, permission="production.read")
     try:
         return decisions.save_decision(

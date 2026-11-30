@@ -9,6 +9,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
+from app.db.crud.decisions import EventDecisions
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.investigations.policy import CATEGORY_TITLES
@@ -33,7 +34,7 @@ def decision_dict(d: MasterDecision | None) -> dict | None:
     }
 
 
-def decision_response(db: Session, event: StopEvent, applied_revision: int, *, replayed: bool) -> dict:
+def decision_response(db: Session, event: StopEvent, applied: MasterDecision, *, replayed: bool) -> dict:
     """Ревизия команды неизменна. Категории и счётчик пересмотра учитывают действующие решения смены."""
     shift = event.shift
     inp = shift_input(db, shift, with_cycles=False)
@@ -41,7 +42,14 @@ def decision_response(db: Session, event: StopEvent, applied_revision: int, *, r
     review = ShiftReview.for_shift(db, shift.id)
     return {
         "decision": decision_dict(review.decision_for(event.state_record_id)),
-        "applied_revision": applied_revision,
+        "applied_revision": applied.revision,
+        "allocation": {
+            "from_category": EventDecisions(db, event.id).category_before(applied.revision),
+            "to_category": applied.category,
+            "seconds": metrics.planned_stop_seconds(
+                metrics.Interval(event.start, event.end), metrics.Interval(inp.start, inp.horizon), inp.breaks
+            ),
+        },
         "replayed": replayed,
         "pending_count": review.pending_count,
         "downtime_by_category_seconds": metrics.downtime_by_category_seconds(inp, review.categories()),

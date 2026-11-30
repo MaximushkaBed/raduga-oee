@@ -392,6 +392,12 @@ def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list
     return episodes
 
 
+def planned_stop_seconds(stop: Interval, window: Interval, breaks: list[Interval]) -> float:
+    """Учтённая часть STOP в доступном окне смены за вычетом плановых перерывов."""
+    clipped = _clip(stop, window)
+    return _union_seconds(_subtract(clipped, breaks)) if clipped else 0.0
+
+
 def downtime_by_category_seconds(shift: ShiftIn, categories: dict[str, str]) -> dict[str, float]:
     """Распределяет плановые секунды STOP по решениям для исходных записей состояний.
 
@@ -402,8 +408,7 @@ def downtime_by_category_seconds(shift: ShiftIn, categories: dict[str, str]) -> 
     window = Interval(shift.start, shift.horizon)
     for state in shift.states:
         if state.state == "STOP":
-            clipped = _clip(Interval(state.start, state.end or window.end), window)
-            if clipped:
-                out[categories.get(state.record_id, "pending")] += _union_seconds(_subtract(clipped, shift.breaks))
+            stop = Interval(state.start, state.end or window.end)
+            out[categories.get(state.record_id, "pending")] += planned_stop_seconds(stop, window, shift.breaks)
     out["total"] = sum(out.values())
     return out

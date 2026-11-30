@@ -66,7 +66,7 @@ def save_decision(
     decisions = EventDecisions(db, locked_id)
     previous = _find_replay(decisions, active.user.id, command, idempotency_key)
     applied = previous or _append_decision(decisions, event, active.user.id, command, idempotency_key)
-    response = decision_response(db, event, applied.revision, replayed=previous is not None)
+    response = decision_response(db, event, applied, replayed=previous is not None)
     db.commit()
     if previous is None:
         log_event(log, logging.INFO, "decision.confirmed", event_id=locked_id, revision=applied.revision)

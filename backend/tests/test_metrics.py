@@ -135,6 +135,11 @@ def test_category_minutes_keep_total():
     first_stop = next(st for st in shift.states if st.state == "STOP")
     cats = metrics.downtime_by_category_seconds(shift, {first_stop.record_id: "other"})
     assert cats["other"] == 1800 and cats["pending"] == 1200 and cats["total"] == 3000
+    shift.breaks.append(metrics.Interval(first_stop.start, first_stop.start + timedelta(minutes=10)))
+    counted = metrics.planned_stop_seconds(
+        metrics.Interval(first_stop.start, first_stop.end), metrics.Interval(shift.start, shift.horizon), shift.breaks
+    )
+    assert counted == metrics.downtime_by_category_seconds(shift, {first_stop.record_id: "other"})["other"] == 1200
 
 
 def test_legacy_invalid_duration_breaks_slowdown_series():

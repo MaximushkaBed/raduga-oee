@@ -124,11 +124,20 @@ class ShiftInvariants(BaseModel):
     oee: float | None
 
 
+class StopAllocation(BaseModel):
+    """Категории до и после принятой ревизии и учтённые секунды этой остановки."""
+
+    from_category: Literal["pending", "failure", "changeover", "material_wait", "other"]
+    to_category: Literal["failure", "changeover", "material_wait", "other"]
+    seconds: float
+
+
 class DecisionResult(BaseModel):
     """Ревизия команды может отличаться от текущей при повторе с ключом идемпотентности."""
 
     decision: DecisionOut
     applied_revision: int
+    allocation: StopAllocation
     replayed: bool
     pending_count: int
     downtime_by_category_seconds: dict[str, float]
@@ -149,11 +158,14 @@ class AssessmentLinks(BaseModel):
     event: str
 
 
+AssessmentStatus = Literal["running", "proposed", "needs_clarification", "insufficient_evidence", "error"]
+
+
 class AssessmentAccepted(BaseModel):
-    """Оценка принята в очередь или уже выполняется для этой остановки."""
+    """Новое задание, уже выполняемое или сохранённый результат при открытии панели."""
 
     assessment_id: str
-    status: Literal["running"]
+    status: AssessmentStatus
     links: AssessmentLinks
 
 
@@ -168,7 +180,7 @@ class AssessmentOut(BaseModel):
     """Вывод, ссылки на переданные записи и проверка актуальности набора свидетельств."""
 
     id: str
-    status: Literal["running", "proposed", "needs_clarification", "insufficient_evidence", "error"]
+    status: AssessmentStatus
     category: str | None
     category_title: str | None
     explanation: str | None

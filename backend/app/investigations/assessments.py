@@ -85,11 +85,17 @@ def finish_exhausted_assessments(db: Session, *, event_id: str | None = None) ->
 
 
 def start_assessment(
-    db: Session, ctx: OrgContext, event: StopEvent, refresh_context: Callable[[], OrgContext]
+    db: Session,
+    ctx: OrgContext,
+    event: StopEvent,
+    refresh_context: Callable[[], OrgContext],
+    *,
+    if_missing: bool = False,
 ) -> CauseAssessment:
     """Поставить оценку в очередь и вернуть сохранённую запись.
 
     Повторный запрос, пока оценка остановки ещё идёт, получает ту же запись.
+    При открытии панели if_missing также сохраняет результат уже завершённой попытки.
     Блокировка остановки и уникальный индекс исключают дубликаты задания.
     """
     ctx.require("ai.ask", event.shift.machine.external_id)
@@ -100,11 +106,12 @@ def start_assessment(
     active.require("ai.ask", event.shift.machine.external_id)
     finish_exhausted_assessments(db, event_id=locked_id)
     attempts = EventAssessments(db, locked_id)
-    running = attempts.running()
-    if running is not None:
-        # request_id подставляет форматтер: так ответ 202 связывается с уже существующим заданием
-        log_event(log, logging.INFO, "assessment.reused", assessment_id=running.id)
-        return running
+    # Две открытые панели используют одну оценку, даже если исполнитель успел закончить между запросами.
+    existing = assessment_crud.latest_assessments(db, [locked_id]).get(locked_id) if if_missing else attempts.running()
+    if existing is not None:
+        db.commit()
+        log_event(log, logging.INFO, "assessment.reused", assessment_id=existing.id)
+        return existing
     inp = assessment_input(event, evidence_for(db, event))
     settings = get_settings()
     assessment = attempts.enqueue(

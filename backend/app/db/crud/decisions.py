@@ -72,6 +72,13 @@ class EventDecisions:
             self._rows().where(MasterDecision.author_user_id == author_id, MasterDecision.idempotency_key == key)
         )
 
+    def category_before(self, revision: int) -> str:
+        """До первого решения минуты на проверке. При повторе читаем предшественника именно принятой версии."""
+        if revision == 1:
+            return "pending"
+        query = self._rows().with_only_columns(MasterDecision.category).where(MasterDecision.revision == revision - 1)
+        return self.db.execute(query).scalar_one()
+
     def history(self) -> Sequence[MasterDecision]:
         """Все ревизии остановки от первого решения до действующего."""
         return self.db.scalars(self._rows().order_by(MasterDecision.revision)).all()

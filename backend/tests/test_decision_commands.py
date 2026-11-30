@@ -30,7 +30,8 @@ def test_replay_after_correction(decision_url, caplog):
     url = f"{event_url}/decision"
     headers = {"Idempotency-Key": "first-choice"}
     first = {"expected_version": version, "category": "other", "comment": "  Проверено  "}
-    client.put(url, json=first, headers=headers).raise_for_status()
+    original = client.put(url, json=first, headers=headers)
+    original.raise_for_status()
     second = {"expected_version": version + 1, "category": "failure"}
     updated = client.put(url, json=second)
     updated.raise_for_status()
@@ -43,6 +44,10 @@ def test_replay_after_correction(decision_url, caplog):
     replay = client.put(url, json=first | {"comment": "Проверено"}, headers=headers)
     replay.raise_for_status()
     result = replay.json()
+    assert result["allocation"] == original.json()["allocation"]
+    assert result["allocation"]["to_category"] == "other"
+    assert updated.json()["allocation"]["from_category"] == "other"
+    assert updated.json()["allocation"]["to_category"] == "failure"
     assert result["replayed"] and result["applied_revision"] == version + 1
     assert result["decision"] == updated.json()["decision"]
     assert result["decision"]["revision"] == version + 2
