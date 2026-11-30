@@ -7,11 +7,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import API_PREFIX, get_settings
-from app.core.errors import not_found
+from app.core.errors import forbidden, not_found
 from app.db.models.demo import DemoSession
 from app.db.models.investigations import MasterDecision
 from app.db.session import get_db
-from app.demo.tours import sessions, workspace
+from app.demo.tours import datasets, sessions, workspace
 from app.demo.tours.schemas import CompleteStep, Id, ReturnContext, SessionView, StartTour, TourOverview
 from app.investigations import decisions, events
 from app.investigations.decision_queries import pending_count
@@ -21,7 +21,7 @@ from app.investigations.schemas import DecisionIn, DecisionResult, EventDetail
 from app.shifts.metrics import compute
 from app.shifts.queries import shift_input
 
-router = APIRouter(prefix=f"{API_PREFIX}/demo/sessions", tags=["Учебный разбор S01"])
+router = APIRouter(prefix=f"{API_PREFIX}/demo/sessions", tags=["Учебные разборы"])
 DB = Annotated[Session, Depends(get_db)]
 
 
@@ -41,8 +41,8 @@ Owned = Annotated[DemoSession, Depends(own_session)]
     responses={200: {"model": SessionView, "description": "Возобновлена личная копия"}},
 )
 def start(body: StartTour, request: Request, response: Response, db: DB):
-    """Открыть учебную S01. Гость получает отдельную HttpOnly cookie, сотруднику нужно demos.use."""
-    tour, secret, created = sessions.start(db, request, body)
+    """Открыть собственную учебную смену. Гость получает отдельную HttpOnly cookie, сотруднику нужно demos.use."""
+    result, secret, created = sessions.start(db, request, body)
     if secret:
         response.set_cookie(
             sessions.GUEST_COOKIE,
@@ -55,7 +55,7 @@ def start(body: StartTour, request: Request, response: Response, db: DB):
         )
     response.status_code = 201 if created else 200
     response.headers["Cache-Control"] = "no-store"
-    return sessions.view(db, tour)
+    return result
 
 
 @router.get("/{session_id}", response_model=SessionView)
@@ -66,8 +66,8 @@ def read(tour: Owned, db: DB):
 
 @router.post("/{session_id}/steps/{step}/complete", response_model=SessionView)
 def complete(step: Annotated[int, Path(ge=1, le=4)], tour: Owned, db: DB, body: CompleteStep | None = None):
-    """Завершить шаг один раз. Для шага 3 обязательна сохранённая версия решения в собственной копии."""
-    return sessions.complete(db, tour, step, body.decision_revision if body else None)
+    """Завершить шаг один раз. На третьем шаге S01 предъявляют версию решения, в S10 подтверждают область сводки ОТК."""
+    return sessions.complete(db, tour, step, body or CompleteStep())
 
 
 @router.post("/{session_id}/exit", response_model=ReturnContext)
@@ -79,15 +79,23 @@ def leave(session_id: Id, request: Request, db: DB):
 
 @router.get("/{session_id}/workspace/shifts/{shift_id}/analysis", response_model=TourOverview)
 def overview(shift_id: str, tour: Owned, db: DB):
-    """План, годные, простой и OEE из личной S01, очередь по действующим решениям в ней."""
+    """План, годные, простой и OEE из личной смены, очередь по действующим решениям в ней."""
     event = workspace.target(db, tour)
     if event.shift_id != shift_id:
         raise not_found("Смена не найдена.")
     shift = event.shift
-    workspace.local_context(db, tour).require("production.read", shift.machine.external_id)
+    ctx = workspace.local_context(db, tour)
+    ctx.require("production.read", shift.machine.external_id)
     metrics = compute(shift_input(db, shift))
+    gap = None
+    if tour.dataset_version == datasets.S10.version:
+        ctx.require("sources.raw.read", shift.machine.external_id)
+        gap = workspace.signal_gap(db, tour)
     return {
         **metrics,
+        "good": metrics["good"] if metrics["quality_scope"] == "whole_shift" else None,
+        "observed_good": metrics["good"] if metrics["quality_scope"] == "observed_cycles_only" else None,
+        "signal_gap": {"filename": gap.filename, "row": gap.row_number, "payload": gap.payload} if gap else None,
         "shift_id": shift.id,
         "machine": shift.machine.external_id,
         "target_good": shift.target_good,
@@ -104,7 +112,7 @@ def _target_event(db: Session, tour: DemoSession, event_id: str):
 
 @router.get("/{session_id}/workspace/events/{event_id}", response_model=EventDetail)
 def evidence(event_id: str, tour: Owned, db: DB):
-    """Свидетельства D0 и сохранённое решение с историей в пространстве обучения."""
+    """Свидетельства учебной остановки и сохранённое решение с историей в пространстве обучения."""
     event = _target_event(db, tour, event_id)
     ctx = workspace.local_context(db, tour)
     ctx.require("evidence.read", event.shift.machine.external_id)
@@ -113,7 +121,9 @@ def evidence(event_id: str, tour: Owned, db: DB):
         "propose": False,
         "raw_read": False,
         "ask_ai": False,
-        "decide": tour.completed_steps == 2 and ctx.can("decisions.confirm", event.shift.machine.external_id),
+        "decide": tour.dataset_version == datasets.S01.version
+        and tour.completed_steps == 2
+        and ctx.can("decisions.confirm", event.shift.machine.external_id),
     }
     return detail
 
@@ -132,6 +142,8 @@ def decide(
     """На шаге 3 создать версию решения в личной копии по штатным правилам подтверждения."""
     event = _target_event(db, tour, event_id)
     ctx = workspace.local_context(db, tour)
+    if tour.dataset_version != datasets.S01.version:
+        raise forbidden("В этом туре доступно только чтение свидетельств.")
     if tour.completed_steps != 2:
         # После перехода к результату потерянный HTTP-ответ можно получить по старому ключу.
         # Блокировка демосессии удерживается до commit решения; новый ключ после шага 3 запрещён.

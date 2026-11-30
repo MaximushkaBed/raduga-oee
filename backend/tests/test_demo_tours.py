@@ -134,16 +134,16 @@ def test_member_resume_restart_expiry_and_cleanup(as_user):
 
 @pytest.mark.parametrize("failure", ["missing", "after_import"])
 def test_invalid_fixture_rolls_back_private_tenant(app_, monkeypatch, tmp_path, failure):
-    from app.demo.tours import workspace
+    from app.demo.tours import datasets, workspace
 
     if failure == "missing":
-        monkeypatch.setattr(workspace, "PARTICIPANT_DIR", tmp_path)
+        monkeypatch.setattr(datasets, "PARTICIPANT_DIR", tmp_path)
     else:
         committed = workspace.ingestion.commit_batch
 
         def fail_after_import(*args):
             committed(*args)
-            raise workspace.DatasetUnavailable("Учебная копия не прошла заключительную проверку.")
+            raise datasets.DatasetUnavailable("Учебная копия не прошла заключительную проверку.")
 
         monkeypatch.setattr(workspace.ingestion, "commit_batch", fail_after_import)
     client = TestClient(app_)
@@ -219,3 +219,74 @@ def test_guest_capacity_preserves_resume_and_restart(app_, monkeypatch):
     assert full.status_code == 429 and full.json()["error"]["code"] == "demo_capacity"
     replacement = start(guest, restart_from=first["id"])
     assert start(guest)["id"] == replacement["id"] != first["id"]
+
+
+@pytest.mark.parametrize("guest", [True, False])
+def test_s10_has_private_progress_gap_and_conflicting_evidence(guest, app_, as_user):
+    browser = TestClient(app_) if guest else as_user("sergey")
+    origin = {} if guest else {"organization": "raduga-demo"}
+    first = start(browser, **origin)
+    first_url = f"{TOURS}/{first['id']}"
+    browser.post(first_url + "/steps/1/complete").raise_for_status()
+    second = start(browser, tour="s10", **origin)
+    assert second["tour"] == "s10" and len(second["steps"]) == 3
+    assert different_sources(first, second)
+    assert start(browser, **origin)["completed_steps"] == 1
+    assert start(browser, tour="s10", **origin) == second
+    url = f"{TOURS}/{second['id']}"
+    analysis = f"{url}/workspace/shifts/{second['shift_id']}/analysis"
+    card = f"{url}/workspace/events/{second['event_id']}"
+    stats = browser.get(analysis).json()
+    assert stats["machine"] == "TPA-02"
+    assert stats["quality_scope"] == "observed_cycles_only" and stats["observed_good"] == 2757
+    assert stats["good"] is None and stats["oee"] is None and stats["fulfillment"] is None
+    assert stats["no_signal_seconds"] == 6000 and stats["coverage"] == pytest.approx(7 / 9)
+    assert stats["stop_seconds"] == 38 * 60 and "no_signal" in stats["incomplete_reasons"]
+    gap = stats["signal_gap"]
+    assert (gap["filename"], gap["payload"]["record_id"], gap["payload"]["state"]) == (
+        "states.csv",
+        "S10-G",
+        "NO_SIGNAL",
+    )
+    event = browser.get(card).json()
+    assert event["record_id"] == "S10-D2"
+    assert {e["record_id"] for e in event["evidence"]} == {"S10-A2", "S10-N2"}
+    assert not event["permissions"]["decide"]
+    assert browser.get(f"{first_url}/workspace/events/{second['event_id']}").status_code == 404
+    assert browser.get(f"{url}/workspace/shifts/{first['shift_id']}/analysis").status_code == 404
+    for step in (1, 2):
+        browser.post(f"{url}/steps/{step}/complete").raise_for_status()
+    assert browser.put(card + "/decision", json={"category": "failure", "expected_version": 0}).status_code == 403
+    for answer in ({}, {"quality_scope": "whole_shift"}):
+        assert browser.post(url + "/steps/3/complete", json=answer).status_code == 409
+    for _ in range(2):
+        result = browser.post(url + "/steps/3/complete", json={"quality_scope": "observed_cycles_only"}).json()
+        assert result["completed"] and not result["can_complete_step"]
+    assert browser.post(url + "/steps/4/complete").status_code == 404
+    assert browser.post(url + "/exit").json()["screen"] == "help"
+    assert start(browser, tour="s10", **origin)["completed"]
+    assert browser.post(TOURS, json={"tour": "s10", "restart_from": first["id"], **origin}).status_code == 404
+    replacement = start(browser, tour="s10", restart_from=second["id"], **origin)
+    assert replacement["completed_steps"] == 0 and browser.get(url).status_code == 404
+    assert browser.get(first_url).json()["completed_steps"] == 1
+
+
+def test_s10_damaged_dataset_preserves_guest_session(app_, monkeypatch):
+    from app.demo.tours import datasets
+
+    guest = TestClient(app_)
+    s01 = start(guest)
+    s10 = start(guest, tour="s10")
+    original_files = datasets.files
+
+    def modified_set(dataset):
+        files = original_files(dataset)
+        name, data = files[0]
+        return [(name, data.replace(b"3650", b"3600")), *files[1:]]
+
+    monkeypatch.setattr(datasets, "files", modified_set)
+    failed = guest.post(TOURS, json={"tour": "s10", "restart_from": s10["id"]})
+    assert failed.status_code == 503 and failed.json()["error"]["code"] == "demo_dataset_unavailable"
+    assert failed.json()["request_id"] == failed.headers["X-Request-ID"]
+    assert start(guest, tour="s10") == s10
+    assert start(guest) == s01

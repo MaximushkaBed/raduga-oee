@@ -19,7 +19,7 @@ from app.db.models.demo import DemoSession
 from app.db.models.shifts import Shift
 from app.db.types import utcnow
 from app.demo.seed import import_fixtures, seed_demo
-from app.demo.tours import workspace
+from app.demo.tours import datasets, workspace
 from app.demo.tours.cleanup import purge_expired
 from app.simulation.emulator import create_run
 
@@ -39,7 +39,7 @@ def check_tour_rollback(cfg, conn):
     """Сохранить владельца при отказе отката, затем штатно очистить истёкшую копию."""
     sid = new_id()
     with db.session_factory().begin() as session:
-        org, source, member = workspace.provision(session, sid, "Учебный мастер")
+        org, source, member = workspace.provision(session, sid, "Учебный мастер", datasets.S01)
         session.add(
             DemoSession(
                 id=sid,
@@ -47,7 +47,7 @@ def check_tour_rollback(cfg, conn):
                 workspace_id=org,
                 source_id=source,
                 membership_id=member,
-                dataset_version=workspace.DATASET_VERSION,
+                dataset_version=datasets.S01.version,
                 expires_at=utcnow(),
             )
         )

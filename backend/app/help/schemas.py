@@ -35,7 +35,7 @@ class Article(ArticleSummary):
 
     content: list[str]
     related_actions: list[RelatedAction]
-    tour: Literal["s01"] | None = None
+    tour: Literal["s01", "s10"] | None = None
 
 
 class ArticleList(BaseModel):

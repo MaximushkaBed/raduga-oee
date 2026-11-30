@@ -1,4 +1,4 @@
-"""Очистка истёкших копий S01. Запускается командой python -m app.demo.tours.cleanup."""
+"""Очистка истёкших копий учебных смен. Запускается командой python -m app.demo.tours.cleanup."""
 
 import logging
 
@@ -55,9 +55,7 @@ def _purge(db: Session, tour: DemoSession) -> None:
     db.execute(delete(ImportBatch).where(ImportBatch.source_id == source.id))
     db.execute(delete(RoleAssignment).where(RoleAssignment.membership_id == member.id))
     db.execute(delete(Membership).where(Membership.id == member.id))
-    machine = db.scalars(
-        select(Machine).where(Machine.organization_id == org.id, Machine.external_id == "TPA-01")
-    ).one()
+    machine = db.scalars(select(Machine).where(Machine.organization_id == org.id)).one()
     db.execute(delete(Machine).where(Machine.id == machine.id))
     db.execute(delete(Area).where(Area.id == machine.area_id, Area.organization_id == org.id))
     db.execute(delete(DataSource).where(DataSource.id == source.id))

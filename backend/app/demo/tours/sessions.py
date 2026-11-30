@@ -1,4 +1,4 @@
-"""Владение и прогресс S01. Рабочая сессия и гостевой токен имеют разные области действия."""
+"""Владение и прогресс учебных разборов. Рабочая сессия и гостевой токен имеют разные области действия."""
 
 import hmac
 import logging
@@ -17,19 +17,18 @@ from app.db.base import new_id
 from app.db.models.accounts import User
 from app.db.models.demo import DemoSession
 from app.db.types import utcnow
-from app.demo.tours import workspace
+from app.demo.tours import datasets, workspace
 from app.demo.tours.cleanup import purge_expired
-from app.demo.tours.schemas import StartTour
+from app.demo.tours.schemas import CompleteStep, StartTour
 from app.investigations.decision_queries import current_decision
 from app.observability import log_event
-from app.shifts.queries import get_shift
+from app.shifts.queries import get_shift, shift_input
 from app.sources.ingestion import ImportError_ as DatasetImportError
 
 log = logging.getLogger(__name__)
 GUEST_COOKIE = "raduga_tour"
 TTL = timedelta(hours=24)
 MAX_GUEST_SESSIONS = 32
-STEPS = ["Обзор", "Источники", "Решение мастера", "Результат"]
 
 
 def _user(request: Request, db: Session) -> User | None:
@@ -54,30 +53,32 @@ def _origin(db: Session, user: User, slug: str):
 def view(db: Session, tour: DemoSession) -> dict:
     """Текущий шаг и идентификаторы объектов, которые может открыть учебный адаптер."""
     event = workspace.target(db, tour)
+    dataset = datasets.BY_VERSION[tour.dataset_version]
     return {
         "id": tour.id,
-        "tour": "s01",
+        "tour": dataset.tour,
         "dataset_version": tour.dataset_version,
         "expires_at": tour.expires_at,
         "source_id": tour.source_id,
         "shift_id": event.shift_id,
         "event_id": event.id,
         "completed_steps": tour.completed_steps,
-        "current_step": min(tour.completed_steps + 1, len(STEPS)),
-        "steps": STEPS,
-        "completed": tour.completed_steps == len(STEPS),
-        "can_complete_step": tour.completed_steps < len(STEPS)
-        and (tour.completed_steps != 2 or current_decision(db, event) is not None),
+        "current_step": min(tour.completed_steps + 1, len(dataset.steps)),
+        "steps": dataset.steps,
+        "completed": tour.completed_steps == len(dataset.steps),
+        "can_complete_step": tour.completed_steps < len(dataset.steps)
+        and (dataset != datasets.S01 or tour.completed_steps != 2 or current_decision(db, event) is not None),
     }
 
 
-def start(db: Session, request: Request, body: StartTour) -> tuple[DemoSession, str | None, bool]:
+def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | None, bool]:
     """Возобновить копию или атомарно создать новую. Явный повтор перезапуска сохраняет одну новую копию."""
     user = _user(request, db)
     if user is not None and not body.organization:
         raise HTTPException(422, {"code": "organization_required", "message": "Выберите рабочую организацию."})
     if user is None and (body.organization or body.return_shift_id):
         raise not_found("Рабочий контекст недоступен.")
+    dataset = datasets.BY_TOUR[body.tour]
     guest = request.cookies.get(GUEST_COOKIE, "")
     owner = _owner(request, user, body.organization, guest)
     # Один владелец может одновременно открыть две вкладки до появления первой строки сессии.
@@ -89,16 +90,22 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[DemoSession, 
         if body.return_shift_id:
             get_shift(db, ctx, body.return_shift_id)
     active = db.scalar(
-        select(DemoSession).where(DemoSession.owner_hash == owner, DemoSession.expires_at > utcnow()).with_for_update()
+        select(DemoSession)
+        .where(
+            DemoSession.owner_hash == owner,
+            DemoSession.dataset_version == dataset.version,
+            DemoSession.expires_at > utcnow(),
+        )
+        .with_for_update()
     )
     if active and (body.restart_from is None or active.replaces_id == body.restart_from):
-        return active, None, False
+        return view(db, active), None, False
     if body.restart_from and (active is None or active.id != body.restart_from):
         raise not_found("Учебная сессия не найдена.")
     if active:
         active.expires_at = utcnow()
     if user is None:
-        # Одна публичная команда создаёт 720 циклов. Ограничиваем число одновременно живущих
+        # Публичная команда импортирует полную учебную смену. Ограничиваем число одновременно живущих
         # гостевых копий независимо от числа браузеров и процессов API.
         db.execute(text("SELECT pg_advisory_xact_lock(514702, 1)"))
         guest_count = db.scalar(
@@ -111,16 +118,27 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[DemoSession, 
     # Забираем не больше одной просроченной копии за создание новой. При отсутствии трафика
     # тот же сервис запускается эксплуатационной командой и удаляет оставшиеся порции.
     purged = purge_expired(db, limit=1)
-    issued = guest if active and user is None else None
-    if user is None and active is None:
-        # Клиент не может назначить своему браузеру произвольный токен для вновь создаваемой копии.
-        issued = secrets.token_urlsafe(32)
+    issued = None
+    if user is None:
+        # Два тура одного браузера используют выданный сервером секрет. Произвольная cookie
+        # без действующей копии не становится ключом новой сессии.
+        known_guest = active is not None or (
+            guest
+            and db.scalar(
+                select(DemoSession.id)
+                .where(DemoSession.owner_hash == owner, DemoSession.expires_at > utcnow())
+                .limit(1)
+            )
+        )
+        issued = guest if known_guest else secrets.token_urlsafe(32)
         owner = _owner(request, None, None, issued)
     sid = new_id()
     try:
-        org_id, source_id, member_id = workspace.provision(db, sid, user.display_name if user else "Учебный мастер")
-    except (OSError, workspace.DatasetUnavailable, DatasetImportError) as exc:
-        log_event(log, logging.ERROR, "tour.fixture_failed", exc=exc)
+        org_id, source_id, member_id = workspace.provision(
+            db, sid, user.display_name if user else "Учебный мастер", dataset
+        )
+    except (OSError, datasets.DatasetUnavailable, DatasetImportError) as exc:
+        log_event(log, logging.ERROR, "tour.fixture_failed", exc=exc, tour=dataset.tour)
         raise HTTPException(
             503, {"code": "demo_dataset_unavailable", "message": "Учебный набор временно недоступен."}
         ) from exc
@@ -132,7 +150,7 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[DemoSession, 
         workspace_id=org_id,
         source_id=source_id,
         membership_id=member_id,
-        dataset_version=workspace.DATASET_VERSION,
+        dataset_version=dataset.version,
         expires_at=utcnow() + TTL,
         replaces_id=body.restart_from,
     )
@@ -143,12 +161,12 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[DemoSession, 
         _origin(db, current_user(request, db), body.organization)
     db.add(tour)
     # Проверяем наличие целевой остановки до публикации всей копии.
-    workspace.target(db, tour)
+    result = view(db, tour)
     db.commit()
     for retired_id in purged:
         log_event(log, logging.INFO, "tour.purged", session_id=retired_id)
-    log_event(log, logging.INFO, "tour.created", session_id=sid)
-    return tour, issued, True
+    log_event(log, logging.INFO, "tour.created", session_id=sid, tour=dataset.tour)
+    return result, issued, True
 
 
 def owned(db: Session, request: Request, sid: str, *, check_origin: bool = True) -> DemoSession:
@@ -169,22 +187,33 @@ def owned(db: Session, request: Request, sid: str, *, check_origin: bool = True)
     return tour
 
 
-def complete(db: Session, tour: DemoSession, step: int, revision: int | None) -> dict:
-    """Читаемые шаги проходят по порядку; результат открывает только сохранённое решение своей D0."""
+def complete(db: Session, tour: DemoSession, step: int, body: CompleteStep) -> dict:
+    """Завершает шаг по правилам версии тура и подтверждает результат по данным личной копии."""
+    dataset = datasets.BY_VERSION[tour.dataset_version]
+    if step > len(dataset.steps):
+        raise not_found("Шаг отсутствует в выбранном туре.")
     if step <= tour.completed_steps:
         return view(db, tour)
     if step != tour.completed_steps + 1:
         raise HTTPException(409, {"code": "step_out_of_order", "message": "Сначала завершите текущий шаг."})
-    if step == 3:
+    if dataset == datasets.S01 and step == 3:
         decision = current_decision(db, workspace.target(db, tour))
-        if decision is None or decision.revision != revision:
+        if decision is None or decision.revision != body.decision_revision:
             raise HTTPException(
                 409, {"code": "decision_required", "message": "Сохраните и проверьте текущую версию решения."}
+            )
+    if dataset == datasets.S10 and step == 2:
+        workspace.signal_gap(db, tour)
+    if dataset == datasets.S10 and step == 3:
+        quality = shift_input(db, workspace.target(db, tour).shift, with_cycles=False).quality
+        if quality is None or quality.scope != body.quality_scope:
+            raise HTTPException(
+                409, {"code": "quality_scope_required", "message": "Укажите, какую часть смены охватывает сводка ОТК."}
             )
     tour.completed_steps = step
     result = view(db, tour)
     db.commit()
-    log_event(log, logging.INFO, "tour.step_completed", session_id=tour.id, step=step)
+    log_event(log, logging.INFO, "tour.step_completed", session_id=tour.id, step=step, tour=dataset.tour)
     return result
 
 

@@ -25,9 +25,9 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 EVENT_FIELDS = {
     "http.request": {"method", "route", "status", "duration_ms"},
     "db.integrity_conflict": {"error_type"},
-    "tour.created": {"session_id"},
-    "tour.fixture_failed": set(),
-    "tour.step_completed": {"session_id", "step"},
+    "tour.created": {"session_id", "tour"},
+    "tour.fixture_failed": {"tour"},
+    "tour.step_completed": {"session_id", "step", "tour"},
     "tour.purged": {"session_id"},
     "proposal.created": {"event_id", "proposal_id"},
     "proposal.withdrawn": {"event_id", "proposal_id"},
