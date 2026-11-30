@@ -10,6 +10,25 @@ import { expect, SOURCE, test } from './fixtures'
 /** Тысячи в ru-RU разделяются неразрывным пробелом — сравниваем по любому пробелу. */
 const n = (text: string) => new RegExp(text.replace(' ', '\\s'))
 
+test('S09: структура потерь и таблица остановок доходят до правого поля окна', async ({ page, loginAs }) => {
+  const api = await loginAs('sergey')
+  const shift = await api.shiftId('S09')
+  await page.goto(`/shifts/${shift}?source=${SOURCE}`)
+  const losses = page
+    .getByRole('complementary')
+    .filter({ has: page.getByRole('heading', { name: 'Структура потерь' }) })
+  const stops = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: 'Интервал' }) })
+  const profile = page.getByRole('button', { name: /Меню профиля/ })
+  const rightEdge = (element: Element) => element.getBoundingClientRect().right
+
+  for (const width of [1920, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const right = await profile.evaluate(rightEdge)
+    expect(await losses.evaluate(rightEdge)).toBeCloseTo(right, 0)
+    expect(await stops.evaluate(rightEdge)).toBeCloseTo(right, 0)
+  }
+})
+
 test.describe('Экран 01: обзор смены S01', () => {
   test('лента открывает выбранную остановку и возвращает фокус после закрытия', async ({ page, loginAs }) => {
     const api = await loginAs('anna')
