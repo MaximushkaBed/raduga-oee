@@ -12,7 +12,11 @@ export type DemoRole = 'master' | 'admin'
 
 export const DEMO_ROLES: { role: DemoRole; title: string; hint: string }[] = [
   { role: 'master', title: 'Мастер', hint: 'разбирает остановки и сохраняет решение о причине' },
-  { role: 'admin', title: 'Админ', hint: 'проверяет импорт данных и управляет участниками' },
+  {
+    role: 'admin',
+    title: 'Админ',
+    hint: 'видит производство по всем учебным станкам, управляет источниками и участниками',
+  },
 ]
 
 const DEMO_URL = '/api/v1/demo/session'

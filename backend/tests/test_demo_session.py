@@ -150,14 +150,18 @@ def test_master_then_admin_real_rights(app_, demo_on, capsys):
 
     me = c.get("/api/v1/me").json()
     assert me["user"]["username"] == "demo-admin"
-    assert [(a["role"], a["scope_type"]) for a in me["organizations"][0]["assignments"]] == [("admin", "organization")]
+    assert {(a["role"], a["scope_type"]) for a in me["organizations"][0]["assignments"]} == {
+        ("admin", "organization"),
+        ("manager", "organization"),
+    }
     caps = _caps(c)
-    assert caps["roles"] == ["admin"]
+    assert set(caps["roles"]) == {"admin", "manager"}
     assert caps["permissions"]["org.members.read"]["any"] is True
-    assert caps["permissions"]["production.read"] == {"any": False, "machines": []}
+    assert caps["permissions"]["production.read"] == {"any": True, "machines": ["TPA-01", "TPA-02"]}
     assert caps["permissions"]["decisions.confirm"]["any"] is False
     assert c.get(f"{ROLES_ORG}/members").status_code == 200
-    assert c.get(f"{ROLES_ORG}/shifts?source=training-01").status_code == 403
+    assert c.get(f"{ROLES_ORG}/shifts?source=training-01").status_code == 200
+    assert c.get("/api/v1/organizations/raduga-demo/shifts?source=training-01").status_code == 404
     assert c.get("/api/v1/organizations/raduga-demo/members").status_code == 404
 
     # выход — обычный /auth/logout
@@ -167,6 +171,24 @@ def test_master_then_admin_real_rights(app_, demo_on, capsys):
     out = capsys.readouterr()
     for token in (master_token, admin_token):
         assert token not in out.out and token not in out.err
+
+
+def test_existing_demo_admin_gains_overview_on_next_login(app_, demo_on):
+    """Прежний профиль обновляется при входе; повторный вход не создаёт ещё одну ревизию."""
+    with _db() as db:
+        user = _user(db, "demo-admin")
+        member = db.scalars(select(Membership).where(Membership.user_id == user.id)).one()
+        member.assignments.remove(next(a for a in member.assignments if a.role == "manager"))
+        revision = member.revision
+        member_id = member.id
+        db.commit()
+
+    browser = TestClient(app_)
+    for _ in range(2):
+        assert _switch(browser, "admin").status_code == 200
+        assert set(_caps(browser)["roles"]) == {"admin", "manager"}
+    with _db() as db:
+        assert db.get(Membership, member_id).revision == revision + 1
 
 
 def test_admin_cannot_escalate_and_drift_is_restored(app_, demo_on):
@@ -269,7 +291,7 @@ def test_production_account_never_taken_over(app_, demo_on, monkeypatch):
     monkeypatch.setitem(
         demo_accounts.ROLE_SWITCH_ACCOUNTS,
         "master",
-        demo_accounts.FixedAccount("sergey", "Сергей Волков", "master", "area", ("plastics",)),
+        demo_accounts.FixedAccount("sergey", "Сергей Волков", ("master",), "area", ("plastics",)),
     )
     r = _switch(TestClient(app_), "master")
     assert r.status_code == 409 and COOKIE not in r.cookies

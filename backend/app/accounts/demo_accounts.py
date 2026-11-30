@@ -7,7 +7,7 @@
 - учётки создаёт только явная seed-команда при DEMO_MODE=on (app.demo.seed); на обычном старте их нет;
 - у учёток нет пароля: хеш — маркер NO_PASSWORD_HASH, который не проходит verify_password, поэтому
   войти через /auth/login нельзя, а чужую учётку с паролем (рабочую) переключатель не примет;
-- перед выдачей сессии назначения сверяются с эталоном (одна роль, минимальная область) и при
+- перед выдачей сессии назначения сверяются с эталоном учебного профиля и при
   расхождении внутри учебной организации восстанавливаются; членство вне неё, владелец в учебной
   организации или чужая учётка с тем же логином — отказ без выдачи сессии (fail closed);
 - сессия и cookie — штатные (create_session / drop_session из auth.py); токен не возвращается в теле
@@ -41,24 +41,26 @@ NO_PASSWORD_HASH = "demo-role-switch$no-password"
 
 @dataclass(frozen=True)
 class FixedAccount:
-    """Эталон учётки переключателя: логин, имя и единственное назначение роли."""
+    """Эталон учебного профиля: роли и область, общая для этих назначений."""
 
     username: str
     display_name: str
-    role: str
+    roles: tuple[str, ...]
     scope_type: str
     scope_ids: tuple[str, ...]
 
     def assignments(self) -> list[dict]:
         """Эталонные назначения в том же виде, что members._assignments (для сравнения и аудита)."""
-        return [{"role": self.role, "scope_type": self.scope_type, "scope_ids": sorted(self.scope_ids)}]
+        return [
+            {"role": role, "scope_type": self.scope_type, "scope_ids": sorted(self.scope_ids)}
+            for role in sorted(self.roles)
+        ]
 
 
-# Минимальные роли: мастер — только участок «Пластмассы» (как у мастера в demo_accounts.example.json),
-# администратор — роль только на всю организацию (ORG_ONLY_ROLES), без производственных прав.
+# В учебном профиле администрирование совмещено с обзором производства от лица руководителя.
 ROLE_SWITCH_ACCOUNTS: dict[str, FixedAccount] = {
-    "master": FixedAccount("demo-master", "Учебный мастер", "master", "area", ("plastics",)),
-    "admin": FixedAccount("demo-admin", "Учебный администратор", "admin", "organization", ()),
+    "master": FixedAccount("demo-master", "Учебный мастер", ("master",), "area", ("plastics",)),
+    "admin": FixedAccount("demo-admin", "Учебный администратор", ("admin", "manager"), "organization", ()),
 }
 
 
@@ -143,9 +145,7 @@ def enforce_fixed_access(db: Session, org: Organization, user: User, account: Fi
         return ms
     ms.assignments.clear()
     db.flush()  # старые строки удаляются до вставки эталонных в той же транзакции
-    ms.assignments.append(
-        RoleAssignment(role=account.role, scope_type=account.scope_type, scope_ids=expected[0]["scope_ids"])
-    )
+    ms.assignments.extend(RoleAssignment(**assignment) for assignment in expected)
     ms.status = "active"
     ms.revision += 1
     accounts_crud.create_access_audit(

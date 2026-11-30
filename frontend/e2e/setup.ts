@@ -25,7 +25,7 @@ export default async function setup(config: FullConfig) {
     RADUGA_API_PORT: process.env.E2E_PORT ?? '8010',
     AI_PROVIDER: 'disabled',
     OPENAI_API_KEY: '',
-    DEMO_MODE: 'off',
+    DEMO_MODE: 'on',
     COOKIE_SECURE: 'false',
   }
   // На Windows Docker часто стоит только внутри WSL (без Docker Desktop): E2E_DOCKER=wsl запускает

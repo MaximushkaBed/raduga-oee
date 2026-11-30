@@ -18,16 +18,20 @@ const demoMe = (role: 'master' | 'admin'): Me =>
       {
         slug: DEMO_ORG,
         title: DEMO_TITLE,
-        assignments: [
-          { role, role_title: role === 'master' ? 'Мастер' : 'Администратор', scope_type: 'area', scope_ids: ['A1'] },
-        ],
+        assignments:
+          role === 'master'
+            ? [{ role, role_title: 'Мастер', scope_type: 'area', scope_ids: ['plastics'] }]
+            : [
+                { role: 'admin', role_title: 'Администратор', scope_type: 'organization', scope_ids: [] },
+                { role: 'manager', role_title: 'Руководитель', scope_type: 'organization', scope_ids: [] },
+              ],
       },
     ],
   })
 
 const demoCaps = (role: 'master' | 'admin') =>
-  makeCaps(role === 'master' ? ['decisions.confirm', 'production.read'] : ['org.members.read'], {
-    roles: [role],
+  makeCaps(role === 'master' ? ['decisions.confirm', 'production.read'] : ['org.members.read', 'production.read'], {
+    roles: role === 'master' ? ['master'] : ['admin', 'manager'],
     organization: { slug: DEMO_ORG, title: DEMO_TITLE },
   })
 
@@ -97,7 +101,9 @@ describe('смена учебной роли в меню профиля', () => 
     expect(master).toHaveAttribute('aria-pressed', 'true')
     expect(master).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Админ' }))
-    await waitFor(() => expect(location()).toHaveTextContent('/settings/members'))
+    await waitFor(() => expect(location()).toHaveTextContent('/overview'))
+    expect(await screen.findByRole('link', { name: 'Смены' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Настройки' })).toBeVisible()
   })
 
   it('обычная (не учебная) сессия — переключателя в меню нет', async () => {

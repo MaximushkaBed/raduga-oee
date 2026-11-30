@@ -5,6 +5,23 @@
 import { AppShell, expect, LoginScreen, test } from './fixtures'
 
 test.describe('Вход и выход', () => {
+  test('учебный Админ открывает производство и управляет участниками той же организации', async ({ page }) => {
+    await page.goto('/login')
+    await page.getByRole('button', { name: 'Админ', exact: true }).click()
+    await expect(page).toHaveURL(/\/overview$/)
+    await expect(page.getByRole('heading', { name: 'Обзор производства за день' })).toBeVisible()
+    await page.getByRole('link', { name: 'Смены', exact: true }).click()
+    await expect(page.getByText('S01', { exact: true })).toBeVisible()
+    await page.getByRole('link', { name: 'Аналитика', exact: true }).click()
+    await expect(page).toHaveURL(/\/analytics/)
+    await page.getByRole('link', { name: 'Настройки', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Участники и доступ' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Пригласить участника/ })).toBeVisible()
+    await page.getByRole('button', { name: /Меню профиля/ }).click()
+    await page.getByRole('button', { name: 'Мастер', exact: true }).click()
+    await expect(page).toHaveURL(/\/events\?status=pending$/)
+  })
+
   test('вход по логину и паролю, затем выход возвращает на экран входа (ADR-0007)', async ({ page }) => {
     const login = new LoginScreen(page)
     await login.goto()
