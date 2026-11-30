@@ -201,3 +201,31 @@ class HumanProposal(Base):
             return False
         self.withdrawn_at = utcnow()
         return True
+
+
+class RepairStep(Base):
+    """Неизменяемый переход поручения одной ремонтной службе по конкретной версии решения."""
+
+    __tablename__ = "repair_steps"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["event_id", "decision_revision"],
+            ["master_decisions.event_id", "master_decisions.revision"],
+            ondelete="CASCADE",
+            name="fk_repair_steps_decision",
+        ),
+        UniqueConstraint("event_id", "actor_id", "request_key", name="uq_repair_steps_request"),
+        CheckConstraint("version BETWEEN 1 AND 3", name="ck_repair_steps_version"),
+        CheckConstraint(
+            "(version = 3 AND result IS NOT NULL AND length(trim(result)) > 0) OR (version < 3 AND result IS NULL)",
+            name="ck_repair_steps_result",
+        ),
+    )
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    decision_revision: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    actor: Mapped[User] = relationship(lazy="joined")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    result: Mapped[str | None] = mapped_column(String(1000))
+    request_key: Mapped[str] = mapped_column(String(128))

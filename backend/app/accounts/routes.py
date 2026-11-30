@@ -36,6 +36,8 @@ CAPABILITY_PERMISSIONS = (
     "evidence.read",
     "ai.ask",
     "decisions.confirm",
+    "repairs.assign",
+    "repairs.execute",
     "decisions.propose",
     "notes.create",
     "sources.import",

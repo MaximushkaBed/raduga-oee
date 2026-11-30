@@ -3,7 +3,9 @@
  * доказательства с исходными записями, анализ ИИ, предложения сотрудников и решение мастера.
  */
 import { minutes, range } from '../../shared/format'
+import { useLiveUpdates } from '../../shared/useLiveUpdates'
 import type { EventDetail, EventRow } from '../../shared/types'
+import { RepairOrders } from './RepairOrders'
 import { SimilarStops } from './SimilarStops'
 import { StateBar } from '../charts'
 import { AiBlock } from './AiBlock'
@@ -42,6 +44,14 @@ export function EventDetailView({
 }) {
   const { raw, open: openRaw, close: closeRaw } = useRawRecord(org, source, event.shift)
   const assessment = useEventAssessment(org, event, explainOnOpen, onChanged, refreshAssessment)
+  // На полном экране очередь уже перечитывает карточку при переходах ремонта. Панель смены подписана отдельно.
+  useLiveUpdates(
+    org,
+    { repair_event_id: event.id },
+    explainOnOpen && event.repairs !== undefined,
+    10000,
+    refreshAssessment,
+  )
   const win = stopWindow(event.start, event.end)
 
   return (
@@ -77,6 +87,7 @@ export function EventDetailView({
         onNext={onNext}
         suggested={suggestedCategory(event.assessment)}
       />
+      <RepairOrders event={event} org={org} refresh={onChanged} />
     </>
   )
 }

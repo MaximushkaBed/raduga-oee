@@ -120,16 +120,25 @@ def test_concurrent_decision_writers(as_user, decision_url, same_key):
 
 
 @pytest.mark.parametrize(("change", "status"), [("logout", 401), ("role", 403)])
-def test_revoked_access_while_replay_waits_for_event(app_, decision_url, change, status):
+@pytest.mark.parametrize("operation", ["decision", "repair"])
+def test_revoked_access_while_replay_waits_for_event(app_, decision_url, change, status, operation):
     """Пока повтор ждёт блокировку, мастер может выйти или утратить право подтверждения причины."""
     engine = database.engine()
     client, url, version = decision_url
     event_id = url.rsplit("/", 1)[-1]
     options = {
         "json": {"category": "other", "expected_version": version},
-        "headers": {"Idempotency-Key": f"before-{change}"},
+        "headers": {"Idempotency-Key": f"before-{operation}-{change}"},
     }
     client.put(f"{url}/decision", **options).raise_for_status()
+    command_url = f"{url}/decision"
+    if operation == "repair":
+        command_url = f"{url}/repairs/{version + 1}"
+        options = {
+            "json": {"action": "assign", "expected_version": 0},
+            "headers": {"Idempotency-Key": f"repair-replay-{version}"},
+        }
+        client.put(command_url, **options).raise_for_status()
     assignment = RoleAssignment.__table__
     with engine.connect() as conn:
         grant_id = conn.scalar(
@@ -143,7 +152,7 @@ def test_revoked_access_while_replay_waits_for_event(app_, decision_url, change,
         with ThreadPoolExecutor(max_workers=1) as pool, engine.begin() as holder:
             holder.execute(select(StopEvent.id).where(StopEvent.id == event_id).with_for_update()).scalar_one()
             pid = holder.scalar(text("SELECT pg_backend_pid()"))
-            waiting = pool.submit(client.put, f"{url}/decision", **options)
+            waiting = pool.submit(client.put, command_url, **options)
             # Проверяем, что запрос уже прошёл авторизацию и действительно ждёт нашу транзакцию.
             with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as monitor:
                 deadline = time.monotonic() + 10

@@ -69,6 +69,12 @@
       "purpose": "Категория, комментарий и expected_version"
     },
     {
+      "method": "PUT",
+      "path": "/organizations/{org}/events/{event}/repairs/{revision}",
+      "permission": "repairs.assign / repairs.execute",
+      "purpose": "Назначить ремонт по версии решения, принять поручение или закрыть его с результатом"
+    },
+    {
       "method": "POST",
       "path": "/organizations/{org}/events/{event}/proposals",
       "permission": "decisions.propose",

@@ -1,8 +1,8 @@
-# Физическая схема БД `09969e0f5b65`
+# Физическая схема БД `047a381f71b6`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
-[access_audit](#access_audit) · [alembic_version](#alembic_version) · [areas](#areas) · [auth_sessions](#auth_sessions) · [cause_assessments](#cause_assessments) · [controller_messages](#controller_messages) · [cycles](#cycles) · [data_sources](#data_sources) · [demo_sessions](#demo_sessions) · [forecast_evaluations](#forecast_evaluations) · [forecasts](#forecasts) · [human_proposals](#human_proposals) · [import_batches](#import_batches) · [invitations](#invitations) · [machines](#machines) · [master_decisions](#master_decisions) · [master_notes](#master_notes) · [memberships](#memberships) · [organizations](#organizations) · [planned_breaks](#planned_breaks) · [quality_summaries](#quality_summaries) · [raw_records](#raw_records) · [role_assignments](#role_assignments) · [scenario_drafts](#scenario_drafts) · [scenario_versions](#scenario_versions) · [shifts](#shifts) · [simulation_runs](#simulation_runs) · [source_files](#source_files) · [state_observations](#state_observations) · [stop_events](#stop_events) · [users](#users)
+[access_audit](#access_audit) · [alembic_version](#alembic_version) · [areas](#areas) · [auth_sessions](#auth_sessions) · [cause_assessments](#cause_assessments) · [controller_messages](#controller_messages) · [cycles](#cycles) · [data_sources](#data_sources) · [demo_sessions](#demo_sessions) · [forecast_evaluations](#forecast_evaluations) · [forecasts](#forecasts) · [human_proposals](#human_proposals) · [import_batches](#import_batches) · [invitations](#invitations) · [machines](#machines) · [master_decisions](#master_decisions) · [master_notes](#master_notes) · [memberships](#memberships) · [organizations](#organizations) · [planned_breaks](#planned_breaks) · [quality_summaries](#quality_summaries) · [raw_records](#raw_records) · [repair_steps](#repair_steps) · [role_assignments](#role_assignments) · [scenario_drafts](#scenario_drafts) · [scenario_versions](#scenario_versions) · [shifts](#shifts) · [simulation_runs](#simulation_runs) · [source_files](#source_files) · [state_observations](#state_observations) · [stop_events](#stop_events) · [users](#users)
 
 ## access_audit
 
@@ -439,6 +439,25 @@
 - `CREATE INDEX ix_raw_records_csv_shift ON public.raw_records USING btree (source_id, btrim((payload ->> 'machine_id'::text), unistr('\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'::text)), btrim((payload ->> 'shift_id'::text), unistr('\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'::text))) WHERE (batch_id IS NOT NULL)`
 - `CREATE INDEX ix_raw_records_source_schema ON public.raw_records USING btree (source_id, schema)`
 - `CREATE INDEX ix_raw_records_source_seq ON public.raw_records USING btree (source_id, seq)`
+
+## repair_steps
+
+| Поле | Тип PostgreSQL | NULL | По умолчанию в БД |
+|---|---|---|---|
+| `event_id` | `character varying(36)` | нет | — |
+| `decision_revision` | `integer` | нет | — |
+| `version` | `integer` | нет | — |
+| `actor_id` | `character varying(36)` | нет | — |
+| `created_at` | `timestamp with time zone` | нет | — |
+| `result` | `character varying(1000)` | да | — |
+| `request_key` | `character varying(128)` | нет | — |
+
+- `ck_repair_steps_result` — `CHECK ((((version = 3) AND (result IS NOT NULL) AND (length(TRIM(BOTH FROM result)) > 0)) OR ((version < 3) AND (result IS NULL))))`
+- `ck_repair_steps_version` — `CHECK (((version >= 1) AND (version <= 3)))`
+- `fk_repair_steps_decision` — `FOREIGN KEY (event_id, decision_revision) REFERENCES master_decisions(event_id, revision) ON DELETE CASCADE`
+- `repair_steps_actor_id_fkey` — `FOREIGN KEY (actor_id) REFERENCES users(id)`
+- `repair_steps_pkey` — `PRIMARY KEY (event_id, decision_revision, version)`
+- `uq_repair_steps_request` — `UNIQUE (event_id, actor_id, request_key)`
 
 ## role_assignments
 

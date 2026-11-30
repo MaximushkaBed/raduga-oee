@@ -4,6 +4,7 @@
  * цикла. Здесь только формат и текст находки — с числом смен рядом, чтобы закономерность по малой
  * выборке не читалась как правило.
  */
+import type { RepairOrder } from '../../shared/types'
 import { pct } from '../../shared/format'
 import { plural } from '../../shared/plural'
 
@@ -63,6 +64,7 @@ export interface MachineHistory {
   cycle_bin_minutes: number
   shifts: HistoryShift[]
   by_hour: HourStats[]
+  repairs?: RepairOrder[]
   stop_causes?: {
     by_category: Record<string, { event_count: number; planned_stop_seconds: number; shift_ids: string[] }>
     pending_events: number
