@@ -1,8 +1,10 @@
 """От внешнего станка до отчёта смены и ответа мастера: время, полнота, минуты по причинам."""
 
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
+from openpyxl import load_workbook
 
 ORG = "/api/v1/organizations/raduga-demo"
 
@@ -94,6 +96,38 @@ def test_external_shift_coverage_and_decision_minutes(as_user):
     assert final["downtime_by_category_seconds"]["other"] == response.json()["invariants"]["stop_seconds"] == 2400
     assert final["accounting"]["readiness"] == "incomplete"
     assert final["accounting"]["downtime_by_category_seconds"]["other"] == 2400
+
+    def workbook():
+        exported = client.get(f"{ORG}/shifts/{shift_id}/accounting.xlsx")
+        exported.raise_for_status()
+        return load_workbook(BytesIO(exported.content))
+
+    assert event["planned_stop_seconds"] == 2400
+    revised = client.put(
+        f"{ORG}/events/{event['id']}/decision",
+        json={"expected_version": 1, "category": "failure", "comment": "=1+1"},
+    )
+    revised.raise_for_status()
+    book = workbook()
+    summary = dict(book.worksheets[0].values)
+    assert summary["Поломка, мин"] == summary["Всего простоя по учтённой части, мин"] == 40
+    assert summary["Иное, мин"] == 0
+    detail = list(book.worksheets[1].rows)[1]
+    assert [cell.value for cell in detail[3:]] == [40, "Поломка", 2, "=1+1"]
+    assert detail[-1].data_type == "s"
+    client.post(
+        f"{ORG}/notes",
+        json={
+            "shift_id": shift_id,
+            "start": event["start"],
+            "end": event["end"],
+            "comment": "Появились новые сведения",
+        },
+    ).raise_for_status()
+    stale = workbook()
+    assert stale.worksheets[1].max_row == 1
+    summary = dict(stale.worksheets[0].values)
+    assert summary["Незавершённые разборы"] == 1 and summary["На проверке, мин"] == 40
 
 
 def test_shift_history_cutoff_requires_timezone(as_user):

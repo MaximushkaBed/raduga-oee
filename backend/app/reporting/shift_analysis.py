@@ -100,20 +100,19 @@ def accounting_summary(inp: metrics.ShiftIn, calc: dict, events: list[dict], by_
     )
 
 
-def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
-    """Полный разбор смены (экран 01 «Обзор смены»): показатели, основания формулы, эпизоды замедления,
-    состояния, циклы, события остановок и распределение простоя по причинам.
-
-    Распределение простоя (секунды) строится по текущим решениям мастера; остановки без решения
-    попадают в «на проверке», поэтому сумма всегда равна общему STOP (ADR-0006).
-    Для идущей смены metrics.live — «живые» показатели за прошедшую часть.
-    """
-    inp = shift_input(db, shift)
+def shift_accounting(db: Session, ctx: OrgContext, shift: Shift, inp: metrics.ShiftIn | None = None) -> dict:
+    """Общий снимок факта и действующих решений. Для отдельного итога достаточно сводки ОТК и состояний."""
+    if inp is None:
+        inp = shift_input(db, shift, with_cycles=False)
     calc = metrics.compute(inp)
-    episodes = metrics.slowdown_episodes(inp)
-    evidence_ids = EvidenceWindows.interval_record_ids(db, shift.id, [(ep["start"], ep["end"]) for ep in episodes])
     source = sources_crud.get_data_source(db, shift.source_id)
-    events = event_rows(db, shift_events(db, shift))
+    stops = shift_events(db, shift)
+    events = event_rows(db, stops)
+    window = metrics.Interval(inp.start, inp.horizon)
+    for event, stop in zip(events, stops, strict=True):
+        event["planned_stop_seconds"] = metrics.planned_stop_seconds(
+            metrics.Interval(stop.start, stop.end), window, inp.breaks
+        )
     by_category = metrics.downtime_by_category_seconds(
         inp, {row["record_id"]: row["decision"]["category"] for row in events if row["decision"]}
     )
@@ -134,7 +133,28 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
         "as_of": iso(utcnow()),
         "status": "open" if inp.is_open else "completed",
         "metrics": {**calc, "live": _live_iso(calc["live"])},
-        "basis": basis(calc),
+        "events": events,
+        "downtime_by_category_seconds": by_category,
+        "accounting": accounting_summary(inp, calc, events, by_category),
+        "permissions": event_permissions(ctx, shift.machine.external_id),
+    }
+
+
+def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
+    """Полный разбор смены (экран 01 «Обзор смены»): показатели, основания формулы, эпизоды замедления,
+    состояния, циклы, события остановок и распределение простоя по причинам.
+
+    Распределение простоя (секунды) строится по текущим решениям мастера; остановки без решения
+    попадают в «на проверке», поэтому сумма всегда равна общему STOP (ADR-0006).
+    Для идущей смены metrics.live — «живые» показатели за прошедшую часть.
+    """
+    inp = shift_input(db, shift)
+    report = shift_accounting(db, ctx, shift, inp)
+    episodes = metrics.slowdown_episodes(inp)
+    evidence_ids = EvidenceWindows.interval_record_ids(db, shift.id, [(ep["start"], ep["end"]) for ep in episodes])
+    return {
+        **report,
+        "basis": basis(report["metrics"]),
         "episodes": [
             {
                 **ep,
@@ -147,10 +167,6 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
         "states": state_rows(inp.states, inp.horizon),
         "breaks": [{"start": iso(b.start), "end": iso(b.end)} for b in inp.breaks],
         "cycles": [cycle_row(c) for c in inp.cycles],
-        "events": events,
-        "downtime_by_category_seconds": by_category,
-        "accounting": accounting_summary(inp, calc, events, by_category),
-        "permissions": event_permissions(ctx, shift.machine.external_id),
     }
 
 

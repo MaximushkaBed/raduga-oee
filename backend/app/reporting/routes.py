@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
@@ -18,6 +20,7 @@ from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
 from app.llm.port import ModelError
+from app.observability.formatter import log_event
 from app.reporting import overview as shift_overview
 from app.reporting import search as production_search
 from app.reporting import shift_analysis
@@ -40,6 +43,7 @@ from app.reporting.schemas import (
     StreamTarget,
     TimeWindow,
 )
+from app.reporting.shift_workbook import XLSX_MEDIA, ShiftWorkbook
 from app.reporting.source_detail import source_detail
 from app.reporting.subscriptions import Snapshot, read_snapshot
 from app.shifts import queries as shift_queries
@@ -47,6 +51,7 @@ from app.sources import queries as source_queries
 
 router = APIRouter(prefix=API_PREFIX)
 REVISION_CHECK_SECONDS = 2
+logger = logging.getLogger(__name__)
 
 
 @router.get("/organizations/{org_slug}/search", response_model=SearchResponse)
@@ -85,6 +90,32 @@ def analysis(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session 
     """Разбор смены: показатели, основания OEE, эпизоды, остановки. Право production.read на станок."""
     shift = shift_queries.get_shift(db, ctx, shift_id)
     return shift_analysis.shift_analysis(db, ctx, shift)
+
+
+@router.get(
+    "/organizations/{org_slug}/shifts/{shift_id}/accounting.xlsx",
+    response_class=Response,
+    responses={200: {"content": {XLSX_MEDIA: {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def export_accounting(shift_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Сменный итог и подтверждённые остановки в XLSX. Требует production.read на станок смены."""
+    shift = shift_queries.get_shift(db, ctx, shift_id)
+    try:
+        report = shift_analysis.shift_accounting(db, ctx, shift)
+        content = ShiftWorkbook(report).render()
+    except Exception:
+        log_event(logger, logging.ERROR, "shift.export", shift_id=shift_id, outcome="failed")
+        raise
+    filename = quote(f"Смена {report['context']['shift']}.xlsx", safe="")
+    log_event(logger, logging.INFO, "shift.export", shift_id=shift_id, outcome="created")
+    return Response(
+        content,
+        media_type=XLSX_MEDIA,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get("/organizations/{org_slug}/shifts/{shift_id}/cycles", response_model=CyclePage)
