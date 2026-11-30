@@ -1,6 +1,13 @@
 /*
  * Оболочка приложения: боковое меню, шапка с крошками, меню профиля и область контента (app/Shell.tsx).
  */
+/* Высота однострочной шапки включает аватар, вертикальные отступы и нижнюю границу. */
+:root {
+  --topbar-height: 69px;
+}
+html:has(.topbar) {
+  scroll-padding-top: var(--topbar-height);
+}
 /* оболочка */
 .shell {
   display: grid;
@@ -59,6 +66,10 @@
   min-width: 0;
 }
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--canvas);
   display: flex;
   justify-content: space-between;
   align-items: center;

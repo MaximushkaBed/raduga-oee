@@ -21,9 +21,9 @@
   padding: 18px 18px 18px 0;
   /* очередь остаётся на экране, пока разбор прокручивается; длинная — листается внутри */
   position: sticky;
-  top: 0;
+  top: var(--topbar-height);
   align-self: start;
-  max-height: 100vh;
+  max-height: calc(100vh - var(--topbar-height));
   overflow-y: auto;
 }
 .queue ul {

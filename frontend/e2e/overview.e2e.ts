@@ -150,3 +150,22 @@ test.describe('Экран 01: обзор смены S01', () => {
     await expect(page.getByRole('heading', { level: 1, name: /^Смена .+ · / })).toBeVisible()
   })
 })
+
+test('шапка смены при прокрутке остаётся над правой колонкой', async ({ page, loginAs }) => {
+  const api = await loginAs('sergey')
+  const shift = await api.shiftId('S09')
+  await page.goto(`/shifts/${shift}?source=${SOURCE}`)
+  await expect(page.getByRole('heading', { name: 'Смена S09 · TPA-01' })).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, 650))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+  const header = page.locator('.topbar')
+  const bounds = await header.evaluate((el) => {
+    const { top, left, right } = el.getBoundingClientRect()
+    return { top, left, right }
+  })
+  expect(bounds.top).toBe(0)
+  expect(bounds.left).toBe(await page.locator('.sidebar').evaluate((el) => el.getBoundingClientRect().right))
+  expect(bounds.right).toBe(await page.evaluate(() => document.documentElement.clientWidth))
+  await header.getByRole('button', { name: /Меню профиля/ }).click()
+  await expect(header.getByRole('menu')).toBeVisible()
+})
