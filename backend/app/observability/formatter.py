@@ -43,6 +43,7 @@ EVENT_FIELDS = {
     # объём выборки матрицы корреляций: сколько смен вошло и сколько исключено как неполные
     "analytics.correlations": {"source_id", "shifts_used", "shifts_excluded"},
     "shift.export": {"shift_id", "outcome"},
+    "shift.plan_options": {"shift_id", "outcome"},
     "analytics.machine_history": {"source_id", "shifts"},
     "analytics.dashboard": {"source_id", "shifts"},
     # пояснение ИИ на экране: вид, исход и код ошибки, без текста модели и данных смены

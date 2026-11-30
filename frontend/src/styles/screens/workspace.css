@@ -81,3 +81,38 @@
     gap: 10px;
   }
 }
+
+.plan-options {
+  margin: 14px 0;
+}
+.plan-options fieldset {
+  min-width: 0;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+}
+.plan-options label {
+  display: grid;
+  grid-template-columns: 1fr 5rem;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.plan-options input {
+  min-width: 0;
+  width: 100%;
+}
+.plan-options form .btn {
+  margin-top: 10px;
+}
+.plan-options table {
+  width: 100%;
+}
+.plan-options caption {
+  text-align: left;
+  font-weight: 700;
+}
+@media (max-width: 640px) {
+  .plan-options .grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
