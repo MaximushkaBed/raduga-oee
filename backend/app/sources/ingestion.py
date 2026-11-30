@@ -61,6 +61,12 @@ class ImportError_(Exception):
     """
 
 
+# Виды источников, в которые принимается CSV: рабочий импорт и витрина (демо-участок, app/demo/floor.py).
+# Витрина загружается тем же preview → commit с теми же проверками, но не становится источником
+# по умолчанию и не служит шаблоном эмулятора — для этого у неё свой вид.
+IMPORTABLE_KINDS = frozenset({"import", "showcase"})
+
+
 class SourceNotImport(Exception):
     """Архив CSV можно принимать только в файловый источник организации."""
 
@@ -256,7 +262,7 @@ def create_preview(
     В аналитику ничего не попадает. Байты хранятся только в SourceFile, чтобы commit проверил то же самое;
     в отчёт (JSON) содержимое файлов не попадает.
     """
-    if source.kind != "import":
+    if source.kind not in IMPORTABLE_KINDS:
         raise SourceNotImport
     if can_import is not None and any(not can_import(machine) for machine in machine_ids(files)):
         # Для чужого станка даже счётчик совпавших строк раскрывает ранее принятые факты.
@@ -377,7 +383,7 @@ def commit_import(
             # expire_on_commit=False (db.py) оставляет атрибуты пакета читаемыми.
             db.commit()
             return CommitResult(batch, report, replayed=True)
-        if source.kind != "import":
+        if source.kind not in IMPORTABLE_KINDS:
             raise SourceNotImport
         # Старой квитанции версия не нужна. Новый приём допускается только по правилам, которые видел мастер.
         if (batch.report or {}).get("parser_version") != parser.PARSER_VERSION:

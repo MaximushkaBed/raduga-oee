@@ -39,6 +39,8 @@ export interface ShiftSummary {
   end: string
   date: string
   complete: boolean
+  /** смена ещё идёт (поток со станка или прогон) */
+  open?: boolean
   incomplete_reasons: string[]
   good: number | null
   target_good: number

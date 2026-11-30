@@ -22,7 +22,10 @@ FastAPI собирает HTTP-контракт предметных модуле
 ```bash
 docker compose up --build -d --wait
 docker compose exec api python -m app.demo.seed demo --import-fixtures
+docker compose exec api python -m app.demo.seed floor
 ```
+
+Команда `floor` добавляет демо-участок для схемы участка на обзоре. Это отдельный источник «Демо-участок · 5 станков» за 6 ноября 2026, в нём пять станков с разными исходами. Учебный набор `training-01` при этом не меняется. [Как устроен демо-участок](docs/architecture/README.md#демо-участок)
 
 Откройте [интерфейс](http://localhost:8000) или [Swagger UI](http://localhost:8000/api/docs). При повторном импорте одинаковых строк число новых записей равно нулю.
 
@@ -30,7 +33,7 @@ docker compose exec api python -m app.demo.seed demo --import-fixtures
 
 Из `backend/` выполните `uv sync --locked`, `uv run alembic upgrade head`, `uv run python -m app.demo.seed demo --import-fixtures` и `uv run uvicorn app.main:app --port 8000`. Для фонового разбора остановок и виртуальных часов запустите из `backend/` в отдельных терминалах `uv run python -m app.investigations.worker` и `uv run python -m app.simulation.runner`. Из `frontend/` выполните `npm ci` и `npm run dev`. Vite перенаправляет запросы к API на порт 8000.
 
-Без Docker и без установленного PostgreSQL: из `frontend/` выполните `npm ci` и `npm run stand`. Скрипт `frontend/scripts/stand.mjs` поднимает портативный PostgreSQL 16 из npm-пакета `embedded-postgres` на `127.0.0.1:5433`, применяет миграции, один раз загружает учебные данные (с `DEMO_MODE=on`, поэтому на экране входа есть «Мастер / Админ») и запускает API с сайтом на `http://localhost:8000`. Данные и пароль базы лежат в `.local/postgres/` (в git не попадают), пароль демо-учёток бэкенд берёт из `.env`. `npm run stand -- --db` поднимает только базу и печатает `TEST_DATABASE_URL` для `uv run pytest`.
+Без Docker и без установленного PostgreSQL: из `frontend/` выполните `npm ci` и `npm run stand`. Скрипт `frontend/scripts/stand.mjs` поднимает портативный PostgreSQL 16 из npm-пакета `embedded-postgres` на `127.0.0.1:5433`, применяет миграции, один раз загружает учебные данные и демо-участок (с `DEMO_MODE=on`, поэтому на экране входа есть «Мастер / Админ») и запускает API с сайтом на `http://localhost:8000`. Данные и пароль базы лежат в `.local/postgres/` (в git не попадают), пароль демо-учёток бэкенд берёт из `.env`. `npm run stand -- --db` поднимает только базу и печатает `TEST_DATABASE_URL` для `uv run pytest`.
 
 ## Каталоги
 

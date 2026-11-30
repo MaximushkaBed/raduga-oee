@@ -29,6 +29,8 @@ const HOME = join(REPO, '.local', 'postgres')
 const DATA = join(HOME, 'data')
 const CREDENTIALS = join(HOME, 'credentials.json')
 const SEEDED = join(HOME, '.seeded')
+// демо-участок появился позже учебного набора — свой признак, чтобы досеять уже существующий стенд
+const SEEDED_FLOOR = join(HOME, '.seeded-floor')
 // 5433, а не 5432: не мешать системному PostgreSQL, если он появится
 const PG_PORT = Number(process.env.STAND_PG_PORT ?? 5433)
 const API_PORT = process.env.STAND_API_PORT ?? '8000'
@@ -145,6 +147,10 @@ async function main() {
   if (!existsSync(SEEDED)) {
     await run('учебные данные и импорт CSV', ['-m', 'app.demo.seed', 'demo', '--import-fixtures'], env)
     writeFileSync(SEEDED, new Date().toISOString())
+  }
+  if (!existsSync(SEEDED_FLOOR)) {
+    await run('демо-участок на пяти станках', ['-m', 'app.demo.seed', 'floor'], env)
+    writeFileSync(SEEDED_FLOOR, new Date().toISOString())
   }
   const processes = [
     ['API и сайт', ['-m', 'uvicorn', 'app.main:app', '--port', API_PORT]],

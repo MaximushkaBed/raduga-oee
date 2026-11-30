@@ -31,41 +31,38 @@ const cells = (name: string) =>
     .map((c) => c.textContent)
 
 describe('ShiftsPage: таблица смен', () => {
-  it('полная смена: годные / задание, выполнение и OEE в процентах, данные полные', async () => {
+  it('полная смена: итог плашкой, выпуск к заданию с процентом, OEE, данные полные', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
-    await screen.findByRole('row', { name: /S01/ })
+    const row = await screen.findByRole('row', { name: /S01/ })
+    expect(row).toHaveClass('tone-row', 'below')
     expect(cells('S01')).toEqual([
-      'S01',
-      '1 ноября 2026 г.',
-      'TPA-01',
-      'Крышка 38 мм',
-      `1${NBSP}368 / 1${NBSP}500`,
-      '91,2%',
+      'S011 ноября 2026 г.Не выполнено',
+      'TPA-01Крышка 38 мм',
+      `1${NBSP}368 из 1${NBSP}50091,2%`,
       '76,0%',
       'Полные',
       'разобраны',
     ])
-    expect(screen.queryByText(/Годные только по зарегистрированной части/)).not.toBeInTheDocument()
   })
 
-  it('неполная смена: годные со «*», выполнение и OEE «—», а не 0; сноска объясняет звёздочку', async () => {
+  it('неполная смена: «нет итога», выпуск «по учтённой части», без связи — плашкой; на проверке — ссылка', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [makeShift(), incompleteShift()] }))
     await screen.findByRole('row', { name: /S03/ })
-    const [, , , , good, fulfillment, oee, data, events] = cells('S03')
-    expect(good).toBe(`1${NBSP}102* / 1${NBSP}500`)
-    expect(fulfillment).toBe('—')
-    expect(oee).toBe('—')
-    expect(data).toBe('Частичные · 50 мин без связи')
+    const [shift, , output, oee, data, events] = cells('S03')
+    expect(shift).toContain('Нет итога')
+    expect(output).toBe(`1${NBSP}102 из 1${NBSP}500по учтённой части`)
+    expect(oee).toBe('нет итога')
+    expect(data).toBe('Без связи 50 мин')
     expect(events).toBe('2 на проверке')
-    expect(screen.getByText(/Годные только по зарегистрированной части/)).toHaveTextContent(
-      'полный OEE и выполнение задания неизвестны',
-    )
+    expect(
+      within(screen.getByRole('row', { name: /S03/ })).getByRole('link', { name: '2 на проверке' }),
+    ).toHaveAttribute('href', expect.stringContaining('status=pending'))
   })
 
-  it('неизвестные годные — тоже «—», а не 0', async () => {
+  it('неизвестные годные — «—», а не 0', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [incompleteShift({ good: null })] }))
     await screen.findByRole('row', { name: /S03/ })
-    expect(cells('S03')[4]).toBe(`—* / 1${NBSP}500`)
+    expect(cells('S03')[2]).toBe(`— из 1${NBSP}500по учтённой части`)
   })
 
   it('итоги: число смен и станков с правильным окончанием, сколько с неполными данными', async () => {
@@ -85,10 +82,9 @@ describe('ShiftsPage: таблица смен', () => {
     )
   })
 
-  it('пустой список — нулевые итоги без сноски', async () => {
+  it('пустой список — нулевые итоги', async () => {
     renderShifts()
     expect(await screen.findByText(/с неполными данными/)).toHaveTextContent('0 смен · 0 станков')
-    expect(screen.queryByText(/Годные только/)).not.toBeInTheDocument()
   })
 
   it('источник из адреса уходит в запрос — переход «назад» не переключает его молча', async () => {

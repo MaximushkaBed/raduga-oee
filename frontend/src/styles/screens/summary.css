@@ -34,47 +34,6 @@
   color: var(--ink-soft);
 }
 
-.summary-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 14px;
-  margin-bottom: 4px;
-}
-.summary-card {
-  display: grid;
-  gap: 6px;
-  align-content: start;
-  background: var(--surface);
-  border: 1px solid var(--divider);
-  border-left-width: 4px;
-  border-radius: var(--radius-panel);
-  padding: 14px 18px;
-}
-.summary-card.below {
-  border-left-color: var(--warning);
-}
-.summary-card.incomplete,
-.summary-card.other {
-  border-left-color: var(--chip);
-}
-.summary-card-kind {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.summary-card.below .summary-card-kind {
-  color: var(--warning-text);
-}
-.summary-card-who {
-  font-size: 17px;
-}
-.summary-calm {
-  margin: 18px 0 4px;
-  font-size: 17px;
-}
-
 .summary-queue {
   display: flex;
   align-items: center;
@@ -175,4 +134,334 @@
   .role-chip {
     display: none;
   }
+}
+
+/*
+ * Схема участка (summary/FloorPlan.tsx, BuildingPlan.tsx): чертёж здания в SVG и карточки станков поверх
+ * него. Стены — толстые тёмные линии, помещения — штриховка, зал — сетка плитки, проезд — разметка пола.
+ * Цвет верхней полосы карточки — состояние станка; «нет итога» дополнительно заштрихован, чтобы отличаться
+ * не только цветом. Под карточкой — мини-график хода смены (ShiftStrip.tsx) в цветах графиков смены. Префиксы floor- и bp-: имя .plan уже занято графиком прогноза.
+ * Карточки стоят поверх плана, пока он достаточно широк (container query), иначе — списком под ним.
+ */
+.floor-section {
+  margin-top: 22px;
+}
+/* рамка схемы: панель инструментов и окно, в котором план двигается и масштабируется */
+.floor-box {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  overflow: hidden;
+}
+.floor-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--divider);
+}
+.floor-tools .btn {
+  padding: 5px 12px;
+}
+.floor-hint {
+  margin-right: auto;
+}
+.floor-scale {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.floor-viewport {
+  overflow: hidden;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+/* увеличенный план тянется пальцем — прокрутку страницы жестом в нём отключаем */
+.floor-viewport.is-zoomed {
+  touch-action: none;
+}
+.floor-viewport:active {
+  cursor: grabbing;
+}
+.floor {
+  position: relative;
+  container-type: inline-size;
+  transform-origin: 0 0;
+}
+/* во весь экран: план вписан в окно целиком, фон — холст приложения */
+.floor-box.is-full {
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  border: 0;
+  border-radius: 0;
+}
+.floor-box.is-full .floor-viewport {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.floor-box.is-full .floor {
+  width: min(100%, 1500px);
+}
+.bp {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.bp-floor {
+  fill: var(--surface);
+}
+.bp-grid {
+  fill: none;
+  stroke: var(--divider);
+  stroke-width: 1;
+}
+.bp-hatch-line {
+  stroke: var(--divider);
+  stroke-width: 2;
+}
+.bp-wall {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 14;
+}
+.bp-partition {
+  stroke: var(--ink-soft);
+  stroke-width: 7;
+}
+/* проём в стене закрашивается цветом пола, поверх — створка, окно или ворота */
+.bp-gap {
+  fill: var(--surface);
+}
+.bp-door path {
+  fill: none;
+  stroke: var(--ink-faint);
+  stroke-width: 2;
+}
+.bp-window line {
+  stroke: var(--ink-soft);
+  stroke-width: 2;
+}
+.bp-column {
+  fill: var(--ink-soft);
+}
+.bp-gate {
+  stroke: var(--ink-faint);
+  stroke-width: 3;
+  stroke-dasharray: 10 6;
+}
+.bp-lane {
+  fill: var(--warning-soft);
+  opacity: 0.6;
+}
+.bp-lane-mark {
+  stroke: var(--warning);
+  stroke-width: 3;
+  stroke-dasharray: 24 14;
+}
+.bp-stock {
+  fill: var(--surface-muted);
+  stroke: var(--ink-faint);
+  stroke-width: 2;
+}
+.bp-room-label {
+  fill: var(--ink-soft);
+  font-size: 20px;
+  font-weight: 650;
+}
+.bp-small {
+  fill: var(--muted);
+  font-size: 15px;
+}
+.bp-lane-text {
+  fill: var(--warning-ink);
+  font-weight: 650;
+}
+
+.floor-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.floor-cards > li {
+  position: absolute;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 6px;
+}
+/* мини-график хода смены под карточкой: отрезки состояний во всю ширину смены */
+.floor-strip {
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  padding: 6px 8px 4px;
+  box-shadow: var(--shadow-menu);
+}
+.floor-strip-bar {
+  position: relative;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.floor-strip-bar .seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.floor-strip-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+/* цвета состояний — как на графике хода смены (экран 01) */
+.seg.seg-RUN {
+  background: var(--run);
+}
+.seg.seg-STOP {
+  background: var(--stopped);
+}
+.seg.seg-BREAK {
+  background: var(--break);
+}
+.seg.seg-NO_SIGNAL {
+  background: repeating-linear-gradient(-45deg, var(--ink-faint) 0 3px, var(--surface) 3px 6px);
+}
+.floor-machine {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-top: 6px solid var(--chip);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+  font-size: 14px;
+}
+.floor-machine:hover {
+  text-decoration: none;
+  border-color: var(--ink-faint);
+}
+.floor-machine.ok {
+  border-top-color: var(--ok);
+}
+.floor-machine.below {
+  border-top-color: var(--warning);
+}
+.floor-machine.open {
+  border-top-color: var(--cobalt);
+}
+.floor-machine.none {
+  background: repeating-linear-gradient(-45deg, var(--surface) 0 10px, var(--surface-muted) 10px 20px);
+}
+.floor-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.floor-head b {
+  font-size: 18px;
+  white-space: nowrap;
+}
+.floor-status {
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: var(--chip);
+  white-space: nowrap;
+}
+.floor-machine.ok .floor-status {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+.floor-machine.below .floor-status {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+.floor-machine.open .floor-status {
+  background: var(--cobalt-soft);
+  color: var(--cobalt-ink);
+}
+.floor-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  margin: 2px 0 0;
+}
+.floor-metrics dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.floor-metrics dd {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.floor-reason {
+  border-top: 1px solid var(--divider);
+  padding-top: 5px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+/* узкий план: карточки поверх уже не читаются — списком под чертежом */
+@container (max-width: 900px) {
+  .floor-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .floor-cards > li {
+    position: static;
+    transform: none;
+    width: auto !important;
+  }
+}
+
+.floor-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 10px 0 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.floor-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+  background: var(--chip);
+}
+.floor-swatch.ok {
+  background: var(--ok);
+}
+.floor-swatch.below {
+  background: var(--warning);
+}
+.floor-swatch.open {
+  background: var(--cobalt);
+}
+.floor-swatch.none {
+  background: repeating-linear-gradient(-45deg, var(--chip) 0 3px, var(--surface) 3px 6px);
+  border: 1px solid var(--ink-faint);
+}
+.floor-extra {
+  margin: 10px 0 0;
+  padding-left: 20px;
 }

@@ -186,3 +186,15 @@ def test_day_queue_matches_visible_shifts_in_overview(as_user, user):
     assert summary["pending_events"]["filters"] == params
     empty = client.get(f"{ORG}/events", params={**params, "date": "2026-10-30"})
     assert empty.json() == {"data": [], "total": 0}
+
+
+def test_row_timeline_for_shift_micro_chart(as_user):
+    """Лента состояний строки — для мини-графика на схеме участка: по времени, в границах смены."""
+    o = _ov(as_user("anna"), "2026-11-01").json()
+    s01 = next(r for r in o["machines"] if r["shift"] == "S01")
+    states = [t["state"] for t in s01["timeline"]]
+    assert states == ["RUN", "STOP", "RUN", "BREAK", "RUN", "STOP", "RUN"]
+    assert s01["timeline"][0]["start"] == s01["start"] and s01["timeline"][-1]["end"] == s01["end"]
+    assert all(a["end"] == b["start"] for a, b in zip(s01["timeline"], s01["timeline"][1:], strict=False))
+    s10 = next(r for r in _ov(as_user("anna"), "2026-11-05").json()["machines"] if r["shift"] == "S10")
+    assert "NO_SIGNAL" in {t["state"] for t in s10["timeline"]}

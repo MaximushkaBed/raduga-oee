@@ -2,6 +2,7 @@
 
     python -m app.demo.seed demo                  # организация, участок, станки, источник, учётки
     python -m app.demo.seed demo --import-fixtures  # плюс импорт basic/S01 и advanced через обычный импорт
+    python -m app.demo.seed floor                 # демо-участок: 6 ноября на пяти станках (app/demo/floor.py)
 
 Пароль демо-учёток берётся из переменной окружения DEMO_PASSWORD (в репозитории его нет).
 Участнические CSV не импортируются незаметно в каждую новую компанию — только этой командой,
@@ -29,6 +30,7 @@ from app.db.models.accounts import Membership, Organization, RoleAssignment, Use
 from app.db.models.equipment import Area, Machine
 from app.db.models.sources import DataSource
 from app.db.session import session_factory
+from app.demo import floor
 from app.sources import ingestion
 
 FIXTURES = PARTICIPANT_DIR
@@ -171,6 +173,43 @@ def import_fixtures(org_slug: str = "raduga-demo", source_slug: str = "training-
         db.close()
 
 
+def seed_floor(org_slug: str) -> dict:
+    """Демо-участок в организации: станки TPA-01…TPA-05 на участке, источник demo-floor и его CSV.
+
+    Отдельный источник, а не дописывание в training-01: учебный набор держит контрольные числа кейса.
+    Станки добавляются в участок из demo_accounts.example.json — права по участку на них распространяются
+    сразу, назначения по станку (оператор TPA-01) остаются узкими. Импорт — обычный preview → commit;
+    повторный запуск находит те же строки дубликатами и ничего не добавляет.
+    """
+    spec = _demo_spec()
+    db = session_factory()()
+    try:
+        org = db.scalar(select(Organization).where(Organization.slug == org_slug))
+        if org is None:
+            raise SystemExit(f"Организации {org_slug} нет: сначала выполните python -m app.demo.seed demo.")
+        area = db.scalar(select(Area).where(Area.organization_id == org.id, Area.slug == spec["area"]["id"]))
+        for mx in floor.MACHINES:
+            _get_or_create(
+                db, Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx}
+            )
+        src = _get_or_create(
+            db,
+            DataSource,
+            organization_id=org.id,
+            slug=floor.SOURCE_SLUG,
+            defaults={"title": floor.SOURCE_TITLE, "kind": floor.SOURCE_KIND},
+        )
+        src.kind = floor.SOURCE_KIND  # стенд, засеянный до появления вида showcase
+        db.commit()
+        batch = ingestion.create_preview(db, org, src, floor.floor_files(), None)
+        if not batch.report["can_commit"]:
+            raise SystemExit(f"Импорт демо-участка отклонён: {batch.report['errors'][:5]}")
+        report = ingestion.commit_batch(db, org, src, batch)
+        return {"org": org.slug, "new_records": report["new_records"]}
+    finally:
+        db.close()
+
+
 def main(argv: list[str] | None = None) -> None:
     """Точка входа CLI; DEMO_PASSWORD короче 8 символов не принимается."""
     if hasattr(sys.stdout, "reconfigure"):
@@ -179,7 +218,16 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("demo", help="создать демонстрационную организацию и учётки")
     d.add_argument("--import-fixtures", action="store_true")
+    sub.add_parser("floor", help="демо-участок: 6 ноября на пяти станках в отдельном источнике")
     args = p.parse_args(argv)
+    if args.cmd == "floor":
+        orgs = [_demo_spec()["organization"]["id"]]
+        if demo_accounts.demo_mode_enabled():
+            orgs.append(demo_accounts.ROLE_SWITCH_ORG)
+        for slug in orgs:
+            r = seed_floor(slug)
+            print(f"Демо-участок в {r['org']}: новых записей {r['new_records']}")
+        return
     if args.cmd == "demo":
         password = os.environ.get("DEMO_PASSWORD", "")
         if len(password) < 8:

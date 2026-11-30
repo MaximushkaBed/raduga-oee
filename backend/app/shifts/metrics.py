@@ -148,6 +148,22 @@ def _subtract(iv: Interval, holes: list[Interval]) -> list[Interval]:
     return parts
 
 
+def state_timeline(shift: ShiftIn) -> list[dict]:
+    """Лента состояний смены для мини-графика хода смены: состояние и границы, по времени.
+
+    Только окно смены до границы известного (horizon): открытое состояние идущей смены обрезается
+    на последнем известном моменте, записи вне смены отбрасываются. Пропуски в ленте не заполняются —
+    интерфейс показывает их пустыми, неизвестное не выдаётся за работу или простой.
+    """
+    window = Interval(shift.start, shift.horizon)
+    out = []
+    for st in sorted(shift.states, key=lambda s: s.start):
+        iv = _clip(Interval(st.start, st.end or shift.horizon), window)
+        if iv is not None:
+            out.append({"state": st.state, "start": iv.start, "end": iv.end})
+    return out
+
+
 def state_seconds(shift: ShiftIn) -> dict[str, float]:
     """Секунды каждого состояния в плановом времени (окно смены без согласованных перерывов).
 

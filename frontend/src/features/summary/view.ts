@@ -1,13 +1,16 @@
 /**
- * Правила показа сводки дня (экран 16) без JSX: тексты карточек «Требует внимания», итог дня без
- * замечаний и порядок смен для сравнения. Числа приходят с сервера (`GET /overview`); здесь только
+ * Правила показа сводки дня (экран 16) без JSX: состояние станка на схеме участка, итог дня в станках
+ * и порядок смен для сравнения. Числа приходят с сервера (`GET /overview`); здесь только
  * подписи. Неполная смена — «нет итога», а не «плохо»: её не считают ни выполнившей, ни нет.
  * Итог дня считается в станках: смен у станка за день может быть несколько, но вопрос руководителя — «какой станок».
  */
 import { int, minutes } from '../../shared/format'
 import { incompleteTitle } from '../../shared/incomplete'
 import { plural } from '../../shared/plural'
-import type { AttentionItem, ShiftOption, SummaryRow, Totals } from './types'
+import type { AttentionItem, ShiftOption, SummaryRow, TimelinePart } from './types'
+
+/** Смена с итогом и недовыпуском — то же правило, что у сервера для `totals.below_target`. */
+export const isBelowTarget = (r: SummaryRow) => r.complete && (r.shortfall ?? 0) > 0
 
 /** Пояснение к неполной смене: «Без связи 100 мин. Сводка ОТК охватывает часть смены.» */
 export function incompleteDetail(row: SummaryRow): string {
@@ -20,46 +23,56 @@ export function incompleteDetail(row: SummaryRow): string {
   return parts.length ? `${parts.join('. ')}.` : 'Итог смены неизвестен.'
 }
 
-export interface AttentionCard {
-  key: string
-  /** надпись над карточкой и её тон: недовыпуск — тёплый, неполные данные — нейтральный */
-  label: string
-  tone: 'below' | 'incomplete' | 'other'
-  who: string
-  detail: string
-  shiftId: string
+/**
+ * Состояние станка на схеме участка — цвет карточки, статус и одна строка причины. Правило то же, что
+ * у сервера: «не выполнил» — только смена с итогом и недовыпуском (`totals.below_target`); неполная
+ * смена — «нет итога», а не «плохо»; идущая — отдельный цвет, её итог ещё не сложился.
+ */
+export type MachineTone = 'ok' | 'below' | 'none' | 'open'
+
+export interface MachineState {
+  tone: MachineTone
+  status: string
+  reason: string
 }
+
+export function machineState(row: SummaryRow): MachineState {
+  if (row.open) return { tone: 'open', status: 'Смена идёт', reason: `Выпуск на текущий момент: ${int(row.good)} шт.` }
+  if (!row.complete) return { tone: 'none', status: 'Нет итога', reason: incompleteDetail(row) }
+  if (isBelowTarget(row))
+    return { tone: 'below', status: 'Не выполнил задание', reason: `Не хватило ${int(row.shortfall)} шт.` }
+  return { tone: 'ok', status: 'Задание выполнено', reason: `Годных ${int(row.good)} из ${int(row.target_good)}` }
+}
+
+/** Виды отметок `attention[]`, которые схема показывает цветом карточки. */
+const SHOWN_ON_PLAN = new Set(['below_target', 'incomplete'])
+
+/** Отметки сервера незнакомого вида: на схеме для них нет цвета — показываем текстом, чтобы не потерять. */
+export const extraAttention = (items: AttentionItem[]) => items.filter((i) => !SHOWN_ON_PLAN.has(i.kind))
 
 /**
- * Карточка из отметки сервера. Какие смены требуют внимания, решает сервер (`attention[]`); конкретику —
- * сколько не хватило, сколько не было связи — берём из строки той же смены, чтобы числа совпадали с таблицей.
+ * Отрезки мини-графика хода смены: доли от длины смены 0…1, по времени. Пропуски ленты остаются
+ * пустыми — неизвестное не закрашивается работой или простоем. Без ленты или границ — пусто.
  */
-export function attentionCard(item: AttentionItem, rows: SummaryRow[]): AttentionCard {
-  const row = rows.find((r) => r.shift_id === item.shift_id)
-  const who = row ? `${row.machine} · ${row.shift} · ${row.product}` : `${item.machine} · ${item.shift}`
-  const base = { key: item.shift_id + item.kind, who, shiftId: item.shift_id }
-  if (item.kind === 'below_target' && row?.shortfall != null)
-    return { ...base, label: 'Ниже задания', tone: 'below', detail: `Не хватило ${int(row.shortfall)} шт.` }
-  if (item.kind === 'incomplete' && row)
-    return { ...base, label: 'Неполные данные', tone: 'incomplete', detail: incompleteDetail(row) }
-  // незнакомый вид отметки — показываем текст сервера как есть
-  return { ...base, label: 'Требует внимания', tone: 'other', who: item.title, detail: item.text }
-}
-
-/** Итог дня, когда отмечать нечего: честно различаем «все выполнили» и «итога ни у кого нет». */
-export function noAttentionText(totals: Totals): string {
-  const complete = totals.shifts - totals.incomplete
-  if (complete === 0) return 'Нет смен с итогом по заданию'
-  return totals.incomplete > 0 ? 'Все смены с итогом выполнили задание' : 'Все смены выполнили задание'
+export function timelineSegments(
+  timeline: TimelinePart[] | undefined,
+  start: string | undefined,
+  end: string | undefined,
+): { state: string; from: number; to: number; start: string; end: string }[] {
+  if (!timeline || !start || !end) return []
+  const t0 = Date.parse(start)
+  const span = Date.parse(end) - t0
+  if (!(span > 0)) return []
+  const at = (iso: string) => Math.min(1, Math.max(0, (Date.parse(iso) - t0) / span))
+  return timeline
+    .map((p) => ({ state: p.state, from: at(p.start), to: at(p.end), start: p.start, end: p.end }))
+    .filter((s) => s.to > s.from)
 }
 
 /** Смены для сравнения по дате и станку: в ответе сервера они идут в порядке загрузки. */
 export function sortedOptions(options: ShiftOption[]): ShiftOption[] {
   return [...options].sort((a, b) => a.date.localeCompare(b.date) || a.machine.localeCompare(b.machine))
 }
-
-/** Смена с итогом и недовыпуском — то же правило, что у сервера для `totals.below_target`. */
-export const isBelowTarget = (r: SummaryRow) => r.complete && (r.shortfall ?? 0) > 0
 
 /** Смена без итога: данные неполные или смена ещё идёт. */
 export const hasNoResult = (r: SummaryRow) => !r.complete

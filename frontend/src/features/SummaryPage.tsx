@@ -1,7 +1,7 @@
 /**
  * Экран 16 «Обзор производства за день» — `/overview?source=…&date=…[&a=…&b=…]`.
  * Отвечает на вопрос: какие станки не выполнили задание, по каким ещё нет итога и куда идти разбираться.
- * Сверху вниз: итог дня → что требует внимания → очередь проверки → смены по станкам (+ сравнение).
+ * Сверху вниз: итог дня → схема участка с карточками станков → очередь проверки → смены по станкам (+ сравнение).
  * Неполная смена — «нет итога», а не «плохо»; годные — в штуках своего изделия, общей суммы нет.
  * Пара для сравнения — в `?a=&b=`, чтобы «назад» со смены вернул раскрытое сравнение. Части — в `summary/`.
  */
@@ -13,9 +13,9 @@ import { api, orgUrl, qs } from '../shared/api'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
 import { AREA_CRUMB } from './overview/shiftView'
-import { AttentionCards } from './summary/AttentionCards'
 import { withDay } from './summary/compare'
 import { Comparison } from './summary/Comparison'
+import { FloorPlan } from './summary/FloorPlan'
 import { MachinesTable } from './summary/MachinesTable'
 import { PendingEventsPanel } from './summary/PendingEventsPanel'
 import { SummaryHead } from './summary/SummaryHead'
@@ -24,7 +24,7 @@ import type { Summary } from './summary/types'
 
 /** `/overview` — экран 16 за выбранный день. */
 export function SummaryPage() {
-  const { org } = useSession()
+  const { org, caps } = useSession()
   const [search, setSearch] = useSearchParams()
   const source = useSourceParam(search)
   const navigate = useNavigate()
@@ -38,6 +38,8 @@ export function SummaryPage() {
 
   // новый день — новые смены, поэтому выбор для сравнения сбрасываем
   const setDay = (day: string) => setSearch(withDay(search, day), { replace: true })
+  // у другого источника свои дни и смены: день и пара для сравнения не переносятся
+  const setSource = (slug: string) => setSearch({ source: slug })
 
   if (error || !o)
     return (
@@ -60,9 +62,15 @@ export function SummaryPage() {
 
   return (
     <Shell crumbs={[AREA_CRUMB]}>
-      <SummaryHead context={o.context} day={o.context.date} onDay={setDay} />
+      <SummaryHead
+        context={o.context}
+        day={o.context.date}
+        onDay={setDay}
+        sources={caps?.sources ?? []}
+        onSource={setSource}
+      />
       <SummaryKpis totals={o.totals} rows={o.machines} />
-      <AttentionCards items={o.attention} rows={o.machines} totals={o.totals} shiftUrl={open} />
+      <FloorPlan area={AREA_CRUMB} rows={o.machines} attention={o.attention} shiftUrl={open} />
       <PendingEventsPanel pending={o.pending_events} source={source} canDecide={o.permissions?.decide ?? true} />
 
       <section className="panel" aria-labelledby="summary-shifts">

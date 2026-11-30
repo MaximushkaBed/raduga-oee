@@ -22,6 +22,17 @@ export interface SummaryRow {
   pending_events: number
   slowdown_episodes: number
   slowdown_units: number | null
+  /** границы смены и лента состояний — для мини-графика хода смены на схеме участка */
+  start?: string
+  end?: string
+  timeline?: TimelinePart[]
+}
+
+/** Отрезок ленты состояний смены (`metrics.state_timeline`), до границы известного. */
+export interface TimelinePart {
+  state: 'RUN' | 'STOP' | 'BREAK' | 'NO_SIGNAL' | string
+  start: string
+  end: string
 }
 
 export interface Summary {

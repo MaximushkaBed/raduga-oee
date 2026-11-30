@@ -83,6 +83,13 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
                 "pending_events": pending_by_shift[shift.id],
                 "slowdown_episodes": len(episodes),
                 "slowdown_units": calc["losses"]["slowdown_units"] if calc["losses"] else None,
+                # мини-график хода смены на схеме участка: границы смены и лента состояний без циклов
+                "start": iso(shift.start),
+                "end": iso(shift.end),
+                "timeline": [
+                    {"state": t["state"], "start": iso(t["start"]), "end": iso(t["end"])}
+                    for t in metrics.state_timeline(inp)
+                ],
             }
         )
     rows.sort(key=lambda r: (r["machine"], r["shift"]))

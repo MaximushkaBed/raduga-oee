@@ -32,6 +32,7 @@
 @import './components/segmented.css';
 @import './screens/emulator.css';
 @import './screens/episode.css';
+@import './components/shift-cells.css';
 @import './screens/summary.css';
 @import './screens/members.css';
 @import './screens/help.css';

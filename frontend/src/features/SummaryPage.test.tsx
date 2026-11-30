@@ -33,7 +33,12 @@ function renderSummary(
 ) {
   const user = userEvent.setup()
   const view = renderApp(route, {
-    caps: makeCaps(['production.read']),
+    caps: makeCaps(['production.read'], {
+      sources: [
+        { slug: 'training-01', title: 'Учебный набор', kind: 'import' },
+        { slug: 'demo-floor', title: 'Демо-участок · 5 станков', kind: 'showcase' },
+      ],
+    }),
     routes: {
       [`GET ${ORG}/overview`]: reply(summary),
       [`GET ${ORG}/shifts/shift-s01/analysis`]: reply(makeAnalysis()),
@@ -83,18 +88,16 @@ describe('SummaryPage: итоги дня и станки', () => {
     expect(kpi('Простой станков')).toHaveTextContent('без времени без связи')
   })
 
-  it('строка смены: выпуск рядом с заданием, выполнение, OEE, простой, остановки; ссылки в разбор и очередь', async () => {
+  it('строка смены: итог, выпуск к заданию, OEE, простой, ход смены, остановки; ссылки в разбор и очередь', async () => {
     renderSummary()
     await loaded()
     const r = row(/TPA-01 · S01/)
-    expect(within(r).getAllByRole('cell').map(cellText)).toEqual([
-      'TPA-01 · S01Крышка 38 мм',
-      '1 368 годныхЗадание 1 500 шт.',
-      '91,2%',
-      '76,0%',
-      '50 мин',
-      '2 всего · 1 на проверке',
-    ])
+    expect(r).toHaveClass('tone-row', 'below')
+    const cells = within(r).getAllByRole('cell').map(cellText)
+    expect(cells[0]).toBe('TPA-01 · S01Крышка 38 ммНе выполнено')
+    expect(cells[1]).toBe('1 368 из 1 50091,2%')
+    expect(cells.slice(2, 4)).toEqual(['76,0%', '50 мин'])
+    expect(cells[5]).toBe('2 всего1 на проверке')
     expect(within(r).getByRole('link', { name: /TPA-01 · S01/ })).toHaveAttribute(
       'href',
       '/shifts/shift-s01?source=training-01',
@@ -106,20 +109,20 @@ describe('SummaryPage: итоги дня и станки', () => {
     expect(within(shiftsTable()).getByRole('link', { name: 'Как считается' })).toHaveAttribute('href', '/help/oee')
   })
 
-  it('неполная смена: годные «по учтённой части», «Нет итога» вместо 0, причина раскрывается', async () => {
+  it('неполная смена: выпуск «по учтённой части», «нет итога» вместо 0, причина раскрывается', async () => {
     renderSummary()
     await loaded()
     const r = row(/TPA-02 · S10/)
     const cells = within(r).getAllByRole('cell').map(cellText)
-    expect(cells[1]).toBe('2 757 годных по учтённой частиЗадание 3 000 шт.')
-    expect(cells.slice(2, 4)).toEqual(['Нет итога', 'Нет итога'])
-    expect(within(r).getByText('Неполные данные')).toBeInTheDocument()
+    expect(cells[1]).toBe('2 757 из 3 000по учтённой части')
+    expect(cells[2]).toBe('нет итога')
+    expect(within(r).getByText('Нет итога')).toBeInTheDocument()
     expect(within(r).getByText('Без связи 100 мин.')).toBeInTheDocument()
     // в смене нет остановок на проверке — ссылки на очередь нет
-    expect(cells[5]).toBe('2 всего')
+    expect(cells[5]).toBe('2 всегоразобраны')
   })
 
-  it('идущая смена — «Смена ещё идёт» и выпуск «на текущий момент»', async () => {
+  it('идущая смена — «Идёт» и выпуск «на текущий момент»', async () => {
     renderSummary(
       undefined,
       makeSummary({
@@ -130,8 +133,9 @@ describe('SummaryPage: итоги дня и станки', () => {
     const cells = within(row(/TPA-01 · S01/))
       .getAllByRole('cell')
       .map(cellText)
-    expect(cells[1]).toBe('1 368 годных на текущий моментЗадание 1 500 шт.')
-    expect(cells.slice(2, 4)).toEqual(['Смена ещё идёт', 'Смена ещё идёт'])
+    expect(cells[0]).toContain('Идёт')
+    expect(cells[1]).toBe('1 368 из 1 500на текущий момент')
+    expect(cells[2]).toBe('нет итога')
   })
 
   it('все смены полные — без итога 0 станков, «у всех есть итог»', async () => {
@@ -150,34 +154,43 @@ describe('SummaryPage: итоги дня и станки', () => {
 })
 
 describe('SummaryPage: внимание и очередь', () => {
-  it('«Требует внимания»: конкретика из строки смены и ссылка на смену', async () => {
-    renderSummary(
-      undefined,
-      makeSummary({
-        attention: [
-          ...makeSummary().attention,
-          { kind: 'incomplete', machine: 'TPA-02', shift: 'S10', shift_id: 'shift-s10', title: 'x', text: 'y' },
-        ],
-      }),
-    )
+  it('схема участка: карточка на каждую смену — состояние, цифры, причина и ссылка на смену', async () => {
+    renderSummary()
     await loaded()
-    const cards = within(screen.getByRole('region', { name: 'Требует внимания' })).getAllByRole('article')
-    expect(cards[0]).toHaveTextContent('Ниже задания')
-    expect(cards[0]).toHaveTextContent('TPA-01 · S01 · Крышка 38 мм')
+    const plan = screen.getByRole('region', { name: 'Схема участка «Пластмассы»' })
+    expect(plan).toHaveTextContent('Условный план')
+    const cards = within(within(plan).getByRole('list', { name: 'Станки участка' })).getAllByRole('link')
+    expect(cards).toHaveLength(2)
+    expect(cards[0]).toHaveAttribute('href', '/shifts/shift-s01?source=training-01')
+    expect(cards[0]).toHaveClass('below')
+    expect(cards[0]).toHaveTextContent('TPA-01Не выполнил задание')
     expect(cards[0]).toHaveTextContent('Не хватило 132 шт.')
-    expect(within(cards[0]).getByRole('link', { name: /Открыть смену/ })).toHaveAttribute(
-      'href',
-      '/shifts/shift-s01?source=training-01',
-    )
-    expect(cards[1]).toHaveTextContent('Неполные данные')
+    expect(cellText(cards[0])).toContain('Выполнение91,2%')
+    // неполная смена: «нет итога» словами, причина из строки смены
+    expect(cards[1]).toHaveClass('none')
+    expect(cards[1]).toHaveTextContent('Выполнениенет итога')
     expect(cards[1]).toHaveTextContent('Без связи 100 мин.')
   })
 
-  it('без замечаний — итог одной строкой; есть неполные — «Все смены с итогом выполнили задание»', async () => {
-    renderSummary(undefined, makeSummary({ attention: [] }))
+  it('отметка сервера незнакомого вида не теряется — текстом под схемой', async () => {
+    const extra = {
+      kind: 'maintenance_due',
+      machine: 'TPA-01',
+      shift: 'S01',
+      shift_id: 'shift-s01',
+      title: 'ТО',
+      text: 'Пора на ТО.',
+    }
+    renderSummary(undefined, makeSummary({ attention: [...makeSummary().attention, extra] }))
     await loaded()
-    expect(screen.queryByRole('region', { name: 'Требует внимания' })).toBeNull()
-    expect(screen.getByText('Все смены с итогом выполнили задание')).toBeInTheDocument()
+    expect(screen.getByText('Пора на ТО.', { exact: false })).toHaveTextContent('ТО — Пора на ТО.')
+  })
+
+  it('выбор источника — новый адрес без дня и пары сравнения', async () => {
+    const { user } = renderSummary('/overview?source=training-01&date=2026-11-01&a=shift-s01&b=shift-s10')
+    await loaded()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Источник данных' }), 'demo-floor')
+    await waitFor(() => expect(location()).toHaveTextContent(/^\/overview\?source=demo-floor$/))
   })
 
   it('очередь на проверке: число остановок и ссылка на первую смену с источником', async () => {

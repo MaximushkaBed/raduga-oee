@@ -1,17 +1,16 @@
-/** Тексты сводки дня: карточки по отметкам сервера, итог без замечаний и порядок смен для сравнения. */
+/** Правила сводки дня: состояние станка на схеме, итог в станках, причины и порядок смен для сравнения. */
 import { describe, expect, it } from 'vitest'
 import { makeSummary, makeSummaryRow, option } from '../../test/data/summary'
 import {
-  attentionCard,
+  extraAttention,
   hasNoResult,
   incompleteDetail,
   isBelowTarget,
+  machineState,
   machineTally,
-  noAttentionText,
   sortedOptions,
+  timelineSegments,
 } from './view'
-
-const totals = makeSummary().totals
 
 describe('incompleteDetail', () => {
   it('связь — с минутами, сводка ОТК — словами, прочее — подписью кода', () => {
@@ -24,29 +23,30 @@ describe('incompleteDetail', () => {
   })
 })
 
-describe('attentionCard', () => {
-  const rows = makeSummary().machines
-  it('недовыпуск — сколько не хватило; неполные данные — почему', () => {
-    const below = attentionCard(makeSummary().attention[0], rows)
-    expect(below).toMatchObject({ label: 'Ниже задания', tone: 'below', who: 'TPA-01 · S01 · Крышка 38 мм' })
-    expect(below.detail).toBe('Не хватило 132 шт.')
-    const inc = attentionCard(
-      { kind: 'incomplete', machine: 'TPA-02', shift: 'S10', shift_id: 'shift-s10', title: 't', text: 'x' },
-      rows,
-    )
-    expect(inc).toMatchObject({ label: 'Неполные данные', tone: 'incomplete', detail: 'Без связи 100 мин.' })
-  })
-  it('незнакомая отметка — текст сервера как есть', () => {
-    const item = { kind: 'new_kind', machine: 'TPA-01', shift: 'S01', shift_id: 'shift-s01', title: 'Т', text: 'Х' }
-    expect(attentionCard(item, rows)).toMatchObject({ tone: 'other', who: 'Т', detail: 'Х' })
+describe('machineState', () => {
+  const row = makeSummaryRow
+  it('цвет и статус по правилу сервера; причина — одной строкой', () => {
+    expect(machineState(row())).toEqual({ tone: 'below', status: 'Не выполнил задание', reason: 'Не хватило 132 шт.' })
+    expect(machineState(row({ shortfall: 0, good: 1500 })).tone).toBe('ok')
+    expect(machineState(row({ shortfall: 0, good: 1500 })).reason.replace(/\s/g, ' ')).toBe('Годных 1 500 из 1 500')
+    const none = row({ complete: false, shortfall: null, incomplete_reasons: ['no_signal'], no_signal_seconds: 6000 })
+    expect(machineState(none)).toEqual({ tone: 'none', status: 'Нет итога', reason: 'Без связи 100 мин.' })
+    expect(machineState(row({ open: true, complete: false }))).toMatchObject({ tone: 'open', status: 'Смена идёт' })
   })
 })
 
-describe('noAttentionText', () => {
-  it('различает «все выполнили», «все с итогом выполнили» и «итога нет ни у кого»', () => {
-    expect(noAttentionText({ ...totals, shifts: 2, incomplete: 0 })).toBe('Все смены выполнили задание')
-    expect(noAttentionText({ ...totals, shifts: 2, incomplete: 1 })).toBe('Все смены с итогом выполнили задание')
-    expect(noAttentionText({ ...totals, shifts: 2, incomplete: 2 })).toBe('Нет смен с итогом по заданию')
+describe('extraAttention', () => {
+  it('известные виды показаны цветом на схеме, незнакомые остаются текстом', () => {
+    const items = makeSummary().attention
+    const extra = {
+      kind: 'maintenance_due',
+      machine: 'TPA-01',
+      shift: 'S01',
+      shift_id: 'shift-s01',
+      title: 'Т',
+      text: 'Х',
+    }
+    expect(extraAttention([...items, extra])).toEqual([extra])
   })
 })
 
@@ -90,5 +90,23 @@ describe('machineTally', () => {
   it('неполная смена не считается невыполнившей задание', () => {
     const incomplete = row({ complete: false, shortfall: null })
     expect(machineTally([incomplete], isBelowTarget).count).toBe(0)
+  })
+})
+
+describe('timelineSegments', () => {
+  const start = '2026-11-06T03:00:00.000Z'
+  const end = '2026-11-06T11:00:00.000Z'
+  it('доли от длины смены по времени; пустые и без границ — ничего', () => {
+    const parts = [
+      { state: 'RUN', start, end: '2026-11-06T05:00:00.000Z' },
+      { state: 'STOP', start: '2026-11-06T05:00:00.000Z', end: '2026-11-06T05:00:00.000Z' },
+      { state: 'NO_SIGNAL', start: '2026-11-06T07:00:00.000Z', end },
+    ]
+    expect(timelineSegments(parts, start, end).map((s) => [s.state, s.from, s.to])).toEqual([
+      ['RUN', 0, 0.25],
+      ['NO_SIGNAL', 0.5, 1],
+    ])
+    expect(timelineSegments(undefined, start, end)).toEqual([])
+    expect(timelineSegments(parts, undefined, end)).toEqual([])
   })
 })

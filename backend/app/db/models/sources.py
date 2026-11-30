@@ -36,7 +36,8 @@ class DataSource(Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
     slug: Mapped[str] = mapped_column(String(64))
     title: Mapped[str] = mapped_column(String(128))
-    # import — CSV; stream — HTTP-поток; replay — воспроизведение смены; simulation — прогон по сценарию
+    # import — CSV; stream — HTTP-поток; replay — воспроизведение смены; simulation — прогон по сценарию;
+    # showcase — витринный CSV-набор для показа (демо-участок), не источник по умолчанию
     kind: Mapped[str] = mapped_column(String(16), default="import")
 
 

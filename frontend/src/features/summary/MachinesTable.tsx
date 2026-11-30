@@ -1,14 +1,17 @@
 /**
- * Таблица «Смены по станкам» экрана 16: по строке на смену дня. Обозначение смены ведёт в её разбор
- * (экран 01), «N на проверке» — в очередь этой смены. Годные — в штуках своего изделия рядом со своим
- * заданием: общей суммы деталей разных изделий нет.
+ * Таблица «Смены по станкам» экрана 16: по строке на смену дня. Слева цветная кромка и плашка итога,
+ * выпуск — полосой к своему заданию (штуки разных изделий не складываются), ход смены — мини-графиком,
+ * остановки — со ссылкой в очередь этой смены. Обозначение смены ведёт в её разбор (экран 01).
  *
- * Неполная смена: годные «по учтённой части» (запись «2 757 из 3 650» выглядела бы итогом за смену),
- * в выполнении и OEE — «Нет итога», рядом раскрывается причина. Идущая смена — «Смена ещё идёт».
+ * Неполная смена: выпуск «по учтённой части», OEE — «нет итога», рядом раскрывается причина.
+ * Идущая смена — «Идёт», выпуск «на текущий момент».
  */
 import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
-import { int, minutes, pct } from '../../shared/format'
+import { minutes, pct } from '../../shared/format'
+import { OutputBar, StopsCell, TonePill } from '../shifts/cells'
+import { hasResult, shiftTone } from '../shifts/tone'
+import { ShiftStrip } from './ShiftStrip'
 import type { SummaryRow } from './types'
 import { incompleteDetail } from './view'
 
@@ -23,12 +26,11 @@ export function MachinesTable({
 }) {
   return (
     <div className="summary-scroll">
-      <table className="table summary-table">
+      <table className="table shift-table summary-table">
         <thead>
           <tr>
             <th>Станок и смена</th>
-            <th>Выпуск и задание</th>
-            <th className="num">Выполнение</th>
+            <th>Выпуск к заданию</th>
             <th className="num">
               OEE{' '}
               <Link className="summary-th-help" to="/help/oee">
@@ -36,15 +38,15 @@ export function MachinesTable({
               </Link>
             </th>
             <th className="num">Простой</th>
+            <th>Ход смены</th>
             <th>Остановки</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
-            // нет итога: смена идёт или данные неполные — неизвестное не выдаём за 0
-            const noResult = r.open ? 'Смена ещё идёт' : r.complete ? null : 'Нет итога'
+            const tone = shiftTone(r)
             return (
-              <tr key={r.shift_id}>
+              <tr key={r.shift_id} className={`tone-row ${tone}`}>
                 <td>
                   <Link to={shiftUrl(r.shift_id)}>
                     <b>
@@ -52,41 +54,30 @@ export function MachinesTable({
                     </b>
                   </Link>
                   <div className="muted small">{r.product}</div>
-                  {r.open ? (
-                    <span className="summary-tag">Смена идёт</span>
-                  ) : (
-                    !r.complete && (
-                      <>
-                        <span className="summary-tag">Неполные данные</span>
-                        <details className="summary-why">
-                          <summary>Почему нет итога</summary>
-                          <p>{incompleteDetail(r)}</p>
-                        </details>
-                      </>
-                    )
+                  <TonePill tone={tone} />
+                  {tone === 'none' && (
+                    <details className="summary-why">
+                      <summary>Почему нет итога</summary>
+                      <p>{incompleteDetail(r)}</p>
+                    </details>
                   )}
                 </td>
-                <td>
-                  <b>{int(r.good)}</b> годных
-                  {r.open ? ' на текущий момент' : !r.complete && ' по учтённой части'}
-                  <div className="muted small">Задание {int(r.target_good)} шт.</div>
+                <td className="output-cell">
+                  <OutputBar good={r.good} target={r.target_good} fulfillment={r.fulfillment} tone={tone} />
                 </td>
-                <td className={`num${noResult ? ' muted' : ''}`}>{noResult ?? pct(r.fulfillment, 1)}</td>
-                <td className={`num${noResult ? ' muted' : ''}`}>{noResult ?? pct(r.oee, 1)}</td>
+                <td className={`num${hasResult(tone) ? '' : ' muted'}`}>
+                  {hasResult(tone) ? pct(r.oee, 1) : 'нет итога'}
+                </td>
                 <td className="num">{minutes(r.stop_seconds)}</td>
+                <td className="strip-cell">
+                  <ShiftStrip row={r} compact />
+                </td>
                 <td>
-                  {r.stops} всего
-                  {r.pending_events > 0 && (
-                    <>
-                      {' · '}
-                      <Link
-                        className="summary-pending"
-                        to={`/events${qs({ source, shift: r.shift_id, status: 'pending' })}`}
-                      >
-                        {r.pending_events} на проверке
-                      </Link>
-                    </>
-                  )}
+                  <StopsCell
+                    total={r.stops}
+                    pending={r.pending_events}
+                    to={`/events${qs({ source, shift: r.shift_id, status: 'pending' })}`}
+                  />
                 </td>
               </tr>
             )
