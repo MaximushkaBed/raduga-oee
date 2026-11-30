@@ -3,13 +3,13 @@
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event
 
 from app.db import session as dbmod
+from app.db.crud.decisions import latest_decisions
 from app.db.models.investigations import MasterDecision
-from app.db.models.shifts import StopEvent
-from app.investigations.decision_queries import latest_decisions, needs_review
-from app.investigations.evidence import evidence_hash
+from app.investigations.evidence import records_hash
+from app.investigations.review import requires_review
 
 ORG = "/api/v1/organizations/raduga-demo"
 
@@ -135,7 +135,9 @@ def test_overview_reads_decisions_of_the_day_in_one_select(as_user):
         r = _ov(c, "2026-11-01")
     assert r.status_code == 200
     decisions_sql = [s for s in statements if "master_decisions" in s]
-    stops_sql = [s for s in statements if "stop_events" in s]
+    stops_sql = [
+        s for s in statements if "stop_events" in s and "master_notes" not in s and "controller_messages" not in s
+    ]
     # Обе смены дня — один SELECT с остановками и последними решениями, без запросов по сменам.
     assert len(decisions_sql) == 1 and decisions_sql == stops_sql
     assert decisions_sql[0].lstrip().startswith("select")
@@ -161,16 +163,13 @@ def test_latest_decisions_without_shifts_skips_db():
 
 
 def test_needs_review_keeps_legacy_decisions_without_hash():
-    db = dbmod.session_factory()()
-    try:
-        stop = db.scalars(select(StopEvent).order_by(StopEvent.start).limit(1)).one()
-        assert needs_review(db, stop, None) is True  # решения нет — ждёт мастера
-        # Решение, сохранённое до появления evidence_hash, сравнивать не с чем — оно окончательное.
-        assert needs_review(db, stop, MasterDecision(evidence_hash=None)) is False
-        assert needs_review(db, stop, MasterDecision(evidence_hash=evidence_hash(db, stop))) is False
-        assert needs_review(db, stop, MasterDecision(evidence_hash="stale")) is True
-    finally:
-        db.close()
+    records = [{"record_id": "M1", "text": "Проверка"}]
+    assert requires_review(None, False, records)
+    legacy = MasterDecision(evidence_hash=None)
+    assert not requires_review(legacy, False, records)
+    assert requires_review(legacy, True, records)
+    assert not requires_review(MasterDecision(evidence_hash=records_hash(records)), False, records)
+    assert requires_review(MasterDecision(evidence_hash="stale"), False, records)
 
 
 @pytest.mark.parametrize("user", ["anna", "dmitry"])
@@ -198,3 +197,39 @@ def test_row_timeline_for_shift_micro_chart(as_user):
     assert all(a["end"] == b["start"] for a, b in zip(s01["timeline"], s01["timeline"][1:], strict=False))
     s10 = next(r for r in _ov(as_user("anna"), "2026-11-05").json()["machines"] if r["shift"] == "S10")
     assert "NO_SIGNAL" in {t["state"] for t in s10["timeline"]}
+
+
+def test_review_counts_are_batched_across_shifts(as_user):
+    from sqlalchemy import delete
+
+    master = as_user("sergey")
+    day = "2026-11-01"
+    listed = master.get(f"{ORG}/events", params={"source": "training-01", "date": day, "status": "all"})
+    listed.raise_for_status()
+    stops = {row["shift_id"]: row for row in listed.json()["data"]}
+    assert len(stops) == 2
+    created = []
+    try:
+        for stop in stops.values():
+            path = f"{ORG}/events/{stop['id']}"
+            version = master.get(path).json()["version"]
+            accepted = master.put(path + "/decision", json={"category": "other", "expected_version": version})
+            accepted.raise_for_status()
+            created.append(accepted.json()["decision"]["id"])
+
+        expected = {shift: _pending_via_queue(master, [shift]) for shift in stops}
+        with _sql_log() as overview_sql:
+            summary = _ov(master, day)
+            summary.raise_for_status()
+        with _sql_log() as shifts_sql:
+            shifts = master.get(f"{ORG}/shifts", params={"source": "training-01"})
+            shifts.raise_for_status()
+
+        assert {row["shift_id"]: row["pending_events"] for row in summary.json()["machines"]} == expected
+        assert {row["id"]: row["pending_events"] for row in shifts.json()["data"] if row["id"] in stops} == expected
+        tables = ("master_decisions", "human_proposals", "controller_messages", "master_notes")
+        for statements in (overview_sql, shifts_sql):
+            assert {table: sum(table in sql for sql in statements) for table in tables} == dict.fromkeys(tables, 1)
+    finally:
+        with dbmod.session_factory().begin() as db:
+            db.execute(delete(MasterDecision).where(MasterDecision.id.in_(created)))

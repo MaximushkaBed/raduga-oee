@@ -47,11 +47,6 @@ class EventProposals:
     def _rows(self) -> Select[tuple[HumanProposal]]:
         return select(HumanProposal).where(HumanProposal.event_id == self.event_id)
 
-    def has_active_at_revision(self, revision: int) -> bool:
-        """Есть ли действующее предложение, поданное после указанной версии решения."""
-        rows = self._rows().where(HumanProposal.decision_revision == revision, HumanProposal.is_active)
-        return self.db.execute(select(rows.exists())).scalar_one()
-
     def by_request(self, author_id: str, key: str) -> HumanProposal | None:
         """Находит исходное предложение автора по ключу повтора, включая уже отозванное."""
         return self.db.scalar(

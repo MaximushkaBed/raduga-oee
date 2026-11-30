@@ -13,9 +13,9 @@ from app.db.session import get_db
 from app.demo.tours import datasets, sessions, workspace
 from app.demo.tours.schemas import CompleteStep, Id, ReturnContext, SessionView, StartTour, TourOverview
 from app.investigations import decisions, events
-from app.investigations.decision_queries import pending_count
 from app.investigations.http_errors import decision_http_error
 from app.investigations.policy import DecisionError
+from app.investigations.review import ShiftReview
 from app.investigations.schemas import DecisionIn, DecisionResult, EventDetail
 from app.shifts.metrics import compute
 from app.shifts.queries import shift_input
@@ -98,7 +98,7 @@ def overview(shift_id: str, tour: Owned, db: DB):
         "shift_id": shift.id,
         "machine": shift.machine.external_id,
         "target_good": shift.target_good,
-        "pending_events": pending_count(db, shift.id),
+        "pending_events": ShiftReview.for_shift(db, shift.id).pending_count,
     }
 
 

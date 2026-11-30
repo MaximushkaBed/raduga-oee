@@ -27,10 +27,11 @@ from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict
-from app.investigations.decision_queries import decision_changed, decision_dict
-from app.investigations.evidence import assessment_input, evidence_for, evidence_for_events
+from app.investigations.decision_queries import decision_dict
+from app.investigations.evidence import assessment_input, evidence_for
 from app.investigations.policy import review_status
 from app.investigations.proposals import proposal_dict
+from app.investigations.review import requires_review, review_evidence
 from app.shifts.queries import shift_input, state_rows
 
 
@@ -53,13 +54,8 @@ def event_rows(db: Session, events: Sequence[StopEvent]) -> list[dict]:
     counts = active_counts_by_revision(db, event_ids)
     decisions = latest_for_events(db, event_ids)
     assessments = latest_assessments(db, event_ids)
-    check_ids = {key for key, latest in assessments.items() if latest.status not in {"running", "error"}}
-    check_ids.update(
-        key
-        for key, decision in decisions.items()
-        if decision.evidence_hash is not None and decision.revision not in counts.get(key, {})
-    )
-    evidence = evidence_for_events(db, check_ids)
+    assessed = [event_id for event_id, latest in assessments.items() if latest.status not in {"running", "error"}]
+    evidence = review_evidence(db, decisions, counts, assessed)
     rows = []
     for e in events:
         records = evidence.get(e.id, [])
@@ -78,7 +74,7 @@ def _event_summary(
     e: StopEvent, decision: MasterDecision | None, assessment: dict | None, counts: dict[int, int], evidence: list[dict]
 ) -> dict:
     """Статус очереди и карточки по уже прочитанным ревизиям и свидетельствам."""
-    changed = decision is not None and decision_changed(decision, decision.revision in counts, evidence)
+    changed = decision is not None and requires_review(decision, decision.revision in counts, evidence)
     return {
         "id": e.id,
         "record_id": e.state_record_id,

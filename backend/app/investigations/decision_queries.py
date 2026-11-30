@@ -9,33 +9,12 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
-from app.db.crud.decisions import latest_decisions as latest_decisions
-from app.db.crud.proposals import EventProposals
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
-from app.investigations.evidence import evidence_for, records_hash
 from app.investigations.policy import CATEGORY_TITLES
+from app.investigations.review import ShiftReview
 from app.shifts import metrics
 from app.shifts.queries import shift_input
-
-
-def needs_review(db: Session, event: StopEvent, decision: MasterDecision | None) -> bool:
-    """Новые свидетельства или действующее предложение после текущего вердикта возвращают остановку мастеру."""
-    if decision is None:
-        return True
-    has_late = EventProposals(db, event.id).has_active_at_revision(decision.revision)
-    records = evidence_for(db, event) if decision.evidence_hash is not None and not has_late else []
-    return decision_changed(decision, has_late, records)
-
-
-def decision_changed(decision: MasterDecision, has_late_proposal: bool, records: list[dict]) -> bool:
-    """Прежнее решение без отпечатка возвращается мастеру только при новом предложении."""
-    return has_late_proposal or (decision.evidence_hash is not None and decision.evidence_hash != records_hash(records))
-
-
-def pending_count(db: Session, shift_id: str) -> int:
-    """Количество остановок одной смены, по которым мастер ещё должен принять решение."""
-    return sum(needs_review(db, stop, decision) for stop, decision in latest_decisions(db, [shift_id]))
 
 
 def decision_dict(d: MasterDecision | None) -> dict | None:
@@ -59,21 +38,12 @@ def decision_response(db: Session, event: StopEvent, applied_revision: int, *, r
     shift = event.shift
     inp = shift_input(db, shift, with_cycles=False)
     calc = metrics.compute(inp)
-    categories = {}
-    pending = 0
-    current = None
-    for stop, decision in latest_decisions(db, [shift.id]):
-        if stop.id == event.id:
-            current = decision
-        if decision:
-            categories[stop.state_record_id] = decision.category
-        if needs_review(db, stop, decision):
-            pending += 1
+    review = ShiftReview.for_shift(db, shift.id)
     return {
-        "decision": decision_dict(current),
+        "decision": decision_dict(review.decision_for(event.state_record_id)),
         "applied_revision": applied_revision,
         "replayed": replayed,
-        "pending_count": pending,
-        "downtime_by_category_seconds": metrics.downtime_by_category_seconds(inp, categories),
+        "pending_count": review.pending_count,
+        "downtime_by_category_seconds": metrics.downtime_by_category_seconds(inp, review.categories()),
         "invariants": {"stop_seconds": calc["stop_seconds"], "oee": calc["oee"]},
     }

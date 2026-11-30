@@ -20,9 +20,9 @@ from app.db.crud import sources as sources_crud
 from app.db.models.shifts import Cycle, Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
-from app.investigations.decision_queries import pending_count
 from app.investigations.events import event_permissions, event_rows
 from app.investigations.evidence import interval_evidence, interval_evidence_ids
+from app.investigations.review import ShiftReview
 from app.shifts import metrics
 from app.shifts.intervals import cycle_window_error
 from app.shifts.queries import shift_events, shift_input, state_rows
@@ -31,7 +31,7 @@ from app.shifts.queries import shift_events, shift_input, state_rows
 EPISODE_WINDOW_PAD = timedelta(minutes=10)
 
 
-def shift_summary(db: Session, shift: Shift, source: DataSource) -> dict:
+def _shift_summary(db: Session, shift: Shift, source: DataSource, review: ShiftReview) -> dict:
     """Строка списка смен: годные (шт), выполнение задания и OEE (доли 0..1), секунды без связи, события на проверке.
 
     Для неполной смены итоговые показатели равны None, а причины — в incomplete_reasons.
@@ -54,7 +54,7 @@ def shift_summary(db: Session, shift: Shift, source: DataSource) -> dict:
         "fulfillment": calc["fulfillment"],
         "oee": calc["oee"],
         "no_signal_seconds": calc["no_signal_seconds"],
-        "pending_events": pending_count(db, shift.id),
+        "pending_events": review.pending_count,
     }
 
 
@@ -71,7 +71,8 @@ def list_shifts(
     if machine:
         allowed &= {machine}
     shifts = shifts_crud.visible_shifts(db, ctx.org.id, source.id, allowed, until)
-    return [shift_summary(db, shift, source) for shift in shifts]
+    reviews = ShiftReview.for_shifts(db, [shift.id for shift in shifts])
+    return [_shift_summary(db, shift, source, reviews[shift.id]) for shift in shifts]
 
 
 def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
