@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import API_PREFIX, get_settings
 from app.core.errors import forbidden, not_found
-from app.db.crud import investigations as investigations_crud
+from app.db.crud.decisions import EventDecisions
 from app.db.models.demo import DemoSession
 from app.db.session import get_db
 from app.demo.tours import datasets, sessions, workspace
@@ -146,8 +146,9 @@ def decide(
     if tour.completed_steps != 2:
         # После перехода к результату потерянный HTTP-ответ можно получить по старому ключу.
         # Блокировка демосессии удерживается до commit решения; новый ключ после шага 3 запрещён.
-        replay = idempotency_key is not None and investigations_crud.decision_id_by_request(
-            db, event.id, ctx.user.id, idempotency_key
+        replay = (
+            idempotency_key is not None
+            and EventDecisions(db, event.id).by_request(ctx.user.id, idempotency_key) is not None
         )
         if not replay:
             raise HTTPException(

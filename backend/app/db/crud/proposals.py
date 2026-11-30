@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from app.db.crud.decisions import EventDecisions
 from app.db.models.accounts import User
-from app.db.models.investigations import HumanProposal, MasterDecision
+from app.db.models.investigations import HumanProposal
 from app.db.models.shifts import StopEvent
 
 
@@ -72,9 +73,7 @@ class EventProposals:
         key: str | None,
     ) -> HumanProposal:
         """Сохраняет предложение со снимком версии решения под уже взятой блокировкой остановки."""
-        revision = self.db.execute(
-            select(func.coalesce(func.max(MasterDecision.revision), 0)).where(MasterDecision.event_id == self.event_id)
-        ).scalar_one()
+        revision = EventDecisions(self.db, self.event_id).current_revision()
         row = HumanProposal(
             event_id=self.event_id,
             author=author,

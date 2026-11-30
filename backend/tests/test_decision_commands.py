@@ -6,7 +6,7 @@ from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 
 from app.accounts.auth import COOKIE
 from app.db import session as database
@@ -25,7 +25,7 @@ def decision_url(as_user):
     return client, url, client.get(url).json()["version"]
 
 
-def test_replay_after_correction(decision_url):
+def test_replay_after_correction(decision_url, caplog):
     client, event_url, version = decision_url
     url = f"{event_url}/decision"
     headers = {"Idempotency-Key": "first-choice"}
@@ -48,6 +48,41 @@ def test_replay_after_correction(decision_url):
     assert result["decision"]["revision"] == version + 2
     assert result["downtime_by_category_seconds"] == updated.json()["downtime_by_category_seconds"]
     assert client.get(event_url).json()["version"] == version + 2
+    queue_url, event_id = event_url.rsplit("/", 1)
+    queue = client.get(queue_url, params={"source": "training-01", "status": "all"})
+    queue.raise_for_status()
+    assert next(row["decision"] for row in queue.json()["data"] if row["id"] == event_id) == result["decision"]
+    confirmed = [r.fields for r in caplog.records if getattr(r, "event", None) == "decision.confirmed"]
+    assert confirmed == [{"event_id": event_id, "revision": rev} for rev in (version + 1, version + 2)]
+
+
+def test_queue_reads_latest_decisions_in_one_query(as_user):
+    """Очередь показывает последнюю ревизию каждой строки независимо от числа остановок."""
+    client = as_user("sergey")
+    path = "/api/v1/organizations/raduga-demo/events"
+    params = {"source": "training-01", "status": "all"}
+    queries = []
+
+    def record_read(_conn, _cursor, statement, _params, _context, _many):
+        if "master_decisions" in statement.lower():
+            queries.append(statement)
+
+    engine = database.engine()
+    event.listen(engine, "before_cursor_execute", record_read)
+    try:
+        response = client.get(path, params=params)
+        response.raise_for_status()
+    finally:
+        event.remove(engine, "before_cursor_execute", record_read)
+
+    rows = response.json()["data"]
+    assert len(rows) > 1
+    assert len(queries) == 1
+    for row in rows:
+        detail = client.get(f"{path}/{row['id']}")
+        detail.raise_for_status()
+        history = detail.json()["decision_history"]
+        assert row["decision"] == (history[-1] if history else None)
 
 
 @pytest.mark.parametrize("same_key", [True, False])

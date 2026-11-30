@@ -7,6 +7,7 @@ version_conflict. Проверки версии и повтора выполня
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -15,12 +16,16 @@ from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.db.crud import investigations as investigations_crud
+from app.db.crud.decisions import EventDecisions
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.investigations.assessments import latest_assessment
-from app.investigations.decision_queries import current_decision, decision_response
+from app.investigations.decision_queries import decision_response
 from app.investigations.evidence import evidence_hash
 from app.investigations.policy import CATEGORY_TITLES, DecisionError
+from app.observability import log_event
+
+log = logging.getLogger(__name__)
 
 
 class AssessmentDefault(Enum):
@@ -58,20 +63,23 @@ def save_decision(
     if not active.can("production.read", event.shift.machine.external_id):
         raise DecisionError("not_found", "Событие не найдено.")
     active.require("decisions.confirm", event.shift.machine.external_id)
-    previous = _find_replay(db, event, active.user.id, command, idempotency_key)
-    applied = previous or _append_decision(db, event, active.user.id, command, idempotency_key)
+    decisions = EventDecisions(db, locked_id)
+    previous = _find_replay(decisions, active.user.id, command, idempotency_key)
+    applied = previous or _append_decision(decisions, event, active.user.id, command, idempotency_key)
     response = decision_response(db, event, applied.revision, replayed=previous is not None)
     db.commit()
+    if previous is None:
+        log_event(log, logging.INFO, "decision.confirmed", event_id=locked_id, revision=applied.revision)
     return response
 
 
 def _find_replay(
-    db: Session, event: StopEvent, author_id: str, command: ConfirmDecision, idempotency_key: str | None
+    decisions: EventDecisions, author_id: str, command: ConfirmDecision, idempotency_key: str | None
 ) -> MasterDecision | None:
     """Возвращает применённую команду автора. Повторное использование ключа с иным вводом даёт конфликт."""
     if idempotency_key is None:
         return None
-    previous = investigations_crud.decision_by_request(db, event.id, author_id, idempotency_key)
+    previous = decisions.by_request(author_id, idempotency_key)
     if previous is not None:
         # Каждая принятая команда продвигала версию ровно на единицу, в том числе до этого обновления.
         reference_changed = (
@@ -102,25 +110,22 @@ def _assessment_reference(db: Session, event: StopEvent, command: ConfirmDecisio
 
 
 def _append_decision(
-    db: Session, event: StopEvent, author_id: str, command: ConfirmDecision, idempotency_key: str | None
+    decisions: EventDecisions, event: StopEvent, author_id: str, command: ConfirmDecision, idempotency_key: str | None
 ) -> MasterDecision:
     """Проверяет версию под блокировкой остановки и добавляет запись в текущую транзакцию."""
     if command.category not in CATEGORY_TITLES:
         raise DecisionError("invalid_category", "Неизвестная категория причины.")
-    current = current_decision(db, event)
-    version = current.revision if current else 0
+    version = decisions.current_revision()
     if command.expected_version != version:
         raise DecisionError("version_conflict", "Запись изменилась. Обновите данные.", current_version=version)
-    applied = investigations_crud.create_master_decision(
-        db,
-        event_id=event.id,
+    applied = decisions.append(
         revision=version + 1,
         category=command.category,
         comment=command.comment,
-        based_on_assessment_id=_assessment_reference(db, event, command),
-        evidence_hash=evidence_hash(db, event),
+        based_on_assessment_id=_assessment_reference(decisions.db, event, command),
+        evidence_hash=evidence_hash(decisions.db, event),
         author_user_id=author_id,
         idempotency_key=idempotency_key,
     )
-    db.flush()
+    decisions.db.flush()
     return applied

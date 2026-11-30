@@ -9,8 +9,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
-from app.db.crud.investigations import current_decision as current_decision
-from app.db.crud.investigations import latest_decisions as latest_decisions
+from app.db.crud.decisions import latest_decisions as latest_decisions
 from app.db.crud.proposals import EventProposals
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent

@@ -14,13 +14,13 @@ from app.accounts.dependencies import current_user, org_context
 from app.core.errors import forbidden, not_found
 from app.db.base import new_id
 from app.db.crud import demo as demo_crud
+from app.db.crud.decisions import EventDecisions
 from app.db.models.accounts import User
 from app.db.models.demo import DemoSession
 from app.db.types import utcnow
 from app.demo.tours import datasets, workspace
 from app.demo.tours.cleanup import purge_expired
 from app.demo.tours.schemas import CompleteStep, StartTour
-from app.investigations.decision_queries import current_decision
 from app.observability import log_event
 from app.shifts.queries import get_shift, shift_input
 from app.sources.ingestion import ImportError_ as DatasetImportError
@@ -67,7 +67,9 @@ def view(db: Session, tour: DemoSession) -> dict:
         "steps": dataset.steps,
         "completed": tour.completed_steps == len(dataset.steps),
         "can_complete_step": tour.completed_steps < len(dataset.steps)
-        and (dataset != datasets.S01 or tour.completed_steps != 2 or current_decision(db, event) is not None),
+        and (
+            dataset != datasets.S01 or tour.completed_steps != 2 or EventDecisions(db, event.id).current_revision() > 0
+        ),
     }
 
 
@@ -175,8 +177,8 @@ def complete(db: Session, tour: DemoSession, step: int, body: CompleteStep) -> d
     if step != tour.completed_steps + 1:
         raise HTTPException(409, {"code": "step_out_of_order", "message": "Сначала завершите текущий шаг."})
     if dataset == datasets.S01 and step == 3:
-        decision = current_decision(db, workspace.target(db, tour))
-        if decision is None or decision.revision != body.decision_revision:
+        revision = EventDecisions(db, workspace.target(db, tour).id).current_revision()
+        if revision == 0 or revision != body.decision_revision:
             raise HTTPException(
                 409, {"code": "decision_required", "message": "Сохраните и проверьте текущую версию решения."}
             )

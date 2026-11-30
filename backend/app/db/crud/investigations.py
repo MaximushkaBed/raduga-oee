@@ -1,6 +1,6 @@
 """Остановки, решения и оценки в PostgreSQL. Транзакцией управляет вызывающий код."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import Date, Select, func, or_, select, update
@@ -8,19 +8,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.db.models.equipment import Machine
-from app.db.models.investigations import CauseAssessment, MasterDecision, MasterNote
+from app.db.models.investigations import CauseAssessment, MasterNote
 from app.db.models.shifts import ControllerMessage, Shift, StopEvent
-
-
-def decision_id_by_request(db: Session, event_id: str, author_id: str, idempotency_key: str) -> str | None:
-    """Ищет идентификатор решения по остановке, автору и ключу повтора команды."""
-    return db.scalar(
-        select(MasterDecision.id).where(
-            MasterDecision.event_id == event_id,
-            MasterDecision.author_user_id == author_id,
-            MasterDecision.idempotency_key == idempotency_key,
-        )
-    )
 
 
 def running_assessment(db: Session, event_id: str) -> CauseAssessment | None:
@@ -57,17 +46,6 @@ def lock_scoped_stop(db: Session, event_id: str, org_id: str) -> str | None:
     )
 
 
-def decision_by_request(db: Session, event_id: str, author_id: str, idempotency_key: str) -> MasterDecision | None:
-    """Ищет решение этой остановки по автору и ключу повтора."""
-    return db.scalar(
-        select(MasterDecision).where(
-            MasterDecision.event_id == event_id,
-            MasterDecision.author_user_id == author_id,
-            MasterDecision.idempotency_key == idempotency_key,
-        )
-    )
-
-
 def completed_assessment_id(db: Session, event_id: str, assessment_id: str) -> str | None:
     """Ищет принятую оценку в пределах остановки для ссылки мастера."""
     return db.scalar(
@@ -77,13 +55,6 @@ def completed_assessment_id(db: Session, event_id: str, assessment_id: str) -> s
             CauseAssessment.status.in_(("proposed", "needs_clarification", "insufficient_evidence")),
         )
     )
-
-
-def decision_history(db: Session, event_id: str) -> Sequence[MasterDecision]:
-    """Все ревизии решения указанной остановки по возрастанию версии."""
-    return db.scalars(
-        select(MasterDecision).where(MasterDecision.event_id == event_id).order_by(MasterDecision.revision)
-    ).all()
 
 
 def assessment_history(db: Session, event_id: str) -> Sequence[CauseAssessment]:
@@ -115,41 +86,6 @@ def latest_note(db: Session, shift_id: str, record_id: str) -> MasterNote | None
         select(MasterNote)
         .where(MasterNote.shift_id == shift_id, MasterNote.record_id == record_id)
         .order_by(MasterNote.revision.desc())
-        .limit(1)
-    )
-
-
-def latest_decisions(db: Session, shift_ids: Collection[str]) -> list[tuple[StopEvent, MasterDecision | None]]:
-    """Все остановки указанных смен с действующим решением (наибольший revision) или None, если решения нет.
-
-    Один SELECT к stop_events и master_decisions на весь набор, порядок — по смене и началу остановки.
-    Пустой набор смен не обращается к БД.
-    """
-    if not shift_ids:
-        return []
-    latest_id = (
-        select(MasterDecision.id)
-        .where(MasterDecision.event_id == StopEvent.id)
-        .order_by(MasterDecision.revision.desc())
-        .limit(1)
-        .correlate(StopEvent)
-        .scalar_subquery()
-    )
-    rows = db.execute(
-        select(StopEvent, MasterDecision)
-        .outerjoin(MasterDecision, MasterDecision.id == latest_id)
-        .where(StopEvent.shift_id.in_(list(shift_ids)))
-        .order_by(StopEvent.shift_id, StopEvent.start)
-    )
-    return [(stop, decision) for stop, decision in rows]
-
-
-def current_decision(db: Session, event: StopEvent) -> MasterDecision | None:
-    """Действующее решение мастера — версия с наибольшим revision; None — решения нет."""
-    return db.scalar(
-        select(MasterDecision)
-        .where(MasterDecision.event_id == event.id)
-        .order_by(MasterDecision.revision.desc())
         .limit(1)
     )
 
@@ -282,33 +218,6 @@ def create_cause_assessment(
         input_hash=input_hash,
         input_record_ids=input_record_ids,
         created_by=created_by,
-    )
-    db.add(row)
-    return row
-
-
-def create_master_decision(
-    db: Session,
-    *,
-    event_id: str,
-    revision: int,
-    category: str,
-    comment: str | None,
-    based_on_assessment_id: str | None,
-    evidence_hash: str | None,
-    author_user_id: str,
-    idempotency_key: str | None,
-) -> MasterDecision:
-    """Добавляет новую ревизию решения со ссылкой на основания."""
-    row = MasterDecision(
-        event_id=event_id,
-        revision=revision,
-        category=category,
-        comment=comment,
-        based_on_assessment_id=based_on_assessment_id,
-        evidence_hash=evidence_hash,
-        author_user_id=author_user_id,
-        idempotency_key=idempotency_key,
     )
     db.add(row)
     return row
