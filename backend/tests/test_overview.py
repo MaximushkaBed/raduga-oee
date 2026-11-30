@@ -1,9 +1,6 @@
 """Экран 16: сводка руководителя по станкам за день."""
 
-from contextlib import contextmanager
-
 import pytest
-from sqlalchemy import event
 
 from app.db import session as dbmod
 from app.db.crud.decisions import latest_decisions
@@ -108,30 +105,41 @@ def test_scope_and_roles(as_user):
     assert _ov(as_user("alexey")).status_code == 403
 
 
-@contextmanager
-def _sql_log():
-    """Все SQL-инструкции, ушедшие в БД за время блока (SQLAlchemy events на движке приложения)."""
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, parameters, context, executemany):
-        statements.append(statement.lower())
-
-    engine = dbmod.engine()
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
-        yield statements
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
-
-
 def _stops_via_queue(c, shift_id):
     params = {"source": "training-01", "shift": shift_id, "status": "all"}
     return c.get(f"{ORG}/events", params=params).json()["total"]
 
 
-def test_overview_reads_decisions_of_the_day_in_one_select(as_user):
+def test_shift_list_matches_analysis_without_loading_cycles(as_user, capture_sql):
+    client = as_user("anna")
+    with capture_sql() as statements:
+        response = client.get(f"{ORG}/shifts", params={"source": "training-01"})
+        response.raise_for_status()
+    shifts = {row["external_id"]: row for row in response.json()["data"]}
+    fields = (
+        "good",
+        "target_good",
+        "oee",
+        "fulfillment",
+        "complete",
+        "open",
+        "incomplete_reasons",
+        "no_signal_seconds",
+    )
+    for name in ("S01", "S10"):
+        row = shifts[name]
+        detail = client.get(f"{ORG}/shifts/{row['id']}/analysis")
+        detail.raise_for_status()
+        analysis = detail.json()
+        assert analysis["cycles"]
+        assert {key: row[key] for key in fields} == {key: analysis["metrics"][key] for key in fields}
+    cycle_queries = sum("from cycles" in sql for sql in statements)
+    assert cycle_queries == 0
+
+
+def test_overview_reads_decisions_of_the_day_in_one_select(as_user, capture_sql):
     c = as_user("anna")
-    with _sql_log() as statements:
+    with capture_sql() as statements:
         r = _ov(c, "2026-11-01")
     assert r.status_code == 200
     decisions_sql = [s for s in statements if "master_decisions" in s]
@@ -152,10 +160,10 @@ def test_overview_reads_decisions_of_the_day_in_one_select(as_user):
     assert o["totals"]["shifts"] == 2 and o["totals"]["downtime_machine_seconds"] == 6000
 
 
-def test_latest_decisions_without_shifts_skips_db():
+def test_latest_decisions_without_shifts_skips_db(capture_sql):
     db = dbmod.session_factory()()
     try:
-        with _sql_log() as statements:
+        with capture_sql() as statements:
             assert latest_decisions(db, []) == []
         assert statements == []
     finally:
@@ -199,7 +207,7 @@ def test_row_timeline_for_shift_micro_chart(as_user):
     assert "NO_SIGNAL" in {t["state"] for t in s10["timeline"]}
 
 
-def test_review_counts_are_batched_across_shifts(as_user):
+def test_review_counts_are_batched_across_shifts(as_user, capture_sql):
     from sqlalchemy import delete
 
     master = as_user("sergey")
@@ -218,10 +226,10 @@ def test_review_counts_are_batched_across_shifts(as_user):
             created.append(accepted.json()["decision"]["id"])
 
         expected = {shift: _pending_via_queue(master, [shift]) for shift in stops}
-        with _sql_log() as overview_sql:
+        with capture_sql() as overview_sql:
             summary = _ov(master, day)
             summary.raise_for_status()
-        with _sql_log() as shifts_sql:
+        with capture_sql() as shifts_sql:
             shifts = master.get(f"{ORG}/shifts", params={"source": "training-01"})
             shifts.raise_for_status()
 

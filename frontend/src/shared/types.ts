@@ -240,6 +240,7 @@ export interface EventDetail extends EventRow {
 export type AccountingSummary = {
   readiness: 'open' | 'incomplete' | 'needs_review' | 'ready'
   pending_events: number
+  confirmed_counts?: Record<string, number>
   downtime_by_category_seconds: Record<string, number>
 } & (
   | { exchange_status: 'not_connected'; receipt?: null }

@@ -42,7 +42,20 @@ class ShiftReview:
     """Текущие решения по записям STOP одной смены и число остановок, требующих внимания мастера."""
 
     _by_record: dict[str, MasterDecision | None] = field(default_factory=dict)
-    pending_count: int = 0
+    _pending_records: set[str] = field(default_factory=set)
+
+    @property
+    def pending_count(self) -> int:
+        """Количество остановок без решения или с вердиктом на пересмотре."""
+        return len(self._pending_records)
+
+    def confirmed_categories(self) -> dict[str, str]:
+        """Категории для статистики причин после исключения остановок на пересмотре."""
+        return {
+            key: decision.category
+            for key, decision in self._by_record.items()
+            if decision is not None and key not in self._pending_records
+        }
 
     @property
     def stop_count(self) -> int:
@@ -75,5 +88,5 @@ class ShiftReview:
             review._by_record[stop.state_record_id] = decision
             has_late = decision is not None and decision.revision in counts.get(stop.id, {})
             if requires_review(decision, has_late, evidence.get(stop.id, [])):
-                review.pending_count += 1
+                review._pending_records.add(stop.state_record_id)
         return reviews

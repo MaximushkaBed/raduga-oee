@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { orgUrl, qs } from '../../shared/api'
 import { dateTime } from '../../shared/format'
-import type { Decision, EventDetail, EventRow } from '../../shared/types'
+import type { EventDetail, EventRow } from '../../shared/types'
 import { choiceDiffers, nextPendingEvent, type DecisionResult } from './decision'
 import { DecisionForm } from './DecisionForm'
 import { DecisionHistory } from './DecisionHistory'
@@ -20,7 +20,7 @@ import { useDecisionSave } from './useDecisionSave'
  * - Без права `decide` — только просмотр сохранённого решения: неработающее подтверждение
  *   не показывается (ТЗ).
  * - Если ИИ предложил категорию, она предвыбрана: «Подтвердить» сохраняет её, «Изменить причину»
- *   переводит фокус в выбор. Комментарий появляется, когда выбор отличается от предложения или решения.
+ *   переводит фокус в выбор. Мастер может дополнить категорию результатом осмотра.
  * - `expected_version` и `Idempotency-Key` — см. `useDecisionSave`: при 409 предлагается «Обновить данные».
  */
 export function DecisionBlock({
@@ -57,7 +57,7 @@ export function DecisionBlock({
   const differs = choiceDiffers(choice, current, suggested)
   const nextPending = useMemo(() => nextPendingEvent(queue, event.id), [queue, event.id])
 
-  if (!event.permissions.decide) return <DecisionReadOnly current={current} />
+  if (!event.permissions.decide) return <DecisionReadOnly event={event} />
 
   function submit() {
     if (!choice) return
@@ -100,6 +100,7 @@ export function DecisionBlock({
               className="btn btn-ghost"
               onClick={() => {
                 setChoice(current.category)
+                setComment(current.comment ?? '')
                 setSaved(null)
                 setEditing(true)
               }}
@@ -134,7 +135,8 @@ export function DecisionBlock({
 }
 
 /** Решение без права `decide`: только сохранённая причина или пояснение, кто может её подтвердить. */
-function DecisionReadOnly({ current }: { current: Decision | null }) {
+function DecisionReadOnly({ event }: { event: EventDetail }) {
+  const current = event.decision
   return (
     <div className="decision">
       <h3>Решение мастера</h3>
@@ -146,6 +148,7 @@ function DecisionReadOnly({ current }: { current: Decision | null }) {
       ) : (
         <p className="muted">Решение не сохранено. Подтверждать причину может мастер этого участка.</p>
       )}
+      <DecisionHistory decisions={event.decision_history} assessments={event.assessment_history} />
     </div>
   )
 }

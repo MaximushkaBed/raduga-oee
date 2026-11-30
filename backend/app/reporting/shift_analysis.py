@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
@@ -17,16 +18,17 @@ from app.core.errors import not_found
 from app.core.timezone import iso, local_date
 from app.db.crud import shifts as shifts_crud
 from app.db.crud import sources as sources_crud
+from app.db.crud.evidence import EvidenceWindows
 from app.db.models.shifts import Cycle, Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.investigations.events import event_permissions, event_rows
-from app.investigations.evidence import interval_evidence, interval_evidence_ids
+from app.investigations.evidence import interval_evidence
 from app.investigations.review import ShiftReview
 from app.reporting.schemas import AccountingSummary
 from app.shifts import metrics
 from app.shifts.intervals import cycle_window_error
-from app.shifts.queries import shift_events, shift_input, state_rows
+from app.shifts.queries import ShiftObservations, shift_cycles, shift_events, shift_input, state_rows
 
 # Окрестность эпизода на графике: столько времени до и после эпизода (в пределах смены и известной истории).
 EPISODE_WINDOW_PAD = timedelta(minutes=10)
@@ -37,7 +39,7 @@ def _shift_summary(db: Session, shift: Shift, source: DataSource, review: ShiftR
 
     Для неполной смены итоговые показатели равны None, а причины — в incomplete_reasons.
     """
-    calc = metrics.compute(shift_input(db, shift))
+    calc = metrics.compute(shift_input(db, shift, with_cycles=False))
     return {
         "id": shift.id,
         "external_id": shift.external_id,
@@ -78,11 +80,9 @@ def list_shifts(
 
 def accounting_summary(inp: metrics.ShiftIn, calc: dict, events: list[dict], by_category: dict) -> AccountingSummary:
     """В учёт попадают только актуальные причины. Пересмотр возвращает их секунды в незавершённый разбор."""
-    pending = sum(row["review_status"] != "confirmed" for row in events)
+    confirmed = {row["record_id"]: row["decision"]["category"] for row in events if row["review_status"] == "confirmed"}
+    pending = len(events) - len(confirmed)
     if any(row["review_status"] == "needs_review" for row in events):
-        confirmed = {
-            row["record_id"]: row["decision"]["category"] for row in events if row["review_status"] == "confirmed"
-        }
         by_category = metrics.downtime_by_category_seconds(inp, confirmed)
     if calc["open"]:
         readiness = "open"
@@ -92,7 +92,12 @@ def accounting_summary(inp: metrics.ShiftIn, calc: dict, events: list[dict], by_
         readiness = "needs_review"
     else:
         readiness = "ready"
-    return AccountingSummary(readiness=readiness, pending_events=pending, downtime_by_category_seconds=by_category)
+    return AccountingSummary(
+        readiness=readiness,
+        pending_events=pending,
+        confirmed_counts=dict(Counter(confirmed.values())),
+        downtime_by_category_seconds=by_category,
+    )
 
 
 def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
@@ -106,6 +111,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
     inp = shift_input(db, shift)
     calc = metrics.compute(inp)
     episodes = metrics.slowdown_episodes(inp)
+    evidence_ids = EvidenceWindows.interval_record_ids(db, shift.id, [(ep["start"], ep["end"]) for ep in episodes])
     source = sources_crud.get_data_source(db, shift.source_id)
     events = event_rows(db, shift_events(db, shift))
     by_category = metrics.downtime_by_category_seconds(
@@ -134,9 +140,9 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
                 **ep,
                 "start": iso(ep["start"]),
                 "end": iso(ep["end"]),
-                "evidence_ids": interval_evidence_ids(db, shift, ep["start"], ep["end"]),
+                "evidence_ids": ids,
             }
-            for ep in episodes
+            for ep, ids in zip(episodes, evidence_ids, strict=True)
         ],
         "states": state_rows(inp.states, inp.horizon),
         "breaks": [{"start": iso(b.start), "end": iso(b.end)} for b in inp.breaks],
@@ -197,9 +203,14 @@ def episode_method(ideal_cycle_s: float) -> str:
     return f"Циклы подряд дольше идеального ({ideal_cycle_s:g} с) более чем на {threshold_pct}%; разрыв в циклах завершает эпизод."
 
 
+def _detect_episodes(shift: Shift, cycles: list[metrics.CycleIn]) -> list[dict]:
+    detector = metrics.SlowdownDetector(shift.start, shift.end, shift.ideal_cycle_s, shift.active_cavities)
+    return detector.detect(cycles)
+
+
 def list_episodes(db: Session, shift: Shift, start: datetime | None, end: datetime | None) -> dict:
     """Фильтр выбирает эпизод целиком, сохраняя номер, время и потери из полного разбора смены."""
-    episodes = metrics.slowdown_episodes(shift_input(db, shift))
+    episodes = _detect_episodes(shift, shift_cycles(db, shift))
     return {
         "data": [
             {**ep, "start": iso(ep["start"]), "end": iso(ep["end"])}
@@ -216,16 +227,17 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
     index — номер эпизода в смене с 1; несуществующий — 404. Эпизод — серия подряд идущих циклов
     дольше идеального более чем на metrics.SLOW_THRESHOLD (доля); правило показывается в method.
     """
-    inp = shift_input(db, shift)
-    episodes = metrics.slowdown_episodes(inp)
+    cycles = shift_cycles(db, shift)
+    episodes = _detect_episodes(shift, cycles)
     ep = next((x for x in episodes if x["index"] == index), None)
     if ep is None:
         raise not_found("Эпизод замедления не найден.")
-    cycles = [c for c in inp.cycles if ep["first_cycle_no"] <= c.cycle_no <= ep["last_cycle_no"]]
     source = sources_crud.get_data_source(db, shift.source_id)
     machine_ext = shift.machine.external_id
     window_start = max(ep["start"] - EPISODE_WINDOW_PAD, shift.start)
-    window_end = min(ep["end"] + EPISODE_WINDOW_PAD, inp.horizon)
+    observations = ShiftObservations.read(db, shift, source)
+    horizon = metrics.observation_horizon(shift.end, observations.states, observations.as_of)
+    window_end = min(ep["end"] + EPISODE_WINDOW_PAD, horizon)
     editor_id = ctx.user.id if ctx.can("notes.revise_own", machine_ext) else None
     return {
         "context": {
@@ -246,13 +258,11 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
         "prev": index - 1 if index > 1 else None,
         "next": index + 1 if index < len(episodes) else None,
         "method": episode_method(shift.ideal_cycle_s),
-        "cycles": [cycle_row(c) for c in cycles],
+        "cycles": [cycle_row(c) for c in cycles if ep["first_cycle_no"] <= c.cycle_no <= ep["last_cycle_no"]],
         "window": {"start": iso(window_start), "end": iso(window_end)},
         # в окно попадают циклы, целиком лежащие внутри него (начало цикла = конец − длительность)
         "window_cycles": [
-            cycle_row(c)
-            for c in inp.cycles
-            if cycle_window_error(window_start, window_end, c.end, c.duration_s) is None
+            cycle_row(c) for c in cycles if cycle_window_error(window_start, window_end, c.end, c.duration_s) is None
         ],
         "evidence": interval_evidence(db, shift.id, ep["start"], ep["end"], editor_id),
         "permissions": {

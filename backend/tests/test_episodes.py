@@ -15,9 +15,16 @@ def _shift(c, external_id="S01"):
     )["id"]
 
 
-def test_first_episode_numbers(as_user):
+def test_first_episode_numbers(as_user, capture_sql):
     c = as_user("sergey")
-    e = c.get(f"{ORG}/shifts/{_shift(c)}/episodes/1").json()
+    url = f"{ORG}/shifts/{_shift(c)}/episodes/1"
+    with capture_sql() as statements:
+        response = c.get(url)
+        response.raise_for_status()
+    e = response.json()
+    tables = ("cycles", "quality_summaries", "planned_breaks")
+    assert [sum(f"from {table}" in sql for sql in statements) for table in tables] == [1, 0, 0]
+    assert e["window"] == {"start": "2026-11-01T08:33:30+05:00", "end": "2026-11-01T09:33:30+05:00"}
     ep = e["episode"]
     assert ep["start"].endswith("08:43:30+05:00") and ep["end"].endswith("09:23:30+05:00")
     assert (ep["cycles"], ep["produced"], ep["avg_duration_s"], ep["loss_seconds"], ep["loss_units"]) == (
@@ -43,6 +50,69 @@ def test_episode_without_records_has_no_cause(as_user):
         # 09:40 авария и 14:00 бункер лежат вне эпизодов и не подставляются как причина
         assert e["evidence"] == [], (i, e["evidence"])
     assert c.get(f"{ORG}/shifts/{sid}/episodes/5").status_code == 404
+
+
+def test_analysis_batches_episode_evidence_and_matches_cards(as_user, capture_sql):
+    from sqlalchemy import delete
+
+    from app.db.models.investigations import MasterNote
+    from app.db.models.shifts import ControllerMessage
+    from app.db.session import session_factory
+
+    client = as_user("sergey")
+    sid = _shift(client)
+    base = f"{ORG}/shifts/{sid}"
+    episodes = client.get(f"{base}/episodes").json()["data"]
+    assert len(episodes) == 4
+    first, second = episodes[:2]
+    message = ControllerMessage(
+        shift_id=sid, record_id="episode-start", time=datetime.fromisoformat(first["start"]), message="Сигнал"
+    )
+    boundary = ControllerMessage(
+        shift_id=sid, record_id="episode-end", time=datetime.fromisoformat(first["end"]), message="После эпизода"
+    )
+    note = MasterNote(
+        shift_id=sid,
+        record_id="episode-note",
+        start=message.time,
+        end=datetime.fromisoformat(second["end"]),
+        comment="Осмотр",
+    )
+    old_note = MasterNote(
+        shift_id=sid, record_id="moved-note", revision=1, start=note.start, end=note.end, comment="Осмотр"
+    )
+    moved_note = MasterNote(
+        shift_id=sid,
+        record_id="moved-note",
+        revision=2,
+        start=datetime.fromisoformat(episodes[2]["start"]),
+        end=datetime.fromisoformat(episodes[2]["end"]),
+        comment="Уточнено время",
+    )
+    with session_factory().begin() as db:
+        db.add_all([message, boundary, note, old_note, moved_note])
+    try:
+        with capture_sql() as statements:
+            response = client.get(f"{base}/analysis")
+            response.raise_for_status()
+        rows = response.json()["episodes"]
+        for row in rows:
+            card = client.get(f"{base}/episodes/{row['index']}").json()
+            assert row["evidence_ids"] == [r["record_id"] for r in card["evidence"]]
+        assert [key for key in rows[0]["evidence_ids"] if key.startswith("episode-")] == [
+            "episode-start",
+            "episode-note",
+        ]
+        assert [row["index"] for row in rows if "moved-note" in row["evidence_ids"]] == [3]
+        assert "episode-note" in rows[1]["evidence_ids"]
+        assert all("episode-note" not in row["evidence_ids"] for row in rows[2:])
+        # Карточки остановок могут читать свои свидетельства через JOIN stop_events в этом же HTTP-запросе.
+        episode_sql = [sql for sql in statements if "stop_events" not in sql]
+        assert [sum(table in sql for sql in episode_sql) for table in ("controller_messages", "master_notes")] == [1, 1]
+    finally:
+        with session_factory().begin() as db:
+            db.execute(delete(ControllerMessage).where(ControllerMessage.id.in_([message.id, boundary.id])))
+            db.execute(delete(MasterNote).where(MasterNote.id.in_([note.id, old_note.id, moved_note.id])))
 
 
 def test_observation_and_own_revision(as_user):
@@ -221,12 +291,20 @@ def test_cycle_pages_use_completion_time_and_cycle_number(as_user):
         assert client.get(url, params=invalid).status_code == 422
 
 
-def test_episode_list_shares_method_and_preserves_whole_intervals(as_user):
+def test_episode_list_shares_method_and_preserves_whole_intervals(as_user, capture_sql):
     client = as_user("sergey")
     base = f"{ORG}/shifts/{_shift(client)}"
     detail = client.get(base + "/episodes/1").json()
-    listing = client.get(base + "/episodes")
-    listing.raise_for_status()
+    with capture_sql() as statements:
+        listing = client.get(base + "/episodes")
+        listing.raise_for_status()
+    tables = ("cycles", "state_observations", "planned_breaks", "quality_summaries")
+    assert {table: sum(f"from {table}" in sql for sql in statements) for table in tables} == {
+        "cycles": 1,
+        "state_observations": 0,
+        "planned_breaks": 0,
+        "quality_summaries": 0,
+    }
     assert len(listing.json()["data"]) == 4
     assert listing.json()["method"] == detail["method"]
     assert listing.json()["data"][0] == detail["episode"]

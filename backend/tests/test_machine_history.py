@@ -76,3 +76,48 @@ def test_access_and_validation(as_user, user, machine, params, status):
 def test_operator_sees_own_machine(as_user):
     h = as_user("dmitry").get(f"{ORG}/machines/TPA-01/history", params={"source": "training-01"}).json()
     assert h["machine"] == "TPA-01" and h["machines"] == ["TPA-01"]
+
+
+def test_machine_stop_causes_match_confirmed_shift_reports(as_user):
+    """Смена категории переносит случай, а две остановки в разных сменах дают ссылки на обе смены."""
+    from sqlalchemy import delete
+
+    from app.db.models.investigations import MasterDecision
+    from app.db.session import session_factory
+
+    client = as_user("sergey")
+    source = {"source": "training-01"}
+    queue = client.get(f"{ORG}/events", params={**source, "status": "all"}).json()["data"]
+    stops = {row["record_id"]: row for row in queue}
+    created = []
+
+    def confirm(stop, category):
+        path = f"{ORG}/events/{stop['id']}"
+        version = client.get(path).json()["version"]
+        saved = client.put(path + "/decision", json={"category": category, "expected_version": version})
+        saved.raise_for_status()
+        created.append(saved.json()["decision"]["id"])
+
+    try:
+        confirm(stops["S01-D0"], "other")
+        confirm(stops["S01-D0"], "failure")
+        confirm(stops["S03-D0"], "failure")
+        response = client.get(f"{ORG}/machines/TPA-01/history", params=source)
+        response.raise_for_status()
+        history = response.json()
+        expected = {}
+        pending = 0
+        for shift in history["shifts"]:
+            shift_id = shift["shift_id"]
+            report = client.get(f"{ORG}/shifts/{shift_id}/analysis").json()["accounting"]
+            pending += report["pending_events"]
+            for category, count in report["confirmed_counts"].items():
+                totals = expected.setdefault(category, {"event_count": 0, "planned_stop_seconds": 0, "shift_ids": []})
+                totals["event_count"] += count
+                totals["planned_stop_seconds"] += report["downtime_by_category_seconds"][category]
+                totals["shift_ids"].append(shift_id)
+        assert {stops[key]["shift_id"] for key in ("S01-D0", "S03-D0")} <= set(expected["failure"]["shift_ids"])
+        assert history["stop_causes"] == {"by_category": expected, "pending_events": pending}
+    finally:
+        with session_factory().begin() as db:
+            db.execute(delete(MasterDecision).where(MasterDecision.id.in_(created)))

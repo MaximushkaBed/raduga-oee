@@ -31,6 +31,29 @@ def start(shift):
     )
 
 
+def test_episode_window_advances_with_machine_facts(as_user):
+    client = as_user("sergey")
+    shift = uuid4().hex
+    cycle_end = "2026-11-10T08:01:00+05:00"
+    planned_end = "2026-11-10T16:00:00+05:00"
+    events = [
+        start(shift),
+        event(shift, "cycle", cycle_no=1, end=cycle_end, duration_s=40, produced=4),
+        event(shift, "planned_break", start="2026-11-10T12:00:00+05:00", end="2026-11-10T12:30:00+05:00"),
+    ]
+    client.post(STREAM, json={"events": events}).raise_for_status()
+    rows = client.get(f"{ORG}/shifts", params={"source": "stream-01"}).json()["data"]
+    sid = next(row["id"] for row in rows if row["external_id"] == shift)
+    url = f"{ORG}/shifts/{sid}/episodes/1"
+    assert client.get(url).json()["window"]["end"] == cycle_end
+    later = "2026-11-10T08:04:00+05:00"
+    message = event(shift, "message", record_id="m1", time=later, message="Наблюдение")
+    client.post(STREAM, json={"events": [message]}).raise_for_status()
+    assert client.get(url).json()["window"]["end"] == later
+    client.post(STREAM, json={"events": [event(shift, "shift_end", end=planned_end)]}).raise_for_status()
+    assert client.get(url).json()["window"]["end"] == "2026-11-10T08:11:00+05:00"
+
+
 def test_concurrent_gateways_receive_durable_receipts(as_user):
     shift = uuid4().hex
     clients = [as_user("sergey"), as_user("sergey")]

@@ -10,7 +10,7 @@ import type { DecisionFailure } from './decision'
 /**
  * Категории, комментарий и кнопки. Если ИИ предложил категорию и мастер её не менял, кнопки —
  * «Подтвердить» и «Изменить причину» (переводит фокус в выбор); иначе — «Сохранить решение».
- * Комментарий появляется, когда выбор отличается от предложения или решения.
+ * Мастер может зафиксировать результат осмотра при любом выборе категории.
  */
 export function DecisionForm({
   current,
@@ -55,18 +55,16 @@ export function DecisionForm({
           </label>
         ))}
       </div>
-      {(differs || current) && (
-        <label className="comment">
-          Комментарий
-          <textarea
-            value={comment}
-            onChange={(ev) => onComment(ev.target.value)}
-            maxLength={1000}
-            rows={2}
-            placeholder="Почему причина отличается от предложения"
-          />
-        </label>
-      )}
+      <label className="comment">
+        Что произошло и что сделали (необязательно)
+        <textarea
+          value={comment}
+          onChange={(ev) => onComment(ev.target.value)}
+          maxLength={1000}
+          rows={2}
+          placeholder="Например, где обнаружили неисправность и как восстановили работу"
+        />
+      </label>
       {error && (
         <div className="alert alert-error" role="alert">
           {error.msg}

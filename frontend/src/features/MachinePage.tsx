@@ -14,6 +14,7 @@ import { date, pct } from '../shared/format'
 import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
+import { StopCauses } from './machine/StopCauses'
 import { CycleOverlay, HourBars, ShiftRaster } from './machine/MachineCharts'
 import { MachineExplanation } from './machine/MachineExplanation'
 import { FEW_SHIFTS, findingText, type MachineHistory } from './machine/history'
@@ -109,6 +110,8 @@ export function MachinePage() {
               latest={d.shifts[n - 1]}
             />
           </section>
+
+          {d.stop_causes && <StopCauses shifts={d.shifts} causes={d.stop_causes} shiftUrl={shiftUrl} />}
 
           <section className="panel" aria-labelledby="machine-raster">
             <h2 id="machine-raster">Смены внахлёст</h2>

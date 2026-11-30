@@ -51,10 +51,23 @@ def test_events_arrive_in_order_without_future(as_user):
     c = as_user("sergey")
     run = _start(c)
     assert run["status"] == "running" and run["events_delivered"] >= 2  # задание и график перерыва известны сразу
+    _advance_to(run["id"], "08:50")
+    running_card = c.get(f"{ORG}/shifts/{run['replay_shift_id']}/episodes/1").json()
+    assert running_card["window"]["end"] == "2026-11-01T08:50:00+05:00"
+    assert running_card["window_cycles"][-1]["end"] <= running_card["window"]["end"]
     _advance_to(run["id"], "10:00")
     r = c.get(f"{ORG}/runs/{run['id']}").json()
     a = c.get(f"{ORG}/shifts/{r['replay_shift_id']}/analysis").json()
     assert a["status"] == "open" and a["context"]["source"] == r["source"]["slug"]
+    listed = c.get(f"{ORG}/shifts", params={"source": r["source"]["slug"]}).json()["data"]
+    row = next(s for s in listed if s["id"] == r["replay_shift_id"])
+    for key in ("open", "incomplete_reasons", "good", "oee", "fulfillment", "no_signal_seconds"):
+        assert row[key] == a["metrics"][key]
+    shifts_url = f"{ORG}/shifts/{r['replay_shift_id']}"
+    episodes = c.get(shifts_url + "/episodes").json()["data"]
+    assert len(episodes) == len(a["episodes"]) == 1
+    assert episodes[0] == c.get(shifts_url + "/episodes/1").json()["episode"]
+    assert episodes[0] == {key: value for key, value in a["episodes"][0].items() if key != "evidence_ids"}
     live = a["metrics"]["live"]
     # 08:00–10:00: 100 мин работы, 20 мин идущей остановки
     assert live["planned_elapsed_seconds"] == 7200
@@ -66,6 +79,28 @@ def test_events_arrive_in_order_without_future(as_user):
     assert stop["open"] and stop["end"].startswith("2026-11-01T10:00")  # будущий конец 10:10 не раскрыт
     assert max(cy["end"] for cy in a["cycles"]) <= "2026-11-01T10:00:00+05:00"
     assert "messages" in r["counts"] and "notes" not in r["counts"]  # заметка 09:41–10:10 публикуется в конце интервала
+
+
+def test_analysis_cycles_stay_within_clock_when_replay_advances(as_user, monkeypatch):
+    from app.shifts import queries
+
+    client = as_user("sergey")
+    run = _start(client)
+    _advance_to(run["id"], "08:50")
+    source_clock = queries.source_clock
+
+    def advance_after_clock(db, source_id):
+        observed = source_clock(db, source_id)
+        _advance_to(run["id"], "09:00")
+        return observed
+
+    monkeypatch.setattr(queries, "source_clock", advance_after_clock)
+    response = client.get(f"{ORG}/shifts/{run['replay_shift_id']}/analysis")
+    response.raise_for_status()
+    result = response.json()
+    horizon = result["metrics"]["live"]["as_of"]
+    assert horizon == "2026-11-01T08:50:00+05:00"
+    assert max(c["end"] for c in result["cycles"]) <= horizon
 
 
 def test_stop_appears_when_it_ends_and_final_equals_s01(as_user, monkeypatch):

@@ -108,6 +108,10 @@ class AccountingSummary(BaseModel):
 
     readiness: Literal["open", "incomplete", "needs_review", "ready"]
     pending_events: int
+    confirmed_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="Число остановок смены по актуальной подтверждённой категории. Отсутствующая категория означает ноль.",
+    )
     downtime_by_category_seconds: dict[str, float]
     receipt: AccountingReceipt | None = None
 
@@ -312,6 +316,21 @@ class HistoryFinding(BaseModel):
     shifts_total: int
 
 
+class StopCauseTotal(BaseModel):
+    """Подтверждённые случаи одной категории на станке в выбранном источнике."""
+
+    event_count: int = 0
+    planned_stop_seconds: float = 0
+    shift_ids: list[str] = Field(default_factory=list, description="Смены с подтверждённой причиной в порядке начала.")
+
+
+class MachineStopCauses(BaseModel):
+    """Последние решения по остановкам выбранного станка и объём оставшегося разбора."""
+
+    by_category: dict[str, StopCauseTotal]
+    pending_events: int = Field(description="Закрытые остановки без решения или с решением на пересмотре.")
+
+
 class MachineHistory(BaseModel):
     """История станка в источнике: смены, разбивка по часам смены, находки и профиль цикла (медиана по сменам)."""
 
@@ -322,6 +341,7 @@ class MachineHistory(BaseModel):
     cycle_bin_minutes: int
     shifts: list[HistoryShift]
     by_hour: list[HourStats]
+    stop_causes: MachineStopCauses
     findings: list[HistoryFinding]
     cycle_profile: list[float | None]
 

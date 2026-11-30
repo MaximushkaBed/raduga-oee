@@ -38,7 +38,15 @@ export function TourDecision({
         <h3>Решение мастера</h3>
         <TourDecisionSummary event={event} />
         {event.permissions.decide && (
-          <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => {
+              setChoice(current?.category ?? suggested)
+              setComment(current?.comment ?? '')
+              setEditing(true)
+            }}
+          >
             Изменить решение
           </button>
         )}

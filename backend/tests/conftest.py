@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from sqlalchemy import URL, create_engine, make_url
+from sqlalchemy import URL, create_engine, event, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import close_all_sessions
 from sqlalchemy.pool import NullPool
@@ -109,6 +109,28 @@ def database():
         finally:
             close_all_sessions()
             dbmod.engine().dispose()
+
+
+@pytest.fixture
+def capture_sql():
+    """Собирает SQL без значений параметров только во время проверяемой операции."""
+    from app.db.session import engine
+
+    @contextmanager
+    def capture():
+        statements: list[str] = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement.lower())
+
+        db_engine = engine()
+        event.listen(db_engine, "before_cursor_execute", record)
+        try:
+            yield statements
+        finally:
+            event.remove(db_engine, "before_cursor_execute", record)
+
+    return capture
 
 
 @pytest.fixture

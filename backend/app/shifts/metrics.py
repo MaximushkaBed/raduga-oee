@@ -14,6 +14,7 @@ spec/docs/calculations_and_data.md.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -57,6 +58,18 @@ class CycleIn:
     duration_s: float
     produced: int
 
+    @property
+    def start(self) -> datetime:
+        """Начало по времени завершения и длительности проверенного цикла, в UTC."""
+        return self.end.astimezone(UTC) - timedelta(seconds=self.duration_s)
+
+    def follows(self, previous: CycleIn) -> bool:
+        """Циклы непрерывны, когда соседствуют по номеру и по времени с учётом точности источника."""
+        return (
+            self.cycle_no == previous.cycle_no + 1
+            and abs((self.start - previous.end).total_seconds()) < CONTIGUITY_TOLERANCE_S
+        )
+
 
 @dataclass
 class QualityIn:
@@ -99,14 +112,17 @@ class ShiftIn:
     @property
     def horizon(self) -> datetime:
         """Граница известного: as_of для идущей смены, иначе конец смены."""
-        if self.as_of is not None:
-            return min(self.as_of, self.end)
-        if all(st.end is not None for st in self.states):
-            return self.end
-        # Открытое состояние без as_of (поток без виртуальных часов): дальше последнего известного
-        # момента ленты состояний заглядывать нельзя — конец открытого состояния ещё не наступил.
-        known_ends = [st.end for st in self.states if st.end is not None]
-        return max(known_ends + [st.start for st in self.states])
+        return observation_horizon(self.end, self.states, self.as_of)
+
+
+def observation_horizon(end: datetime, states: Sequence[StateIn], as_of: datetime | None) -> datetime:
+    """Ограничивает доступную историю часами источника либо последним известным состоянием."""
+    if as_of is not None:
+        return min(as_of, end)
+    if all(st.end is not None for st in states):
+        return end
+    # При открытом состоянии без часов источника известны лишь начала и завершённые концы наблюдений.
+    return max(max(st.start, st.end or st.start) for st in states)
 
 
 def _clip(interval: Interval, window: Interval) -> Interval | None:
@@ -337,59 +353,57 @@ def _live(
     }
 
 
-def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list[dict]:
-    """Непрерывные серии циклов дольше идеального более чем на threshold.
+@dataclass(frozen=True, slots=True)
+class SlowdownDetector:
+    """Детектор одной смены. Границы смены и норматив общие для всех её эпизодов (ADR-0004)."""
 
-    Время в cycles.csv — завершение цикла; начало эпизода = завершение первого цикла минус его длительность.
-    Серия рвётся, если между циклами есть разрыв (остановка, перерыв, нет данных). Потеря эпизода —
-    сверх идеального времени тех же циклов: в секундах и в изделиях при идеальном темпе (не дублирует STOP).
-    """
-    limit = shift.ideal_cycle_s * (1 + threshold)
-    per_unit = shift.ideal_cycle_s / shift.active_cavities
-    episodes: list[dict] = []
-    series: list[CycleIn] = []  # текущая серия медленных циклов подряд
+    start: datetime
+    end: datetime
+    ideal_cycle_s: float
+    active_cavities: int
 
-    def flush():
-        """Закрывает текущую серию как эпизод (если она не пуста)."""
-        if not series:
-            return
+    def detect(self, cycles: Iterable[CycleIn], threshold: float = SLOW_THRESHOLD) -> list[dict]:
+        """Собирает серии медленных циклов по номеру. Разрыв или цикл за границами смены завершает серию."""
+        limit = self.ideal_cycle_s * (1 + threshold)
+        episodes: list[dict] = []
+        series: list[CycleIn] = []
+        for cycle in sorted(cycles, key=lambda c: c.cycle_no):
+            slow = (
+                cycle.duration_s > limit
+                and cycle_window_error(self.start, self.end, cycle.end, cycle.duration_s) is None
+            )
+            if series and (not slow or not cycle.follows(series[-1])):
+                episodes.append(self._episode(len(episodes) + 1, series))
+                series.clear()
+            if slow:
+                series.append(cycle)
+        if series:
+            episodes.append(self._episode(len(episodes) + 1, series))
+        return episodes
+
+    def _episode(self, index: int, series: list[CycleIn]) -> dict:
+        # Потери — время сверх норматива тех же циклов. Простой между сериями сюда не входит.
         first, last = series[0], series[-1]
-        loss = sum(c.duration_s - shift.ideal_cycle_s for c in series)
-        episodes.append(
-            {
-                "index": len(episodes) + 1,
-                "start": first.end.astimezone(UTC) - timedelta(seconds=first.duration_s),
-                "end": last.end,
-                "first_cycle_no": first.cycle_no,
-                "last_cycle_no": last.cycle_no,
-                "cycles": len(series),
-                "produced": sum(c.produced for c in series),
-                "avg_duration_s": sum(c.duration_s for c in series) / len(series),
-                "ideal_cycle_s": shift.ideal_cycle_s,
-                "loss_seconds": loss,
-                "loss_units": loss / per_unit,
-            }
-        )
-        series.clear()
+        loss = sum(c.duration_s - self.ideal_cycle_s for c in series)
+        return {
+            "index": index,
+            "start": first.start,
+            "end": last.end,
+            "first_cycle_no": first.cycle_no,
+            "last_cycle_no": last.cycle_no,
+            "cycles": len(series),
+            "produced": sum(c.produced for c in series),
+            "avg_duration_s": sum(c.duration_s for c in series) / len(series),
+            "ideal_cycle_s": self.ideal_cycle_s,
+            "loss_seconds": loss,
+            "loss_units": loss / (self.ideal_cycle_s / self.active_cavities),
+        }
 
-    for cycle in sorted(shift.cycles, key=lambda x: x.cycle_no):
-        # Исторический импорт мог принять цикл за границей смены. Через такую запись серия не продолжается.
-        if cycle_window_error(shift.start, shift.end, cycle.end, cycle.duration_s):
-            flush()
-            continue
-        cycle_start = cycle.end.astimezone(UTC) - timedelta(seconds=cycle.duration_s)
-        if cycle.duration_s > limit:
-            # При пропущенном номере нельзя подтвердить непрерывность даже при смежных метках времени.
-            if series and (
-                cycle.cycle_no != series[-1].cycle_no + 1
-                or abs((cycle_start - series[-1].end).total_seconds()) >= CONTIGUITY_TOLERANCE_S
-            ):
-                flush()
-            series.append(cycle)
-        else:
-            flush()
-    flush()
-    return episodes
+
+def slowdown_episodes(shift: ShiftIn, threshold: float = SLOW_THRESHOLD) -> list[dict]:
+    """Определяет эпизоды по уже загруженным циклам полного разбора смены."""
+    detector = SlowdownDetector(shift.start, shift.end, shift.ideal_cycle_s, shift.active_cavities)
+    return detector.detect(shift.cycles, threshold)
 
 
 def planned_stop_seconds(stop: Interval, window: Interval, breaks: list[Interval]) -> float:

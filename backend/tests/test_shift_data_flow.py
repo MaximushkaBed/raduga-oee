@@ -69,6 +69,10 @@ def test_external_shift_coverage_and_decision_minutes(as_user):
     )
     awaiting = client.get(url).json()["metrics"]
     assert awaiting["open"] and "missing_shift_end" in awaiting["incomplete_reasons"]
+    listed = client.get(f"{ORG}/shifts", params={"source": "stream-01"}).json()["data"]
+    row = next(s for s in listed if s["id"] == shift_id)
+    for key in ("open", "incomplete_reasons", "good", "oee", "fulfillment", "no_signal_seconds"):
+        assert row[key] == awaiting[key]
     publish(("shift_end", dict(end=end)))
     analysis = client.get(url).json()
     mt = analysis["metrics"]

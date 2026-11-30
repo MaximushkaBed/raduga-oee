@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
 from app.db.crud.evidence import EvidenceWindows
-from app.db.models.shifts import Shift, StopEvent
+from app.db.models.shifts import StopEvent
 from app.investigations import ai
 
 
@@ -72,11 +72,6 @@ def _records(windows: EvidenceWindows, editor_id: str | None = None) -> dict[str
             }
         )
     return dict(by_window)
-
-
-def interval_evidence_ids(db: Session, shift: Shift, start: datetime, end: datetime) -> list[str]:
-    """Только record_id свидетельств интервала — для ссылок из эпизода замедления."""
-    return [rec["record_id"] for rec in interval_evidence(db, shift.id, start, end)]
 
 
 def evidence_for(db: Session, event: StopEvent, editor_id: str | None = None) -> list[dict]:

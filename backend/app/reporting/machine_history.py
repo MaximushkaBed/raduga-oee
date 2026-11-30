@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter, defaultdict
 
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,9 @@ from app.db.crud import equipment as equipment_crud
 from app.db.crud import shifts as shifts_crud
 from app.db.models.equipment import Machine
 from app.db.models.sources import DataSource
+from app.investigations.review import ShiftReview
 from app.observability import log_event
+from app.reporting.schemas import StopCauseTotal
 from app.shifts import history, metrics
 from app.shifts.queries import shift_input
 
@@ -45,8 +48,18 @@ def machine_history(db: Session, ctx: OrgContext, source: DataSource, machine_ex
     timelines = [history.timeline_offsets(i) for i in inputs]
     per_shift_cycles = [history.cycle_bins(i, bins) for i in inputs]
 
+    reviews = ShiftReview.for_shifts(db, [shift.id for shift in shifts])
+    causes: defaultdict[str, StopCauseTotal] = defaultdict(StopCauseTotal)
     rows = []
     for shift, inp, timeline, cycles in zip(shifts, inputs, timelines, per_shift_cycles, strict=True):
+        confirmed = reviews[shift.id].confirmed_categories()
+        if confirmed:
+            seconds = metrics.downtime_by_category_seconds(inp, confirmed)
+            for category, count in Counter(confirmed.values()).items():
+                total = causes[category]
+                total.event_count += count
+                total.planned_stop_seconds += seconds[category]
+                total.shift_ids.append(shift.id)
         calc = metrics.compute(inp)
         rows.append(
             {
@@ -79,6 +92,10 @@ def machine_history(db: Session, ctx: OrgContext, source: DataSource, machine_ex
         "machines": machines,
         "hours": hours,
         "cycle_bin_minutes": history.CYCLE_BIN_MIN,
+        "stop_causes": {
+            "by_category": dict(causes),
+            "pending_events": sum(review.pending_count for review in reviews.values()),
+        },
         "shifts": rows,
         "by_hour": history.by_hour(timelines, hours),
         "findings": history.findings(timelines, hours, [shift.id for shift in shifts]),

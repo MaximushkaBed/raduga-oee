@@ -85,7 +85,7 @@ export function suggestedCategory(as: Assessment | null): string | null {
 
 /**
  * Отличается ли выбор мастера от «опорной» категории — сохранённого решения, а если его нет,
- * предложения ИИ. От этого зависит, нужен ли комментарий и какая кнопка показывается.
+ * предложения ИИ. От этого зависит подпись основной кнопки.
  */
 export function choiceDiffers(choice: string | null, current: Decision | null, suggested: string | null): boolean {
   return choice !== null && choice !== (current?.category ?? suggested)

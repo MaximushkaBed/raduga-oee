@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy.orm import Session
@@ -24,6 +25,7 @@ from app.db.models.shifts import (
     Shift,
     StateObservation,
 )
+from app.db.models.sources import DataSource
 from app.shifts import metrics
 from app.sources.queries import source_clock
 
@@ -70,27 +72,45 @@ def _stream_horizon(db: Session, shift: Shift, states: Sequence[StateObservation
     return max([shift.start, *(s.end or s.start for s in states), *(t for t in times if t is not None)]), True
 
 
+@dataclass(frozen=True, slots=True)
+class ShiftObservations:
+    """Лента состояний смены и граница времени её источника для графика и расчёта показателей."""
+
+    states: list[metrics.StateIn]
+    as_of: datetime | None
+    awaiting_shift_end: bool
+
+    @classmethod
+    def read(cls, db: Session, shift: Shift, source: DataSource) -> ShiftObservations:
+        """Для потока учитывает факты станка, для прогона — виртуальные часы."""
+        rows = shifts_crud.states_for_shift(db, shift.id)
+        states = [metrics.StateIn(st.record_id, st.start, st.end, st.state) for st in rows]
+        if source.kind == "stream":
+            as_of, awaiting = _stream_horizon(db, shift, rows)
+            return cls(states, as_of, awaiting)
+        as_of = source_clock(db, shift.source_id) if source.kind in {"replay", "simulation"} else None
+        return cls(states, as_of, False)
+
+
+def shift_cycles(db: Session, shift: Shift) -> list[metrics.CycleIn]:
+    """Опубликованные циклы одной смены для предметных расчётов, включая доступную часть прогона."""
+    return [
+        metrics.CycleIn(c.cycle_no, c.end, c.duration_s, c.produced) for c in shifts_crud.cycles_for_shift(db, shift.id)
+    ]
+
+
 def shift_input(db: Session, shift: Shift, with_cycles: bool = True) -> metrics.ShiftIn:
     """Собирает из БД вход для metrics.compute: состояния, перерывы, последнюю сводку ОТК и циклы.
 
     with_cycles=False — без циклов, когда нужны только время по состояниям и OEE (сводка ОТК задаёт
     количества), например в ответе на решение мастера. as_of берётся из часов прогона или фактических наблюдений внешнего станка.
     """
-    states = shifts_crud.states_for_shift(db, shift.id)
     breaks = shifts_crud.breaks_for_shift(db, shift.id)
     quality = latest_quality(db, shift)
-    cycles = []
-    if with_cycles:
-        cycles = [
-            metrics.CycleIn(c.cycle_no, c.end, c.duration_s, c.produced)
-            for c in shifts_crud.cycles_for_shift(db, shift.id)
-        ]
+    cycles = shift_cycles(db, shift) if with_cycles else []
+    # Зафиксированные после чтения циклов часы не отстают от уже выбранных фактов прогона.
     source = sources_crud.get_data_source(db, shift.source_id)
-    awaiting_shift_end = False
-    if source.kind == "stream":
-        horizon, awaiting_shift_end = _stream_horizon(db, shift, states)
-    else:
-        horizon = source_clock(db, shift.source_id) if source.kind in {"replay", "simulation"} else None
+    observations = ShiftObservations.read(db, shift, source)
     return metrics.ShiftIn(
         start=shift.start,
         end=shift.end,
@@ -98,11 +118,11 @@ def shift_input(db: Session, shift: Shift, with_cycles: bool = True) -> metrics.
         ideal_cycle_s=shift.ideal_cycle_s,
         active_cavities=shift.active_cavities,
         target_good=shift.target_good,
-        states=[metrics.StateIn(st.record_id, st.start, st.end, st.state) for st in states],
+        states=observations.states,
         breaks=[metrics.Interval(b.start, b.end) for b in breaks],
         quality=metrics.QualityIn(quality.scope, quality.produced, quality.rejected) if quality else None,
         cycles=cycles,
         cycles_loaded=with_cycles,
-        as_of=horizon,
-        awaiting_shift_end=awaiting_shift_end,
+        as_of=observations.as_of,
+        awaiting_shift_end=observations.awaiting_shift_end,
     )

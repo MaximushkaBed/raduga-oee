@@ -63,6 +63,10 @@ export interface MachineHistory {
   cycle_bin_minutes: number
   shifts: HistoryShift[]
   by_hour: HourStats[]
+  stop_causes?: {
+    by_category: Record<string, { event_count: number; planned_stop_seconds: number; shift_ids: string[] }>
+    pending_events: number
+  }
   findings: Finding[]
   cycle_profile: (number | null)[]
 }

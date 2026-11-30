@@ -262,9 +262,19 @@ def test_queue_batches_evidence_for_decisions_and_assessments(as_user, fake_mode
         report = client.get(f"{ORG}/shifts/{first['shift_id']}/analysis").json()["accounting"]
         assert report["readiness"] == ("needs_review" if stale else "ready")
         assert report["pending_events"] == (2 if stale else 0)
+        assert report["confirmed_counts"] == ({} if stale else {"other": 2})
         assert report["downtime_by_category_seconds"]["other"] == (0 if stale else 3000)
         assert report["downtime_by_category_seconds"]["pending"] == (3000 if stale else 0)
         assert report["exchange_status"] == "not_connected"
+        path = f"{ORG}/machines/{first['machine']}/history"
+        history = client.get(path, params={"source": "training-01"}).json()["stop_causes"]
+        assert history["pending_events"] == sum(
+            row["machine"] == first["machine"] and row["review_status"] != "confirmed" for row in by_id.values()
+        )
+        total = history["by_category"].get("other", {"shift_ids": []})
+        assert (first["shift_id"] in total["shift_ids"]) is not stale
+        if not stale:
+            assert total["event_count"] >= 2 and total["planned_stop_seconds"] >= 3000
 
     try:
         for stop in stops:

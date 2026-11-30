@@ -406,14 +406,13 @@ describe('EventsPage: решение мастера', () => {
     const block = decisionBlock()
     expect(block).toHaveTextContent('Причина остановки (вердикт не сохранён)')
     expect(within(block).getByRole('radio', { name: 'Поломка' })).toBeChecked()
-    // выбор совпадает с предложением — комментарий не нужен
-    expect(within(block).queryByRole('textbox')).not.toBeInTheDocument()
+    await user.type(within(block).getByRole('textbox', { name: /Что произошло/ }), 'Устранили течь в контуре')
 
     await user.click(within(block).getByRole('button', { name: 'Подтвердить' }))
 
     expect(await screen.findByText('Решение сохранено')).toHaveAttribute('role', 'status')
     const [put] = server.st.put
-    expect(put.body).toEqual({ category: 'failure', comment: null, expected_version: 3 })
+    expect(put.body).toEqual({ category: 'failure', comment: 'Устранили течь в контуре', expected_version: 3 })
     expect(put.headers['idempotency-key']).toMatch(UUID)
     await waitFor(() => expect(decisionBlock()).toHaveTextContent('Поломка · Мастер Иванов'))
     expect(decisionBlock()).toHaveTextContent('версия 1')
@@ -451,7 +450,7 @@ describe('EventsPage: решение мастера', () => {
 
     await user.click(within(block).getByRole('radio', { name: 'Переналадка' }))
     expect(within(block).queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument()
-    await user.type(within(block).getByRole('textbox', { name: /Комментарий/ }), 'Меняли форму по плану')
+    await user.type(within(block).getByRole('textbox', { name: /Что произошло/ }), 'Меняли форму по плану')
     await user.click(within(block).getByRole('button', { name: 'Сохранить решение' }))
 
     await screen.findByText('Решение сохранено')
@@ -495,8 +494,8 @@ describe('EventsPage: решение мастера', () => {
     expect(save).toBeDisabled()
     await user.click(within(block).getByRole('radio', { name: 'Иное' }))
     expect(save).toBeEnabled()
-    // ни решения, ни предложения — любой выбор требует пояснения
-    expect(within(block).getByRole('textbox', { name: /Комментарий/ })).toBeInTheDocument()
+    // При ручном выборе тоже можно записать результат осмотра.
+    expect(within(block).getByRole('textbox', { name: /Что произошло/ })).toBeInTheDocument()
   })
 
   it('повтор после сетевой ошибки — тот же Idempotency-Key; следующее сохранение после успеха — новый', async () => {
@@ -620,8 +619,7 @@ describe('EventsPage: решение мастера', () => {
     await user.click(within(block).getByRole('button', { name: 'Изменить решение' }))
     expect(block).toHaveTextContent('Причина остановки (сохранена версия 1: Поломка)')
     expect(within(block).getByRole('radio', { name: 'Поломка' })).toBeChecked()
-    // при правке сохранённого решения комментарий доступен всегда
-    expect(within(block).getByRole('textbox', { name: /Комментарий/ })).toBeInTheDocument()
+    expect(within(block).getByRole('textbox', { name: /Что произошло/ })).toHaveValue('Течь в контуре')
     expect(within(block).getByRole('button', { name: 'Сохранить решение' })).toBeInTheDocument()
 
     await user.click(within(block).getByRole('button', { name: 'Отмена' }))

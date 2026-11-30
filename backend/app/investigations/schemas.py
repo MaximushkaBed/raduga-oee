@@ -12,7 +12,11 @@ class DecisionIn(BaseModel):
     """Решение мастера; expected_version — версия решения, которую видел клиент (0 — решения не было)."""
 
     category: str
-    comment: str | None = Field(default=None, max_length=1000)
+    comment: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="Что произошло и какие меры принял персонал, по записи автора решения.",
+    )
     expected_version: int
     based_on_assessment_id: str | None = Field(
         default=None,
