@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
 import { date, fulfillmentPercent, pct } from '../../shared/format'
 import { incompleteTitle } from '../../shared/incomplete'
+import { shiftTone } from '../shifts/tone'
 import { cellTitle, type CorrelationMetric, type CorrelationReport, type CorrelationShift } from './correlations'
 
 const quantity = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
@@ -50,7 +51,8 @@ export function ShiftSample({
       )}
       {rows.length > 0 ? (
         <div className="corr-scroll">
-          <table className="table">
+          {/* оформление списка смен (components/shift-cells.css): кромка строки — выполнено задание или нет */}
+          <table className="table shift-table">
             <caption className="sr-only">Исходные показатели смен</caption>
             <thead>
               <tr>
@@ -58,19 +60,26 @@ export function ShiftSample({
                 <th>Дата</th>
                 <th>Станок</th>
                 {metrics.map((m) => (
-                  <th key={m.key}>{m.title}</th>
+                  <th key={m.key} className="num">
+                    {m.title}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {rows.slice(0, limit).map((s) => (
-                <tr key={s.shift_id}>
+                <tr
+                  key={s.shift_id}
+                  className={`tone-row ${shiftTone({ complete: true, fulfillment: s.values?.fulfillment ?? null })}`}
+                >
                   <td>{shiftLink(s)}</td>
                   <td>{date(s.date)}</td>
                   <td>{s.machine}</td>
                   {/* values — план из shifts и выпуск из quality_summaries; простой учитывает STOP в плановое время. */}
                   {metrics.map((m) => (
-                    <td key={m.key}>{valueText(m, s.values?.[m.key])}</td>
+                    <td key={m.key} className="num">
+                      {valueText(m, s.values?.[m.key])}
+                    </td>
                   ))}
                 </tr>
               ))}
