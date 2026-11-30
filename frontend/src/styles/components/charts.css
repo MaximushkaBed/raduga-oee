@@ -24,7 +24,8 @@
 }
 .chart .cycle-line {
   fill: none;
-  stroke: var(--cobalt);
+  /* линия циклов — тёмно-серая: красный на графике означает остановку */
+  stroke: var(--ink-soft);
   stroke-width: 2;
   stroke-linejoin: round;
 }

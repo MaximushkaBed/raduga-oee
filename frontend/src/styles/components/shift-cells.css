@@ -1,8 +1,8 @@
 /*
  * Ячейки таблиц смен (features/shifts/cells.tsx) — общие для обзора за день (экран 16) и списка смен
  * (экран 02): цветная кромка строки, плашка итога, полоса выпуска к заданию, остановки на проверке.
- * Цвета итога совпадают со схемой участка: выполнено — зелёный, не выполнено — оранжевый,
- * нет итога — штриховка (отличие не только цветом), смена идёт — синий.
+ * Цвета итога совпадают со схемой участка: выполнено — зелёный, не выполнено — янтарный,
+ * нет итога — штриховка (отличие не только цветом), смена идёт — тёмно-серый.
  */
 .shift-table td {
   vertical-align: top;
@@ -19,7 +19,7 @@
   box-shadow: inset 4px 0 0 var(--warning);
 }
 .tone-row.open > td:first-child {
-  box-shadow: inset 4px 0 0 var(--cobalt);
+  box-shadow: inset 4px 0 0 var(--ink-soft);
 }
 
 .tone-pill,
@@ -44,8 +44,8 @@
   color: var(--warning-ink);
 }
 .tone-pill.open {
-  background: var(--cobalt-soft);
-  color: var(--cobalt-ink);
+  background: var(--chip);
+  color: var(--ink);
 }
 .tone-pill.none,
 .data-pill.none {
@@ -92,7 +92,7 @@
   background: var(--warning);
 }
 .output-bar.open .output-bar-track span {
-  background: var(--cobalt);
+  background: var(--ink-soft);
 }
 /* у смены без итога заполнение — только учтённая часть, поэтому штриховка, а не сплошной цвет */
 .output-bar.none .output-bar-track span {

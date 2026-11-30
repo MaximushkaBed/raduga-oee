@@ -31,7 +31,7 @@
 .btn-ghost:hover:not(:disabled) {
   background: var(--row-hover);
 }
-/* серая заливка вместо полупрозрачности: бледная лайм-кнопка сливалась с фоном; текст ≥ 4,5:1 */
+/* серая заливка вместо полупрозрачности: бледная жёлтая кнопка сливалась с фоном; текст ≥ 4,5:1 */
 .btn:disabled {
   background: var(--disabled-bg);
   border-color: transparent;

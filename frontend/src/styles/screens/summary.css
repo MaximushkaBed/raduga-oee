@@ -328,11 +328,12 @@
 .seg.seg-STOP {
   background: var(--stopped);
 }
+/* перерыв — заметно темнее фона полосы (светлый --break на нём сливался), нет связи — тёмная штриховка */
 .seg.seg-BREAK {
-  background: var(--break);
+  background: var(--ink-faint);
 }
 .seg.seg-NO_SIGNAL {
-  background: repeating-linear-gradient(-45deg, var(--ink-faint) 0 3px, var(--surface) 3px 6px);
+  background: repeating-linear-gradient(-45deg, var(--ink-soft) 0 2px, var(--surface) 2px 5px);
 }
 .floor-machine {
   display: grid;
@@ -357,7 +358,7 @@
   border-top-color: var(--warning);
 }
 .floor-machine.open {
-  border-top-color: var(--cobalt);
+  border-top-color: var(--ink-soft);
 }
 .floor-machine.none {
   background: repeating-linear-gradient(-45deg, var(--surface) 0 10px, var(--surface-muted) 10px 20px);
@@ -390,8 +391,8 @@
   color: var(--warning-ink);
 }
 .floor-machine.open .floor-status {
-  background: var(--cobalt-soft);
-  color: var(--cobalt-ink);
+  background: var(--chip);
+  color: var(--ink);
 }
 .floor-metrics {
   display: grid;
@@ -455,7 +456,7 @@
   background: var(--warning);
 }
 .floor-swatch.open {
-  background: var(--cobalt);
+  background: var(--ink-soft);
 }
 .floor-swatch.none {
   background: repeating-linear-gradient(-45deg, var(--chip) 0 3px, var(--surface) 3px 6px);

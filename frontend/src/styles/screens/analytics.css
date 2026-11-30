@@ -1,6 +1,6 @@
 /*
  * Раздел «Аналитика» (AnalyticsPage, features/analytics/): тепловая карта корреляций.
- * Цвет ячейки — смесь токена с фоном по силе связи (--strength = |r| из разметки): синий (--cobalt) —
+ * Цвет ячейки — смесь токена с фоном по силе связи (--strength = |r| из разметки): жёлтый (--lime-strong) —
  * растут вместе, красный (--stopped) — в разные стороны. Число в ячейке дублирует цвет.
  * Все классы с префиксом corr-: общий .formula (components/kpis.css) уже занят блоком формулы OEE.
  */
@@ -53,7 +53,7 @@
 }
 /* до 65% насыщенности: тёмный текст остаётся читаемым и на самой сильной связи */
 .corr-cell.corr-pos {
-  background: color-mix(in srgb, var(--cobalt) calc(var(--strength) * 65%), var(--surface));
+  background: color-mix(in srgb, var(--lime-strong) calc(var(--strength) * 75%), var(--surface));
 }
 .corr-cell.corr-neg {
   background: color-mix(in srgb, var(--stopped) calc(var(--strength) * 65%), var(--surface));
@@ -82,7 +82,7 @@
     to right,
     color-mix(in srgb, var(--stopped) 65%, var(--surface)),
     var(--surface),
-    color-mix(in srgb, var(--cobalt) 65%, var(--surface))
+    color-mix(in srgb, var(--lime-strong) 75%, var(--surface))
   );
   border: 1px solid var(--divider);
 }

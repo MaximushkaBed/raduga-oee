@@ -4,5 +4,5 @@
  */
 .alert-info {
   background: var(--cobalt-soft);
-  color: var(--cobalt-ink);
+  color: var(--warning-ink);
 }

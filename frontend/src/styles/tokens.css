@@ -1,5 +1,8 @@
 /*
  * Цветовые токены, радиусы и базовый шрифт приложения (:root).
+ * Гамма — красно-жёлтая, как в 1С: жёлтый — выделение, основные кнопки, активный раздел; красный — акцент,
+ * ссылки, остановки и ошибки. Зелёный — только смысловой («выполнено», «работа»), остальное — серые.
+ * Имена токенов исторические (--lime, --cobalt) и описывают роль, а не оттенок.
  * Остальные файлы берут цвета только отсюда (исключение — стрелка select в data:-URL, где var() не работает).
  * Состояния станка различаются не только цветом: «нет связи» — штриховка (см. features/charts/charts.tsx).
  */
@@ -9,14 +12,18 @@
   --ink: #202321;
   --muted: #6d706d;
   --divider: #dddfd9;
-  --lime: #daef8a;
-  --lime-strong: #c9e46a;
-  --cobalt: #5263e0;
-  --cobalt-soft: #eceefc;
-  --warning: #d89b47;
-  --warning-soft: #fbefdc;
-  --stopped: #cb5d57;
-  --scrap: #ebb5b2;
+  /* жёлтый 1С: выделение, основная кнопка, активный пункт меню */
+  --lime: #ffd52e;
+  --lime-strong: #f2bf00;
+  /* красный 1С: акцент, ссылки, фокус */
+  --cobalt: #d4161c;
+  /* мягкое выделение — тёплый жёлтый, как выделенная строка в 1С */
+  --cobalt-soft: #fff1c9;
+  /* янтарный: «не выполнено», предупреждения */
+  --warning: #f0a500;
+  --warning-soft: #ffefc2;
+  --stopped: #c62828;
+  --scrap: #f2b6b3;
   --break: #d7d8d3;
   --ok: #4f8a3c;
 
@@ -25,12 +32,12 @@
   --ink-hover: #000000;
   --ink-disabled: #a3a6a2;
   --ink-faint: #9a9d98;
-  --cobalt-ink: #3b46a8;
-  --stopped-ink: #a8403a;
+  --cobalt-ink: #a50f15;
+  --stopped-ink: #9e1b1b;
   --ok-ink: #39591f;
-  --warning-ink: #6f4a14;
-  --warning-text: #a86a1d;
-  --danger-ink: #8f2f29;
+  --warning-ink: #6b4500;
+  --warning-text: #9a6200;
+  --danger-ink: #8e1616;
 
   /* Нейтральные подложки: боковая колонка, наведение, чипы, неактивные кнопки */
   --surface-muted: #f1f1ec;
@@ -43,12 +50,12 @@
   --shadow-menu: 0 10px 30px rgba(0, 0, 0, 0.08);
 
   /* Мягкие фоны статусов */
-  --lime-soft: #eef6d2;
-  --lime-faint: #f4f9df;
+  --lime-soft: #fff3bf;
+  --lime-faint: #fff9e0;
   --ok-soft: #edf6dc;
   --ok-faint: #eef1e4;
-  --danger-soft: #fbe9e7;
-  --danger-faint: #f3e3e1;
+  --danger-soft: #fde6e4;
+  --danger-faint: #f6e0de;
 
   /* Состояния станка на графиках; --live — идущий прогон эмулятора */
   --run: #cfe57b;
@@ -62,12 +69,13 @@
   --dark-line: #3a403c;
   --dark-grid: #343a36;
   --dark-plan: #9aa096;
-  --mint: #bfe4da;
-  --mint-soft: #e6f5ee;
-  --forecast-lime: #d5ef66;
-  --forecast-band: rgba(213, 239, 102, 0.18);
-  --forecast-band-strong: rgba(213, 239, 102, 0.3);
-  --forecast-tick: rgba(213, 239, 102, 0.6);
+  /* история на тёмной панели — тёплый серый, прогноз — жёлтый 1С */
+  --mint: #d8d2c4;
+  --mint-soft: #f3f0e8;
+  --forecast-lime: #ffd52e;
+  --forecast-band: rgba(255, 213, 46, 0.18);
+  --forecast-band-strong: rgba(255, 213, 46, 0.3);
+  --forecast-tick: rgba(255, 213, 46, 0.6);
 
   --radius-input: 8px;
   --radius-panel: 12px;
