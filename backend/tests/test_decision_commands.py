@@ -240,3 +240,51 @@ def test_decision_assessment_reference_and_legacy_replay(decision_url, fake_mode
     assert assessment_worker() == 1
     failed = client.put(url, json=body | {"expected_version": version + 3, "based_on_assessment_id": third})
     assert failed.status_code == 422 and failed.json()["error"]["code"] == "invalid_assessment"
+
+
+def test_confirm_requires_seen_evidence_and_replays_original_snapshot(as_user, decision_url, caplog):
+    """Правка заметки в другой сессии требует нового чтения, а доставленный повтор остаётся безопасным."""
+    master, path, version = decision_url
+    author = as_user("bob")
+    notes = "/api/v1/organizations/org-b/notes"
+    detail = master.get(path).json()
+    note = author.post(
+        notes,
+        json={
+            "shift_id": detail["shift_id"],
+            "start": detail["start"],
+            "end": detail["end"],
+            "comment": "Проверяем подачу масла.",
+        },
+    )
+    note.raise_for_status()
+    observed = master.get(path).json()
+    assert observed["evidence_hash"] != detail["evidence_hash"]
+    url = path + "/decision"
+    key = {"Idempotency-Key": "snapshot-test"}
+    body = {"category": "failure", "expected_version": version, "expected_evidence_hash": observed["evidence_hash"]}
+    edit = f"{notes}/{note.json()['note_id']}/revisions"
+    changed = author.post(edit, json={"expected_revision": 1, "comment": "Давление в норме."})
+    changed.raise_for_status()
+    refused = master.put(url, json=body, headers=key)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "evidence_changed"
+    assert [r.fields for r in caplog.records if getattr(r, "event", None) == "decision.evidence_changed"] == [
+        {"event_id": detail["id"], "revision": version}
+    ]
+    current = master.get(path).json()
+    assert current["decision_history"] == observed["decision_history"]
+    assert current["evidence_hash"] != observed["evidence_hash"]
+    assert master.put(url, json=body | {"expected_evidence_hash": "invalid"}).status_code == 422
+    accepted_body = body | {"expected_evidence_hash": current["evidence_hash"]}
+    saved = master.put(url, json=accepted_body, headers=key)
+    saved.raise_for_status()
+    author.post(
+        f"{notes}/{changed.json()['note_id']}/revisions",
+        json={"expected_revision": 2, "comment": "Проверено повторно."},
+    ).raise_for_status()
+    replay = master.put(url, json=accepted_body, headers=key)
+    replay.raise_for_status()
+    assert replay.json()["replayed"] and replay.json()["applied_revision"] == version + 1
+    assert master.get(path).json()["review_status"] == "needs_review"
+    assert master.put(url, json=body, headers=key).json()["error"]["code"] == "idempotency_conflict"

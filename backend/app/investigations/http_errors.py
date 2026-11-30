@@ -11,6 +11,7 @@ def decision_http_error(exc: DecisionError) -> HTTPException:
         "not_found": 404,
         "invalid_category": 422,
         "invalid_assessment": 422,
+        "evidence_changed": 409,
         "version_conflict": 409,
         "idempotency_conflict": 409,
     }

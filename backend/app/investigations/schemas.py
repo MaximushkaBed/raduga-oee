@@ -18,6 +18,13 @@ class DecisionIn(BaseModel):
         description="Что произошло и какие меры принял персонал, по записи автора решения.",
     )
     expected_version: int
+    expected_evidence_hash: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        min_length=64,
+        max_length=64,
+        description="Отпечаток свидетельств открытой карточки. Несовпадение даёт 409 evidence_changed.",
+    )
     based_on_assessment_id: str | None = Field(
         default=None,
         min_length=1,
@@ -307,6 +314,7 @@ class EventDetail(EventRow):
 
     source: str
     product: str
+    evidence_hash: str
     evidence: list[Annotated[ControllerEvidence | NoteEvidence, Field(discriminator="kind")]]
     states: list[StateOut]
     proposals: list[ProposalOut]

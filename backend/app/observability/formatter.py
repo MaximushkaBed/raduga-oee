@@ -33,6 +33,7 @@ EVENT_FIELDS = {
     "tour.step_completed": {"session_id", "step", "tour"},
     "tour.purged": {"session_id"},
     "investigation.similar_stops": {"event_id", "count"},
+    "decision.evidence_changed": {"event_id", "revision"},
     "decision.confirmed": {"event_id", "revision"},
     "proposal.created": {"event_id", "proposal_id"},
     "proposal.withdrawn": {"event_id", "proposal_id"},

@@ -42,6 +42,7 @@ class ConfirmDecision:
     expected_version: int
     comment: str | None = None
     based_on_assessment_id: str | None | AssessmentDefault = AssessmentDefault.FROM_EVENT
+    expected_evidence_hash: str | None = None
 
 
 def save_decision(
@@ -86,6 +87,8 @@ def _find_replay(
             command.based_on_assessment_id is not AssessmentDefault.FROM_EVENT
             and command.based_on_assessment_id != previous.based_on_assessment_id
         )
+        if command.expected_evidence_hash is not None and command.expected_evidence_hash != previous.evidence_hash:
+            raise DecisionError("idempotency_conflict", "С этим ключом уже принято решение по другим свидетельствам.")
         if reference_changed or (command.category, command.comment, command.expected_version) != (
             previous.category,
             previous.comment,
@@ -118,12 +121,20 @@ def _append_decision(
     version = decisions.current_revision()
     if command.expected_version != version:
         raise DecisionError("version_conflict", "Запись изменилась. Обновите данные.", current_version=version)
+    current_hash = evidence_hash(decisions.db, event)
+    if command.expected_evidence_hash is not None and command.expected_evidence_hash != current_hash:
+        log_event(log, logging.INFO, "decision.evidence_changed", event_id=event.id, revision=version)
+        raise DecisionError(
+            "evidence_changed",
+            "Свидетельства изменились. Обновите карточку и проверьте записи.",
+            current_version=version,
+        )
     applied = decisions.append(
         revision=version + 1,
         category=command.category,
         comment=command.comment,
         based_on_assessment_id=_assessment_reference(decisions.db, event, command),
-        evidence_hash=evidence_hash(decisions.db, event),
+        evidence_hash=current_hash,
         author_user_id=author_id,
         idempotency_key=idempotency_key,
     )

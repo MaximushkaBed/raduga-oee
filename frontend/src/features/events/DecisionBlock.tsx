@@ -47,7 +47,12 @@ export function DecisionBlock({
   const [editing, setEditing] = useState(!current)
   const [choice, setChoice] = useState<string | null>(current?.category ?? suggested)
   const [comment, setComment] = useState('')
-  const { saving, error, save } = useDecisionSave(orgUrl(org, `/events/${event.id}/decision`), event.version, onSaved)
+  const { saving, error, save, evidenceChanged, acceptEvidence } = useDecisionSave(
+    orgUrl(org, `/events/${event.id}/decision`),
+    event.version,
+    event.evidence_hash,
+    onSaved,
+  )
 
   // предложение ИИ может прийти позже монтирования (анализ закончился) — тогда предвыбираем его
   useEffect(() => {
@@ -102,6 +107,7 @@ export function DecisionBlock({
                 setChoice(current.category)
                 setComment(current.comment ?? '')
                 setSaved(null)
+                acceptEvidence()
                 setEditing(true)
               }}
               disabled={saving}
@@ -126,6 +132,7 @@ export function DecisionBlock({
           error={error}
           onSave={submit}
           onRefresh={() => void onSaved()}
+          onReviewEvidence={evidenceChanged ? acceptEvidence : undefined}
           onCancel={() => setEditing(false)}
         />
       )}

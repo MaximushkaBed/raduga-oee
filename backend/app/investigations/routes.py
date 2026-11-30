@@ -170,7 +170,11 @@ def withdraw_proposal(
     return proposals.withdraw_proposal(db, event, proposal_id, lambda: refresh_org_context(request, db, org_slug))
 
 
-@router.put("/organizations/{org_slug}/events/{event_id}/decision", response_model=DecisionResult)
+@router.put(
+    "/organizations/{org_slug}/events/{event_id}/decision",
+    response_model=DecisionResult,
+    responses={409: {"description": "Изменилась версия решения, изменились свидетельства или занят ключ повтора."}},
+)
 def decide(
     event_id: str,
     body: DecisionIn,

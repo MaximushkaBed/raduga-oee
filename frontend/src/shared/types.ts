@@ -240,6 +240,7 @@ export interface RepairOrder {
 }
 
 export interface EventDetail extends EventRow {
+  evidence_hash?: string
   repairs?: RepairOrder[]
   can_assign_repair?: boolean
   source: string
