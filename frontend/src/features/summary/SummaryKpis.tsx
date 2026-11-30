@@ -1,39 +1,45 @@
 /**
- * Три карточки итогов дня на экране 16: станки, смены ниже задания, суммарный простой.
- * Смены с неполными данными в «ниже задания» не попадают — об этом сказано в подписи.
+ * Итог дня на экране 16 — четыре числа в одних единицах (станки) и простой: сколько станков работало,
+ * сколько не выполнили задание, у скольких нет итога. Под числом — какие именно станки: «2 смены»
+ * за день читалось как две смены одного станка, а руководителю нужен ответ «какой станок».
+ * Станки без итога — отдельный счётчик: их итог неизвестен, они не «ниже» и не «выше».
  *
- * Происхождение: `totals` ответа `GET /overview` (`backend/app/reporting/overview.py`), строки по сменам дня
- * считает та же `metrics.py::compute`. `below_target` — полные смены с good < shifts.target_good;
- * `downtime_machine_seconds` — сумма `stop_seconds` (STOP из state_observations) по всем сменам дня.
+ * Происхождение: строки `machines[]` ответа `GET /overview` (`backend/app/reporting/overview.py`), их
+ * считает `metrics.py::compute`; «не выполнили» — полные смены с good < shifts.target_good, как
+ * `totals.below_target`. `downtime_machine_seconds` — сумма `stop_seconds` (STOP из state_observations):
+ * время без связи (NO_SIGNAL) в простой не входит, состояние станка в нём неизвестно.
  */
 import { minutes } from '../../shared/format'
 import { plural } from '../../shared/plural'
-import type { Totals } from './types'
+import type { SummaryRow, Totals } from './types'
+import { hasNoResult, isBelowTarget, machineTally } from './view'
 
-export function SummaryKpis({ totals }: { totals: Totals }) {
+const machinesText = (n: number) => `${n} ${plural(n, 'станок', 'станка', 'станков')}`
+
+export function SummaryKpis({ totals, rows }: { totals: Totals; rows: SummaryRow[] }) {
+  const below = machineTally(rows, isBelowTarget)
+  const noResult = machineTally(rows, hasNoResult, true)
   return (
-    <section className="kpis kpis-3">
+    <section className="kpis summary-kpis" aria-label="Итог дня">
       <div className="kpi">
         <span className="kpi-label">Станки</span>
-        <b className="kpi-value">
-          {totals.machines} {plural(totals.machines, 'станок', 'станка', 'станков')}
-        </b>
+        <b className="kpi-value">{machinesText(totals.machines)}</b>
         <span className="kpi-sub">{totals.products.join(', ')}</span>
       </div>
-      <div className="kpi">
-        <span className="kpi-label">Смены ниже задания</span>
-        <b className="kpi-value">
-          {totals.below_target} {plural(totals.below_target, 'смена', 'смены', 'смен')}
-        </b>
-        <span className="kpi-sub">
-          из {totals.shifts} {plural(totals.shifts, 'смены', 'смен', 'смен')}
-          {totals.incomplete > 0 && ` · ${totals.incomplete} с неполными данными не учтены`}
-        </span>
+      <div className={`kpi${below.count > 0 ? ' kpi-warm' : ''}`}>
+        <span className="kpi-label">Не выполнили задание</span>
+        <b className="kpi-value">{machinesText(below.count)}</b>
+        <span className="kpi-sub">{below.count > 0 ? below.label : 'все станки с итогом выполнили'}</span>
+      </div>
+      <div className={`kpi${noResult.count > 0 ? ' kpi-neutral' : ''}`}>
+        <span className="kpi-label">Без итога</span>
+        <b className="kpi-value">{machinesText(noResult.count)}</b>
+        <span className="kpi-sub">{noResult.count > 0 ? noResult.label : 'у всех есть итог'}</span>
       </div>
       <div className="kpi">
-        <span className="kpi-label">Суммарный простой станков</span>
+        <span className="kpi-label">Простой станков</span>
         <b className="kpi-value">{minutes(totals.downtime_machine_seconds)}</b>
-        <span className="kpi-sub">машинные минуты остановок</span>
+        <span className="kpi-sub">сумма по станкам, без времени без связи</span>
       </div>
     </section>
   )

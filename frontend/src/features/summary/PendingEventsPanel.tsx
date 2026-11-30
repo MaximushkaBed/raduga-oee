@@ -1,4 +1,4 @@
-/** Панель «События на проверке» экрана 16: сколько остановок дня ждут решения мастера и ссылка на очередь. */
+/** Строка «Остановки на проверке» экрана 16: сколько остановок дня ждут решения мастера и вход в очередь. */
 import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
 import { IconArrow } from '../../shared/icons'
@@ -8,28 +8,45 @@ import type { Summary } from './types'
 /**
  * Очередь открывается сразу по всем доступным сменам дня (`filters` из сводки → `/events?date=`), чтобы
  * руководитель видел все неразобранные остановки дня, а не одной смены. Если сервер даты не прислал —
- * первая смена с неразобранными остановками.
+ * первая смена с неразобранными остановками. Без права решать очередь открывается для просмотра.
  */
-export function PendingEventsPanel({ pending, source }: { pending: Summary['pending_events']; source: string }) {
+export function PendingEventsPanel({
+  pending,
+  source,
+  canDecide,
+}: {
+  pending: Summary['pending_events']
+  source: string
+  canDecide: boolean
+}) {
+  const n = pending.count
+  const to = pending.filters
+    ? `/events${qs({ ...pending.filters })}`
+    : pending.first_shift_id
+      ? `/events${qs({ source, shift: pending.first_shift_id, status: 'pending' })}`
+      : null
   return (
-    <section className="panel">
-      <h2>События на проверке</h2>
-      <div className="pending-row">
-        <span className={`status ${pending.count ? 'status-pending' : 'status-ok'}`}>
-          <i /> {pending.count} {plural(pending.count, 'остановка', 'остановки', 'остановок')}
+    <div className="summary-queue">
+      {n === 0 ? (
+        <span className="status status-ok">
+          <i /> Остановок на проверке нет
         </span>
-        {pending.count > 0 && pending.filters ? (
-          <Link className="link" to={`/events${qs({ ...pending.filters })}`}>
-            Открыть очередь дня <IconArrow />
-          </Link>
-        ) : pending.first_shift_id ? (
-          <Link className="link" to={`/events${qs({ source, shift: pending.first_shift_id, status: 'pending' })}`}>
-            Открыть очередь <IconArrow />
-          </Link>
-        ) : (
-          <span className="muted">все остановки дня разобраны</span>
-        )}
-      </div>
-    </section>
+      ) : (
+        <>
+          <span className="status status-pending">
+            <i />{' '}
+            <b>
+              {n} {plural(n, 'остановка', 'остановки', 'остановок')} на проверке
+            </b>
+          </span>
+          {to && (
+            <Link className="link" to={to}>
+              Открыть очередь <IconArrow />
+            </Link>
+          )}
+          {!canDecide && <span className="muted small">Причины подтверждает мастер</span>}
+        </>
+      )}
+    </div>
   )
 }

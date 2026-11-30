@@ -1,17 +1,19 @@
 /**
- * Экран 16 «Сводка руководителя» — `/overview?source=…&date=…[&a=…&b=…]`.
- * Годные — в штуках своего изделия: общей суммы деталей нет, сравниваются доли. Смены с неполными
- * данными помечены «*» и не попадают в «ниже задания». Выбранные для сравнения смены — в `?a=&b=`,
- * чтобы «назад» со смены вернул сравнение. Части экрана — в `summary/`.
+ * Экран 16 «Обзор производства за день» — `/overview?source=…&date=…[&a=…&b=…]`.
+ * Отвечает на вопрос: какие станки не выполнили задание, по каким ещё нет итога и куда идти разбираться.
+ * Сверху вниз: итог дня → что требует внимания → очередь проверки → смены по станкам (+ сравнение).
+ * Неполная смена — «нет итога», а не «плохо»; годные — в штуках своего изделия, общей суммы нет.
+ * Пара для сравнения — в `?a=&b=`, чтобы «назад» со смены вернул раскрытое сравнение. Части — в `summary/`.
  */
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
 import { AREA_CRUMB } from './overview/shiftView'
-import { AttentionAside } from './summary/AttentionAside'
+import { AttentionCards } from './summary/AttentionCards'
 import { withDay } from './summary/compare'
 import { Comparison } from './summary/Comparison'
 import { MachinesTable } from './summary/MachinesTable'
@@ -20,7 +22,7 @@ import { SummaryHead } from './summary/SummaryHead'
 import { SummaryKpis } from './summary/SummaryKpis'
 import type { Summary } from './summary/types'
 
-/** `/overview` — экран 16 «Сводка по станкам» за выбранный день. */
+/** `/overview` — экран 16 за выбранный день. */
 export function SummaryPage() {
   const { org } = useSession()
   const [search, setSearch] = useSearchParams()
@@ -31,6 +33,8 @@ export function SummaryPage() {
     () => api.get<Summary>(orgUrl(org!, `/overview${qs({ source, date: day })}`)),
     [org, source, day],
   )
+  // сравнение раскрыто, если пара уже в адресе (вернулись «назад» со смены)
+  const [comparing, setComparing] = useState(() => Boolean(search.get('a') && search.get('b')))
 
   // новый день — новые смены, поэтому выбор для сравнения сбрасываем
   const setDay = (day: string) => setSearch(withDay(search, day), { replace: true })
@@ -57,25 +61,36 @@ export function SummaryPage() {
   return (
     <Shell crumbs={[AREA_CRUMB]}>
       <SummaryHead context={o.context} day={o.context.date} onDay={setDay} />
-      <SummaryKpis totals={o.totals} />
+      <SummaryKpis totals={o.totals} rows={o.machines} />
+      <AttentionCards items={o.attention} rows={o.machines} totals={o.totals} shiftUrl={open} />
+      <PendingEventsPanel pending={o.pending_events} source={source} canDecide={o.permissions?.decide ?? true} />
 
-      <section className="grid-2 summary-grid">
-        <MachinesTable rows={o.machines} totals={o.totals} shiftUrl={open} />
-        <AttentionAside items={o.attention} shiftUrl={open} />
+      <section className="panel" aria-labelledby="summary-shifts">
+        <div className="panel-head">
+          <h2 id="summary-shifts">Смены по станкам</h2>
+          <div className="summary-actions">
+            <button type="button" className="link" aria-expanded={comparing} onClick={() => setComparing((v) => !v)}>
+              Сравнить смены
+            </button>
+            <Link className="link" to={`/shifts${qs({ source })}`}>
+              Все смены
+            </Link>
+          </div>
+        </div>
+        <MachinesTable rows={o.machines} source={source} shiftUrl={open} />
+        {comparing && (
+          // key по дате: при смене дня сравнение монтируется заново с выбором по умолчанию
+          <Comparison
+            key={o.context.date}
+            summary={o}
+            org={org!}
+            source={source}
+            search={search}
+            setSearch={setSearch}
+            onOpen={(id) => navigate(open(id))}
+          />
+        )}
       </section>
-
-      <PendingEventsPanel pending={o.pending_events} source={source} />
-
-      {/* key по дате: при смене дня сравнение монтируется заново с выбором по умолчанию */}
-      <Comparison
-        key={o.context.date}
-        summary={o}
-        org={org!}
-        source={source}
-        search={search}
-        setSearch={setSearch}
-        onOpen={(id) => navigate(open(id))}
-      />
     </Shell>
   )
 }

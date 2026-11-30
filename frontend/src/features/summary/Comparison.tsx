@@ -1,6 +1,7 @@
 /**
- * Панель «Сравнение смен» экрана 16: две любые доступные смены, два `GET /shifts/{id}/analysis` параллельно.
- * Выбранная пара сохраняется в `?a=&b=`, чтобы «назад» со смены вернул сравнение.
+ * Блок «Сравнение смен» экрана 16, раскрывается кнопкой «Сравнить смены» над таблицей: две любые
+ * доступные смены (по дате), два `GET /shifts/{id}/analysis` параллельно. Выбранная пара сохраняется
+ * в `?a=&b=`, чтобы «назад» со смены вернул сравнение.
  */
 import { useState } from 'react'
 import { api, errorText, orgUrl } from '../../shared/api'
@@ -8,6 +9,7 @@ import type { Analysis } from '../../shared/types'
 import { canCompare, defaultComparePair, withComparePair } from './compare'
 import { CompareTable } from '../compare/CompareTable'
 import { ShiftSelect } from './ShiftSelect'
+import { sortedOptions } from './view'
 import type { Summary } from './types'
 
 /**
@@ -29,7 +31,7 @@ export function Comparison({
   setSearch: (s: URLSearchParams, opts?: { replace?: boolean }) => void
   onOpen: (shiftId: string) => void
 }) {
-  const options = summary.all_shifts
+  const options = sortedOptions(summary.all_shifts)
   const [a, setA] = useState(() => defaultComparePair(summary, search.get('a'), search.get('b'))[0])
   const [b, setB] = useState(() => defaultComparePair(summary, search.get('a'), search.get('b'))[1])
   const [result, setResult] = useState<[Analysis, Analysis] | null>(null)
@@ -54,9 +56,9 @@ export function Comparison({
   }
 
   return (
-    <section className="panel">
-      <h2>Сравнение смен</h2>
-      <p className="muted">Выберите две смены, чтобы сравнить показатели выпуска, OEE и остановок.</p>
+    <section className="summary-compare" aria-labelledby="summary-compare">
+      <h3 id="summary-compare">Сравнение смен</h3>
+      <p className="muted">Выберите две смены любых дней, чтобы сравнить выпуск, OEE и остановки.</p>
       <div className="import-row">
         <ShiftSelect
           label="Первая смена"
@@ -77,7 +79,7 @@ export function Comparison({
           }}
         />
         <button type="button" className="btn btn-primary" onClick={compare} disabled={busy || !canCompare(a, b)}>
-          {busy ? 'Сравнение…' : 'Сравнить смены'}
+          {busy ? 'Сравнение…' : 'Сравнить'}
         </button>
       </div>
       {a === b && <p className="muted small">Выберите две разные смены.</p>}

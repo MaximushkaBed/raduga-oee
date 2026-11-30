@@ -43,6 +43,8 @@ export interface Summary {
     filters?: { source: string; date: string; status: string } | null
   }
   all_shifts: ShiftOption[]
+  /** может ли пользователь подтверждать причины остановок; старый ответ без поля — считаем, что может */
+  permissions?: { decide: boolean }
 }
 
 export type Totals = Summary['totals']

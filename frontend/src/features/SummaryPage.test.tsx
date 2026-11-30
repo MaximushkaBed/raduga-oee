@@ -1,8 +1,8 @@
 /**
- * Экран 16 «Сводка руководителя» — `/overview?source&date[&a&b]`. Правила экрана:
- * - годные — в штуках своего изделия, общей суммы деталей разных изделий нет;
- * - смены с неполными данными помечены «*», их неизвестные показатели — «—», а не 0;
- * - сравнение двух смен сохраняется в `?a=&b=`, смена дня сбрасывает выбор.
+ * Экран 16 «Обзор производства за день» — `/overview?source&date[&a&b]`. Правила экрана:
+ * - годные — в штуках своего изделия рядом со своим заданием, общей суммы деталей разных изделий нет;
+ * - неполная смена — «Нет итога» с причиной, отдельный счётчик, а не 0 и не «ниже задания»;
+ * - сравнение раскрывается кнопкой; пара сохраняется в `?a=&b=`, смена дня сбрасывает выбор.
  */
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -44,9 +44,14 @@ function renderSummary(
   return { user, ...view }
 }
 
-const loaded = () => screen.findByRole('heading', { name: 'Обзор производства' })
+const loaded = () => screen.findByRole('heading', { name: 'Обзор производства за день' })
 const kpi = (label: string) => screen.getByText(label, { selector: '.kpi-label' }).closest('.kpi') as HTMLElement
 const location = () => screen.getByTestId('location')
+const shiftsTable = () => screen.getByRole('region', { name: 'Смены по станкам' })
+const row = (name: RegExp) => within(shiftsTable()).getByRole('link', { name }).closest('tr')!
+/** Раскрыть блок сравнения. */
+const openCompare = (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(screen.getByRole('button', { name: 'Сравнить смены' }))
 /** Текст ячейки с обычными пробелами: разделитель тысяч в ru-RU — неразрывный пробел. */
 const cellText = (c: HTMLElement) => (c.textContent ?? '').replace(/\s/g, ' ')
 
@@ -62,46 +67,74 @@ describe('SummaryPage: итоги дня и станки', () => {
     const { fetch } = renderSummary()
     await loaded()
     expect(fetch.callsTo('GET', `${ORG}/overview`)[0].url).toBe(`${ORG}/overview?source=training-01`)
-    expect(screen.getByText('Сводка по станкам за 1 ноября 2026 г.')).toBeInTheDocument()
+    expect(document.querySelector('.summary-day')).toHaveTextContent('1 ноября 2026 г. · Учебный набор')
   })
 
-  it('карточки итогов со склонениями и пояснением про неполные смены', async () => {
+  it('итог дня в станках: какие не выполнили задание, у какого нет итога и почему, простой', async () => {
     renderSummary()
     await loaded()
     expect(kpi('Станки')).toHaveTextContent('2 станка')
     expect(kpi('Станки')).toHaveTextContent('Крышка 38 мм, Корпус фильтра')
-    expect(kpi('Смены ниже задания')).toHaveTextContent('1 смена')
-    expect(kpi('Смены ниже задания')).toHaveTextContent('из 2 смен · 1 с неполными данными не учтены')
-    expect(kpi('Суммарный простой станков')).toHaveTextContent('100 мин')
+    expect(kpi('Не выполнили задание')).toHaveTextContent('1 станок')
+    expect(kpi('Не выполнили задание')).toHaveTextContent('TPA-01')
+    expect(kpi('Без итога')).toHaveTextContent('1 станок')
+    expect(kpi('Без итога')).toHaveTextContent('TPA-02 — нет связи 100 мин')
+    expect(kpi('Простой станков')).toHaveTextContent('100 мин')
+    expect(kpi('Простой станков')).toHaveTextContent('без времени без связи')
   })
 
-  it('строка станка: годные, задание, выполнение, OEE и ссылка на смену с источником', async () => {
+  it('строка смены: выпуск рядом с заданием, выполнение, OEE, простой, остановки; ссылки в разбор и очередь', async () => {
     renderSummary()
     await loaded()
-    const row = screen.getByRole('cell', { name: 'TPA-01' }).closest('tr')!
-    const cells = within(row).getAllByRole('cell').map(cellText)
-    expect(cells.slice(0, 7)).toEqual(['TPA-01', 'Крышка 38 мм', 'S01', '1 368', '1 500', '91,2%', '76,0%'])
-    expect(within(row).getByRole('link', { name: /Открыть смену/ })).toHaveAttribute(
+    const r = row(/TPA-01 · S01/)
+    expect(within(r).getAllByRole('cell').map(cellText)).toEqual([
+      'TPA-01 · S01Крышка 38 мм',
+      '1 368 годныхЗадание 1 500 шт.',
+      '91,2%',
+      '76,0%',
+      '50 мин',
+      '2 всего · 1 на проверке',
+    ])
+    expect(within(r).getByRole('link', { name: /TPA-01 · S01/ })).toHaveAttribute(
       'href',
       '/shifts/shift-s01?source=training-01',
     )
-    // недовыпуск выделен
-    expect(within(row).getByText('91,2%')).toHaveClass('text-stop')
+    expect(within(r).getByRole('link', { name: '1 на проверке' })).toHaveAttribute(
+      'href',
+      '/events?source=training-01&shift=shift-s01&status=pending',
+    )
+    expect(within(shiftsTable()).getByRole('link', { name: 'Как считается' })).toHaveAttribute('href', '/help/oee')
   })
 
-  it('неполная смена: «*» у годных, выполнение и OEE — «—», а не 0', async () => {
+  it('неполная смена: годные «по учтённой части», «Нет итога» вместо 0, причина раскрывается', async () => {
     renderSummary()
     await loaded()
-    const row = screen.getByRole('cell', { name: 'TPA-02' }).closest('tr')!
-    const cells = within(row).getAllByRole('cell').map(cellText)
-    expect(cells[3]).toBe('2 757*')
-    expect(cells[5]).toBe('—')
-    expect(cells[6]).toBe('—')
-    expect(screen.getByText(/\* Только по зарегистрированной части смены/)).toBeInTheDocument()
-    expect(screen.getByText(/изделия разные, поэтому общей суммы деталей нет/)).toBeInTheDocument()
+    const r = row(/TPA-02 · S10/)
+    const cells = within(r).getAllByRole('cell').map(cellText)
+    expect(cells[1]).toBe('2 757 годных по учтённой частиЗадание 3 000 шт.')
+    expect(cells.slice(2, 4)).toEqual(['Нет итога', 'Нет итога'])
+    expect(within(r).getByText('Неполные данные')).toBeInTheDocument()
+    expect(within(r).getByText('Без связи 100 мин.')).toBeInTheDocument()
+    // в смене нет остановок на проверке — ссылки на очередь нет
+    expect(cells[5]).toBe('2 всего')
   })
 
-  it('одно изделие и все смены полные — без лишних оговорок', async () => {
+  it('идущая смена — «Смена ещё идёт» и выпуск «на текущий момент»', async () => {
+    renderSummary(
+      undefined,
+      makeSummary({
+        machines: [makeSummaryRow({ open: true, complete: false, fulfillment: null, oee: null, shortfall: null })],
+      }),
+    )
+    await loaded()
+    const cells = within(row(/TPA-01 · S01/))
+      .getAllByRole('cell')
+      .map(cellText)
+    expect(cells[1]).toBe('1 368 годных на текущий моментЗадание 1 500 шт.')
+    expect(cells.slice(2, 4)).toEqual(['Смена ещё идёт', 'Смена ещё идёт'])
+  })
+
+  it('все смены полные — без итога 0 станков, «у всех есть итог»', async () => {
     renderSummary(
       undefined,
       makeSummary({
@@ -110,41 +143,54 @@ describe('SummaryPage: итоги дня и станки', () => {
       }),
     )
     await loaded()
-    expect(screen.queryByText(/общей суммы деталей нет/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Только по зарегистрированной части/)).not.toBeInTheDocument()
     expect(kpi('Станки')).toHaveTextContent('1 станок')
-    expect(kpi('Смены ниже задания')).toHaveTextContent('из 1 смены')
+    expect(kpi('Без итога')).toHaveTextContent('0 станков')
+    expect(kpi('Без итога')).toHaveTextContent('у всех есть итог')
   })
 })
 
 describe('SummaryPage: внимание и очередь', () => {
-  it('«Требует внимания» — текст сервера и ссылка на смену', async () => {
-    renderSummary()
+  it('«Требует внимания»: конкретика из строки смены и ссылка на смену', async () => {
+    renderSummary(
+      undefined,
+      makeSummary({
+        attention: [
+          ...makeSummary().attention,
+          { kind: 'incomplete', machine: 'TPA-02', shift: 'S10', shift_id: 'shift-s10', title: 'x', text: 'y' },
+        ],
+      }),
+    )
     await loaded()
-    expect(screen.getByRole('heading', { name: 'TPA-01 ниже задания' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Открыть S01/ })).toHaveAttribute(
+    const cards = within(screen.getByRole('region', { name: 'Требует внимания' })).getAllByRole('article')
+    expect(cards[0]).toHaveTextContent('Ниже задания')
+    expect(cards[0]).toHaveTextContent('TPA-01 · S01 · Крышка 38 мм')
+    expect(cards[0]).toHaveTextContent('Не хватило 132 шт.')
+    expect(within(cards[0]).getByRole('link', { name: /Открыть смену/ })).toHaveAttribute(
       'href',
       '/shifts/shift-s01?source=training-01',
     )
+    expect(cards[1]).toHaveTextContent('Неполные данные')
+    expect(cards[1]).toHaveTextContent('Без связи 100 мин.')
   })
 
-  it('без замечаний — «Все смены выполнили задание»', async () => {
+  it('без замечаний — итог одной строкой; есть неполные — «Все смены с итогом выполнили задание»', async () => {
     renderSummary(undefined, makeSummary({ attention: [] }))
     await loaded()
-    expect(screen.getByRole('heading', { name: 'Все смены выполнили задание' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Требует внимания' })).toBeNull()
+    expect(screen.getByText('Все смены с итогом выполнили задание')).toBeInTheDocument()
   })
 
   it('очередь на проверке: число остановок и ссылка на первую смену с источником', async () => {
     renderSummary(undefined, makeSummary({ pending_events: { count: 3, first_shift_id: 'shift-s01' } }))
     await loaded()
-    expect(screen.getByText('3 остановки')).toBeInTheDocument()
+    expect(screen.getByText('3 остановки на проверке')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Открыть очередь/ })).toHaveAttribute(
       'href',
       '/events?source=training-01&shift=shift-s01&status=pending',
     )
   })
 
-  it('сервер прислал область дня — «Открыть очередь дня» ведёт в очередь всех доступных смен дня', async () => {
+  it('сервер прислал область дня — очередь всех доступных смен дня; без права решать — пояснение', async () => {
     renderSummary(
       undefined,
       makeSummary({
@@ -153,20 +199,21 @@ describe('SummaryPage: внимание и очередь', () => {
           first_shift_id: 'shift-s01',
           filters: { source: 'training-01', date: '2026-11-01', status: 'pending' },
         },
+        permissions: { decide: false },
       }),
     )
     await loaded()
-    expect(screen.getByRole('link', { name: /Открыть очередь дня/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Открыть очередь/ })).toHaveAttribute(
       'href',
       '/events?source=training-01&date=2026-11-01&status=pending',
     )
+    expect(screen.getByText('Причины подтверждает мастер')).toBeInTheDocument()
   })
 
   it('всё разобрано — без ссылки на очередь', async () => {
     renderSummary(undefined, makeSummary({ pending_events: { count: 0, first_shift_id: null } }))
     await loaded()
-    expect(screen.getByText('0 остановок')).toBeInTheDocument()
-    expect(screen.getByText('все остановки дня разобраны')).toBeInTheDocument()
+    expect(screen.getByText('Остановок на проверке нет')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Открыть очередь/ })).not.toBeInTheDocument()
   })
 })
@@ -183,9 +230,12 @@ describe('SummaryPage: смена дня и сравнение смен', () => 
   it('по умолчанию — первые две смены дня; сравнение по кнопке, пара сохраняется в адресе', async () => {
     const { user, fetch } = renderSummary()
     await loaded()
+    // блок свёрнут, пока его не раскрыли
+    expect(screen.queryByRole('combobox', { name: 'Первая смена' })).toBeNull()
+    await openCompare(user)
     expect(screen.getByRole('combobox', { name: 'Первая смена' })).toHaveValue('shift-s01')
     expect(screen.getByRole('combobox', { name: 'Вторая смена' })).toHaveValue('shift-s10')
-    await user.click(screen.getByRole('button', { name: 'Сравнить смены' }))
+    await user.click(screen.getByRole('button', { name: 'Сравнить' }))
 
     const table = (await screen.findByText('Показатель')).closest('table')!
     expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`)).toHaveLength(1)
@@ -198,7 +248,7 @@ describe('SummaryPage: смена дня и сравнение смен', () => 
     expect(screen.getByText(/Неизвестные значения показаны «—», а не нулём/)).toBeInTheDocument()
   })
 
-  it('пара из ?a=&b= подставляется — «назад» со смены возвращает сравнение', async () => {
+  it('пара из ?a=&b= — блок сразу раскрыт с этой парой: «назад» со смены возвращает сравнение', async () => {
     renderSummary('/overview?source=training-01&a=shift-s10&b=shift-s02')
     await loaded()
     expect(screen.getByRole('combobox', { name: 'Первая смена' })).toHaveValue('shift-s10')
@@ -208,8 +258,9 @@ describe('SummaryPage: смена дня и сравнение смен', () => 
   it('одна и та же смена — сравнивать нельзя, подсказка', async () => {
     const { user } = renderSummary()
     await loaded()
+    await openCompare(user)
     await user.selectOptions(screen.getByRole('combobox', { name: 'Вторая смена' }), 'shift-s01')
-    expect(screen.getByRole('button', { name: 'Сравнить смены' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Сравнить' })).toBeDisabled()
     expect(screen.getByText('Выберите две разные смены.')).toBeInTheDocument()
   })
 
@@ -218,7 +269,8 @@ describe('SummaryPage: смена дня и сравнение смен', () => 
       [`GET ${ORG}/shifts/shift-s02/analysis`]: reply(makeAnalysis()),
     })
     await loaded()
-    await user.click(screen.getByRole('button', { name: 'Сравнить смены' }))
+    await openCompare(user)
+    await user.click(screen.getByRole('button', { name: 'Сравнить' }))
     await screen.findByText('Показатель')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Вторая смена' }), 'shift-s02')
     expect(screen.queryByText('Показатель')).not.toBeInTheDocument()
@@ -227,7 +279,8 @@ describe('SummaryPage: смена дня и сравнение смен', () => 
   it('заголовок столбца открывает обзор смены', async () => {
     const { user } = renderSummary()
     await loaded()
-    await user.click(screen.getByRole('button', { name: 'Сравнить смены' }))
+    await openCompare(user)
+    await user.click(screen.getByRole('button', { name: 'Сравнить' }))
     await user.click(await screen.findByRole('button', { name: 'TPA-02 · S10' }))
     await waitFor(() => expect(location()).toHaveTextContent('/shifts/shift-s10?source=training-01'))
   })
@@ -237,9 +290,10 @@ describe('SummaryPage: смена дня и сравнение смен', () => 
       [`GET ${ORG}/shifts/shift-s10/analysis`]: errorReply(500, 'error', 'Расчёт смены недоступен.'),
     })
     await loaded()
-    await user.click(screen.getByRole('button', { name: 'Сравнить смены' }))
+    await openCompare(user)
+    await user.click(screen.getByRole('button', { name: 'Сравнить' }))
     expect(await screen.findByText('Расчёт смены недоступен.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Сравнить смены' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Сравнить' })).toBeEnabled()
   })
 
   it('во время сравнения кнопка заблокирована', async () => {
@@ -248,7 +302,8 @@ describe('SummaryPage: смена дня и сравнение смен', () => 
       [`GET ${ORG}/shifts/shift-s10/analysis`]: second.handler,
     })
     await loaded()
-    await user.click(screen.getByRole('button', { name: 'Сравнить смены' }))
+    await openCompare(user)
+    await user.click(screen.getByRole('button', { name: 'Сравнить' }))
     expect(screen.getByRole('button', { name: 'Сравнение…' })).toBeDisabled()
     second.release()
     await screen.findByText('Показатель')
