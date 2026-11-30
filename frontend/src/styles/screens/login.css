@@ -40,7 +40,7 @@
   padding: 10px 12px;
 }
 
-/* Учебный вход «Мастер / Админ» (app/DemoRoleSwitch.tsx): под формой входа и в меню профиля. */
+/* Учебный вход «Мастер / Руководитель / Админ» (app/DemoRoleSwitch.tsx): под формой входа и в меню профиля. */
 .demo-switch {
   display: grid;
   gap: 8px;
@@ -60,10 +60,22 @@
 }
 .demo-switch-roles {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .demo-switch-roles .btn {
   flex: 1;
   justify-content: center;
   text-align: center;
+}
+
+.demo-switch-login .demo-switch-roles {
+  display: grid;
+}
+.demo-switch-login .demo-switch-roles .btn {
+  display: grid;
+  justify-content: start;
+  gap: 2px;
+  text-align: left;
+  white-space: normal;
 }

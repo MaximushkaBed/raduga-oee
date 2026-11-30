@@ -78,7 +78,7 @@ def test_seed_keeps_standard_demo_untouched(demo_on):
         assert verify_password(PASSWORD, sergey.password_hash)  # штатная учётка и её пароль на месте
         org = db.scalar(select(Organization).where(Organization.slug == demo_accounts.ROLE_SWITCH_ORG))
         members = db.scalars(select(Membership).where(Membership.organization_id == org.id)).all()
-        assert {db.get(User, m.user_id).username for m in members} == {"demo-master", "demo-admin"}
+        assert {db.get(User, m.user_id).username for m in members} == {"demo-master", "demo-manager", "demo-admin"}
         for account in demo_accounts.ROLE_SWITCH_ACCOUNTS.values():
             user = _user(db, account.username)
             # пароля нет: вход через /auth/login невозможен ни с каким значением
@@ -91,7 +91,7 @@ def test_seed_keeps_standard_demo_untouched(demo_on):
 
 def test_password_login_impossible(app_, demo_on):
     c = TestClient(app_)
-    for username in ("demo-master", "demo-admin"):
+    for username in ("demo-master", "demo-manager", "demo-admin"):
         for password in (PASSWORD, "", "no-password"):
             r = c.post("/api/v1/auth/login", json={"username": username, "password": password})
             assert r.status_code == 401
@@ -152,15 +152,14 @@ def test_master_then_admin_real_rights(app_, demo_on, capsys):
     assert me["user"]["username"] == "demo-admin"
     assert {(a["role"], a["scope_type"]) for a in me["organizations"][0]["assignments"]} == {
         ("admin", "organization"),
-        ("manager", "organization"),
     }
     caps = _caps(c)
-    assert set(caps["roles"]) == {"admin", "manager"}
+    assert set(caps["roles"]) == {"admin"}
     assert caps["permissions"]["org.members.read"]["any"] is True
-    assert caps["permissions"]["production.read"] == {"any": True, "machines": ["TPA-01", "TPA-02"]}
+    assert caps["permissions"]["production.read"] == {"any": False, "machines": []}
     assert caps["permissions"]["decisions.confirm"]["any"] is False
     assert c.get(f"{ROLES_ORG}/members").status_code == 200
-    assert c.get(f"{ROLES_ORG}/shifts?source=training-01").status_code == 200
+    assert c.get(f"{ROLES_ORG}/shifts?source=training-01").status_code == 403
     assert c.get("/api/v1/organizations/raduga-demo/shifts?source=training-01").status_code == 404
     assert c.get("/api/v1/organizations/raduga-demo/members").status_code == 404
 
@@ -173,12 +172,12 @@ def test_master_then_admin_real_rights(app_, demo_on, capsys):
         assert token not in out.out and token not in out.err
 
 
-def test_existing_demo_admin_gains_overview_on_next_login(app_, demo_on):
+def test_existing_demo_admin_loses_production_grant_on_next_login(app_, demo_on):
     """Прежний профиль обновляется при входе; повторный вход не создаёт ещё одну ревизию."""
     with _db() as db:
         user = _user(db, "demo-admin")
         member = db.scalars(select(Membership).where(Membership.user_id == user.id)).one()
-        member.assignments.remove(next(a for a in member.assignments if a.role == "manager"))
+        member.assignments.append(RoleAssignment(role="manager", scope_type="organization", scope_ids=[]))
         revision = member.revision
         member_id = member.id
         db.commit()
@@ -186,7 +185,7 @@ def test_existing_demo_admin_gains_overview_on_next_login(app_, demo_on):
     browser = TestClient(app_)
     for _ in range(2):
         assert _switch(browser, "admin").status_code == 200
-        assert set(_caps(browser)["roles"]) == {"admin", "manager"}
+        assert _caps(browser)["roles"] == ["admin"]
     with _db() as db:
         assert db.get(Membership, member_id).revision == revision + 1
 
@@ -267,7 +266,7 @@ def test_fail_closed_when_org_has_owner(app_, demo_on):
     db.add(RoleAssignment(membership_id=ms.id, role="owner", scope_type="organization", scope_ids=[]))
     db.commit()
     try:
-        for role in ("master", "admin"):
+        for role in ("master", "manager", "admin"):
             r = _switch(TestClient(app_), role)
             assert r.status_code == 409, r.text
             assert COOKIE not in r.cookies
@@ -329,3 +328,19 @@ def test_seed_refuses_existing_org_with_reserved_slug(app_, demo_on, monkeypatch
         finally:
             db.delete(org)
             db.commit()
+
+
+def test_manager_switch_opens_production_only_in_demo_org(app_, demo_on):
+    """Руководитель получает реальные отчёты стенда и собственную сессию при смене роли."""
+    browser = TestClient(app_)
+    _switch(browser, "admin").raise_for_status()
+    old_token = browser.cookies.get(COOKIE)
+    _switch(browser, "manager").raise_for_status()
+    assert TestClient(app_, cookies={COOKIE: old_token}).get("/api/v1/me").status_code == 401
+    assert _caps(browser)["roles"] == ["manager"]
+    assert browser.get(f"{ROLES_ORG}/overview", params={"source": "training-01"}).status_code == 200
+    assert browser.get(f"{ROLES_ORG}/members").status_code == 403
+    assert not _caps(browser)["permissions"]["decisions.confirm"]["any"]
+    assert (
+        browser.get("/api/v1/organizations/raduga-demo/overview", params={"source": "training-01"}).status_code == 404
+    )

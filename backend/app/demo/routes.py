@@ -1,4 +1,4 @@
-"""POST /api/v1/demo/session — учебный вход мастером или администратором без пароля (только DEMO_MODE=on).
+"""POST /api/v1/demo/session — учебный вход мастером, руководителем или администратором без пароля (только DEMO_MODE=on).
 
 Правила и границы — в app/accounts/demo_accounts.py. Здесь транспорт: проверка DEMO_MODE раньше любого
 разбора тела (иначе 422 выдал бы существование маршрута), строгий JSON и штатные выход/вход.
@@ -27,7 +27,7 @@ class DemoSessionIn(BaseModel):
     """Только ключ роли: логин, организацию и область клиент выбрать не может (лишние поля — 422)."""
 
     model_config = ConfigDict(extra="forbid")
-    role: Literal["master", "admin"]
+    role: Literal["master", "manager", "admin"]
 
 
 def _not_found() -> HTTPException:
@@ -36,7 +36,7 @@ def _not_found() -> HTTPException:
 
 
 def _invalid() -> HTTPException:
-    return HTTPException(422, {"code": "validation_error", "message": "Укажите роль: master или admin."})
+    return HTTPException(422, {"code": "validation_error", "message": "Укажите роль: master, manager или admin."})
 
 
 def _switch(old_token: str | None, role: str) -> str:
@@ -60,12 +60,12 @@ def _switch(old_token: str | None, role: str) -> str:
     },
 )
 async def demo_session(request: Request, response: Response):
-    """Учебный вход: {"role": "master" | "admin"} → cookie штатной сессии учётки учебной организации.
+    """Учебный вход: {"role": "master" | "manager" | "admin"} → cookie штатной сессии учётки учебной организации.
 
-    Профиль admin совмещает администратора и руководителя учебной организации: обзор производства,
-    смены, аналитика и настройки. Повторный вход обновляет назначения старого учебного профиля.
+    Профиль manager открывает обзор учебного производства, admin управляет участниками и источниками.
+    Повторный вход восстанавливает назначения выбранного профиля.
     Доступно без входа и только при DEMO_MODE=on, иначе 404. 422 — не JSON или не та роль;
-    503 demo_not_ready — пара не создана seed-командой; 409 demo_unavailable — учётка или организация
+    503 demo_not_ready — учётка не создана seed-командой; 409 demo_unavailable — учётка или организация
     не соответствуют эталону. Выход — обычный POST /auth/logout.
     """
     if not demo_accounts.demo_mode_enabled():

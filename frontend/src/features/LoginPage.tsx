@@ -1,7 +1,7 @@
 /**
  * Вход личной учётной записью (`POST /api/v1/auth/login`). Сессия приходит httpOnly-cookie (ADR-0007),
  * после входа перечитываем `/me` и `/capabilities` и возвращаемся туда, откуда отправил `RequireAuth`.
- * На стенде жюри ниже формы — учебный вход «Мастер / Админ» без пароля (`app/DemoRoleSwitch.tsx`).
+ * На стенде жюри ниже формы — учебный вход «Мастер / Руководитель / Админ» без пароля (`app/DemoRoleSwitch.tsx`).
  */
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'

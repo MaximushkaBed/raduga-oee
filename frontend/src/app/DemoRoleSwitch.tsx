@@ -1,5 +1,5 @@
 /**
- * Кнопки «Мастер / Админ» учебного входа (стенд жюри, `app/demoSession.ts`).
+ * Кнопки «Мастер / Руководитель / Админ» учебного входа (стенд жюри, `app/demoSession.ts`).
  *
  * На экране входа — блок «Учебный стенд», показывается, только если сервер включил режим.
  * В меню профиля — смена учебной роли, только внутри учебной сессии. После смены роли
@@ -65,10 +65,17 @@ export function DemoRoleSwitch({ place, current }: { place: 'login' | 'menu'; cu
               className={`btn ${active ? 'btn-primary' : 'btn-ghost'}`}
               aria-pressed={place === 'menu' ? active : undefined}
               title={r.hint}
+              aria-label={r.title}
+              aria-describedby={place === 'login' ? `demo-hint-${r.role}` : undefined}
               disabled={busy !== null || active}
               onClick={() => void choose(r.role)}
             >
-              {busy === r.role ? 'Вход…' : r.title}
+              <span>{busy === r.role ? 'Вход…' : r.title}</span>
+              {place === 'login' && (
+                <span className="muted small" id={`demo-hint-${r.role}`}>
+                  {r.hint}
+                </span>
+              )}
             </button>
           )
         })}

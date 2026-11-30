@@ -81,7 +81,7 @@ test.describe('Стартовый экран и меню по роли (ADR-0007
       await page.goto('/')
       await expect(page).toHaveURL(r.landing)
       await expect(page.getByTitle('Ваши роли в организации')).toHaveText(r.roles)
-      expect(await shell.menuLinks()).toEqual(r.menu)
+      await expect.poll(() => shell.menuLinks()).toEqual(r.menu)
     })
   }
 
