@@ -7,7 +7,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { renderApp } from '../test/render-app'
-import { errorReply, reply, type RecordedRequest } from '../test/test-utils'
+import { errorReply, makeCaps, reply, type RecordedRequest } from '../test/test-utils'
 import type { CorrelationCell, CorrelationReport } from './analytics/correlations'
 import type { AnalyticsDashboard } from './analytics/dashboard'
 
@@ -293,5 +293,57 @@ describe('AnalyticsPage', () => {
     })
     expect(await screen.findByRole('alert')).toHaveTextContent('Сервис недоступен.')
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
+  })
+})
+
+const report_corr = () => report()
+
+describe('AnalyticsPage: отчёт ИИ', () => {
+  const REPORT = '/api/v1/organizations/demo/analytics/report'
+  const narrative = {
+    summary: 'OEE за период 79,6%.',
+    totals: 'Выполнение 98%.',
+    causes: 'Причина простоя не установлена.',
+    timing: 'Остановки во 2-м часу.',
+    trend: 'Ровно.',
+    machines: [{ machine: 'TPA-01', text: 'Простой 90 мин.' }],
+    actions: ['Разобрать остановки TPA-01.'],
+  }
+  const report = {
+    source: 'training-01',
+    machine: null,
+    generated_at: '2026-12-01T02:55:00+05:00',
+    model: 'gemini-2.5-flash',
+    facts: {
+      period: { source: 'Учебный набор', machine: 'все станки', from: '2026-11-01', to: '2026-11-05', shifts: 3 },
+    },
+    narrative,
+  }
+
+  it('без подключённой модели кнопка отчёта неактивна', async () => {
+    renderApp('/analytics?source=training-01', {
+      caps: makeCaps(['production.read', 'ai.ask'], { ai: { configured: false } }),
+      routes: { [`GET ${URL}`]: reply(report_corr()), [`GET ${DASH}`]: reply(dashboard()) },
+    })
+    expect(await screen.findByRole('button', { name: 'Собрать отчёт ИИ (Word)' })).toBeDisabled()
+  })
+
+  it('окно: текст ИИ по разделам рядом с графиками, шаги, кнопка Word', async () => {
+    const user = userEvent.setup()
+    const { fetch } = renderApp('/analytics?source=training-01', {
+      caps: makeCaps(['production.read', 'ai.ask'], { ai: { configured: true } }),
+      routes: {
+        [`GET ${URL}`]: reply(report_corr()),
+        [`GET ${DASH}`]: reply(dashboard()),
+        [`POST ${REPORT}`]: reply(report),
+      },
+    })
+    await user.click(await screen.findByRole('button', { name: 'Собрать отчёт ИИ (Word)' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Отчёт ИИ по аналитике' })
+    expect(await within(dialog).findByText('OEE за период 79,6%.')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Учебный набор · все станки · смен: 3')
+    expect(within(dialog).getByText('Разобрать остановки TPA-01.').tagName).toBe('LI')
+    expect(within(dialog).getByRole('button', { name: 'Скачать Word' })).toBeEnabled()
+    expect(fetch.callsTo('POST', REPORT)[0].url).toBe(`${REPORT}?source=training-01`)
   })
 })

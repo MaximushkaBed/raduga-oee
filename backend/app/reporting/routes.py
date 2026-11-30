@@ -21,16 +21,18 @@ from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
 from app.investigations.review import ShiftReview
 from app.observability.formatter import log_event
+from app.reporting import analytics_report, report_docx, screen_explanations, shift_analysis
 from app.reporting import overview as shift_overview
-from app.reporting import screen_explanations, shift_analysis
 from app.reporting import search as production_search
 from app.reporting.correlations import correlation_report
 from app.reporting.dashboard import analytics_dashboard
 from app.reporting.explanations import answer_offline, no_history
 from app.reporting.machine_explanation import MachineSnapshot
 from app.reporting.machine_history import machine_history, visible_machine
+from app.reporting.report_docx import DOCX_MEDIA
 from app.reporting.schemas import (
     AnalyticsDashboard,
+    AnalyticsReport,
     CorrelationReport,
     CyclePage,
     CyclePageQuery,
@@ -254,6 +256,48 @@ def explain_shift(shift_id: str, ctx: OrgContext = Depends(org_context), db: Ses
     ctx.require("ai.ask", shift.machine.external_id)
     snapshot = screen_explanations.shift_snapshot(db, ctx, shift)
     return answer_offline(db, "shift", snapshot.explain)
+
+
+@router.post("/organizations/{org_slug}/analytics/report", response_model=AnalyticsReport)
+def analytics_report_route(
+    source: str,
+    machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Отчёт ИИ по аналитике: факты сервера и текст модели с проверкой чисел. Права — как у пояснения."""
+    src = source_queries.get_source(db, ctx, source)
+    snapshot = analytics_report.report_snapshot(db, ctx, src, machine)
+    return answer_offline(db, "analytics_report", snapshot.write)
+
+
+@router.post("/organizations/{org_slug}/analytics/report.docx")
+def analytics_report_docx(
+    narrative: analytics_report.ReportNarrative,
+    source: str,
+    machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    model: Annotated[str, Query(min_length=1, max_length=120)] = "ИИ",
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Тот же отчёт в Word. Модель повторно не вызывается: текст из окна сверяется с текущими данными.
+
+    Если за это время данные изменились и в тексте есть число, которого больше нет, — 409: документ
+    с устаревшими цифрами под свежими таблицами вводил бы в заблуждение.
+    """
+    src = source_queries.get_source(db, ctx, source)
+    snapshot = analytics_report.report_snapshot(db, ctx, src, machine)
+    if analytics_report.foreign_numbers(narrative, snapshot.facts):
+        raise HTTPException(409, {"code": "report_stale", "message": "Данные изменились — соберите отчёт заново."})
+    report = {"facts": snapshot.facts, "narrative": narrative.model_dump(), "model": model}
+    body = report_docx.build_docx(report, snapshot.board)
+    log_event(logger, logging.INFO, "analytics.report_docx", source_id=src.id, outcome="created")
+    name = f"Отчёт аналитики {src.title}{' · ' + machine if machine else ''}.docx"
+    return Response(
+        body,
+        media_type=DOCX_MEDIA,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+    )
 
 
 @router.post("/organizations/{org_slug}/analytics/explanation", response_model=ScreenExplanation)

@@ -91,6 +91,13 @@ export const api = {
       throw new ApiError(res.status, 'bad_response', 'Сервер вернул ответ в неожиданном формате.')
     return res.blob()
   },
+  /** Файл в ответ на POST (например, отчёт в Word по тексту из окна): тип проверяется так же, как у `file`. */
+  postFile: async (url: string, body: unknown, mediaType: string): Promise<Blob> => {
+    const res = await fetchResponse('POST', url, body)
+    if (res.headers.get('content-type')?.split(';')[0] !== mediaType)
+      throw new ApiError(res.status, 'bad_response', 'Сервер вернул ответ в неожиданном формате.')
+    return res.blob()
+  },
   post: <T>(url: string, body?: unknown, headers?: Record<string, string>) => request<T>('POST', url, body, headers),
   put: <T>(url: string, body?: unknown, headers?: Record<string, string>) => request<T>('PUT', url, body, headers),
   patch: <T>(url: string, body?: unknown) => request<T>('PATCH', url, body),

@@ -535,3 +535,14 @@ class RecoveryReport(BaseModel):
     confirmed_stop_seconds: float
     slow_cycle_s: float | None
     variants: tuple[RecoveryResult, RecoveryResult]
+
+
+class AnalyticsReport(BaseModel):
+    """Отчёт ИИ по аналитике: факты сервера (единицы экрана) и текст модели, где каждое число из фактов."""
+
+    source: str
+    machine: str | None
+    generated_at: str
+    model: str
+    facts: dict = Field(description="Итоги, причины, часы, смены и станки — из GET analytics/dashboard.")
+    narrative: dict = Field(description="Разделы текста: summary, totals, causes, timing, trend, machines, actions.")

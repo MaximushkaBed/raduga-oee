@@ -20,6 +20,8 @@ import { PageState } from './common'
 import { ScreenExplain } from './ai/AiExplain'
 import { CorrelationLegend, CorrelationMatrix } from './analytics/CorrelationMatrix'
 import { CausePareto, DashboardKpis, MachineCards, ShiftTrend, StopHeatmap } from './analytics/DashboardBlocks'
+import { ReportDialog } from './analytics/ReportDialog'
+import { aiConfigured, canExplainAny } from '../shared/aiExplanation'
 import type { AnalyticsDashboard } from './analytics/dashboard'
 import { ShiftSample } from './analytics/ShiftSample'
 import { formatR, strongPairs, STRONG, type CorrelationReport } from './analytics/correlations'
@@ -40,6 +42,9 @@ export function AnalyticsPage() {
     () => api.get<AnalyticsDashboard>(orgUrl(org!, `/analytics/dashboard${qs({ source, machine })}`)),
     [org, source, machine],
   )
+  // отчёт ИИ — окно поверх дашборда; закрытие возвращает на ту же страницу без перезагрузки данных
+  const [reportOpen, setReportOpen] = useState(false)
+  const canReport = canExplainAny(caps) && aiConfigured(caps)
   const sourceTitle = caps?.sources.find((s) => s.slug === source)?.title ?? source
 
   function pickMachine(value: string) {
@@ -99,13 +104,35 @@ export function AnalyticsPage() {
       {!board.loading && !board.error && board.data?.source === source && board.data.machine === machine ? (
         <>
           <DashboardKpis totals={board.data.totals} />
-          {/* ИИ пересказывает этот же дашборд словами и ведёт к сменам; числа подставляет сервер */}
-          <ScreenExplain
-            url={orgUrl(org!, `/analytics/explanation${qs({ source, machine })}`)}
-            source={source}
-            ariaLabel="Пояснение ИИ по аналитике"
-            machine={machine ?? undefined}
-          />
+          <div className="dash-ai-bar">
+            {canExplainAny(caps) && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setReportOpen(true)}
+                disabled={!canReport}
+                title={canReport ? 'Подробный отчёт с графиками и цифрами; можно скачать в Word' : undefined}
+              >
+                Собрать отчёт ИИ (Word)
+              </button>
+            )}
+            {/* ИИ пересказывает этот же дашборд словами и ведёт к сменам; числа подставляет сервер */}
+            <ScreenExplain
+              url={orgUrl(org!, `/analytics/explanation${qs({ source, machine })}`)}
+              source={source}
+              ariaLabel="Пояснение ИИ по аналитике"
+              machine={machine ?? undefined}
+            />
+          </div>
+          {reportOpen && (
+            <ReportDialog
+              org={org!}
+              source={source}
+              machine={machine}
+              board={board.data}
+              onClose={() => setReportOpen(false)}
+            />
+          )}
           <div className="dash-row">
             <CausePareto items={board.data.pareto.items} source={source} />
             <ShiftTrend shifts={board.data.shifts} />
