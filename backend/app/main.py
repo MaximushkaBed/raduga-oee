@@ -20,6 +20,7 @@ from app.core.config import get_settings
 from app.core.errors import EXCEPTION_HANDLERS, not_found
 from app.demo.routes import router as demo_router
 from app.forecasts.routes import router as forecasts_router
+from app.help.routes import router as help_router
 from app.investigations.routes import router as investigations_router
 from app.observability import RequestLoggingMiddleware, configure_logging
 from app.reporting.routes import router as reporting_router
@@ -48,6 +49,7 @@ app.include_router(streams_router)
 app.include_router(simulation_router)
 app.include_router(forecasts_router)
 app.include_router(demo_router)
+app.include_router(help_router)
 # внутри ServerErrorMiddleware, снаружи обработчиков ошибок: видит итоговый статус каждого ответа
 app.add_middleware(RequestLoggingMiddleware)
 
