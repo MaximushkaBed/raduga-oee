@@ -334,3 +334,41 @@
   border-color: var(--warning);
   background: var(--warning-soft);
 }
+
+/* полоска «как работать» на разборе остановок (events/HowTo.tsx) — жёлтое выделение, как подсказки в 1С */
+.howto {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: var(--lime-soft);
+  border-left: 4px solid var(--lime-strong);
+  border-radius: var(--radius-panel);
+  padding: 10px 16px;
+  margin: 0 0 16px;
+}
+.howto ol {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding-left: 18px;
+}
+.queue-title {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.head-kpis-note {
+  align-self: center;
+  max-width: 140px;
+}
+@media (max-width: 900px) {
+  .howto {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .howto ol {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

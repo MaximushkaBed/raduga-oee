@@ -18,6 +18,7 @@ import { useLiveUpdates } from '../shared/useLiveUpdates'
 import { Empty, ErrorBox, Loading, PageState } from './common'
 import { EventDetailView } from './events/EventDetailView'
 import { EventQueue } from './events/EventQueue'
+import { HowTo } from './events/HowTo'
 import { DEFAULT_FILTER } from './events/labels'
 import { queueScope, scopeParams } from './events/scope'
 
@@ -84,6 +85,13 @@ export function EventsIndex() {
 }
 
 /** Очередь остановок смены слева и разбор выбранной справа. */
+/** «. На проверке 2 из 2» — сколько остановок смены ещё ждут решения мастера. */
+function pendingText(events: EventRow[] | undefined): string {
+  if (!events?.length) return ''
+  const waiting = events.filter((e) => e.review_status !== 'confirmed').length
+  return waiting === 0 ? '. Все остановки разобраны' : `. На проверке ${waiting} из ${events.length}`
+}
+
 export function EventsPage() {
   const { eventId } = useParams()
   const { org } = useSession()
@@ -164,11 +172,17 @@ export function EventsPage() {
       </Link>
       <div className="page-head">
         <div>
-          <h1>{isDay ? `События за ${fmtDate(scope.date)}` : `События смены ${e?.shift ?? ''}`}</h1>
-          <div className="subtitle">
+          {/* экран называется по действию: «разбор» — мастер подтверждает причины, а не просто смотрит события */}
+          <h1>
             {isDay
-              ? `Остановки всех доступных смен дня · ${shift.data?.context.source_title ?? ''}`
-              : `Остановки и их причины · ${shift.data?.context.source_title ?? ''} · ${e?.machine ?? ''}`}
+              ? `Разбор остановок за ${fmtDate(scope.date)}`
+              : `Разбор остановок · смена ${e?.shift ?? ''} · ${e?.machine ?? ''}`}
+          </h1>
+          <div className="subtitle">
+            Подтвердите причину каждой остановки: сверьте сообщение станка с записью мастера
+            {!isDay && pendingText(shift.data?.events)}
+            {' · '}
+            {shift.data?.context.source_title ?? ''}
           </div>
         </div>
         {/* показатели одной смены; в очереди дня их не показываем — они относились бы только к открытому событию */}
@@ -185,10 +199,12 @@ export function EventsPage() {
               <span>OEE</span>
               <b>{pct(mt.oee)}</b>
             </div>
+            <span className="muted small head-kpis-note">Решение меняет причину, а не эти числа</span>
           </div>
         )}
       </div>
 
+      <HowTo />
       <div className="events-layout">
         <EventQueue
           status={status}

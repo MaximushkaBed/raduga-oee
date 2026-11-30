@@ -36,6 +36,7 @@ export function EventQueue({
 }) {
   return (
     <section className="queue" aria-label="Очередь остановок">
+      <h2 className="queue-title">Остановки{showShift ? ' дня' : ' смены'}</h2>
       <div className="chips" role="group" aria-label="Фильтр статуса">
         {FILTERS.map(([k, label]) => (
           <button

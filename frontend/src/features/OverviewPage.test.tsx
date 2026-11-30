@@ -241,18 +241,26 @@ describe('OverviewPage: вкладки и переходы', () => {
     expect(screen.getByText(/Брак известен только из сводки качества за смену/)).toBeInTheDocument()
   })
 
-  it('янтарный участок на графике открывает экран 04 с источником и эпизодом', async () => {
+  it('янтарный участок на графике открывает замедление боковой панелью, не уводя со смены', async () => {
     const { user } = renderOverview('/shifts/shift-s01?source=stream-01')
     await loaded()
     await user.click(screen.getByRole('button', { name: /Замедление 2/ }))
-    await waitFor(() => expect(location()).toHaveTextContent('/shifts/shift-s01/cycles?source=stream-01&episode=2'))
+    await waitFor(() => expect(location()).toHaveTextContent('/shifts/shift-s01?source=stream-01&panel=episode%3A2'))
+    const panel = await screen.findByRole('dialog', { name: 'Замедление цикла · эпизод 2' })
+    // полный экран 04 остаётся доступен из панели
+    expect(within(panel).getByRole('link', { name: /Открыть полностью/ })).toHaveAttribute(
+      'href',
+      '/shifts/shift-s01/cycles?source=stream-01&episode=2',
+    )
+    await user.click(within(panel).getByRole('button', { name: 'Закрыть панель' }))
+    await waitFor(() => expect(location()).toHaveTextContent(/^\/shifts\/shift-s01\?source=stream-01$/))
   })
 
   it('«Разобрать замедления» — первый эпизод', async () => {
     const { user } = renderOverview()
     await loaded()
     await user.click(screen.getByRole('button', { name: /Разобрать замедления/ }))
-    await waitFor(() => expect(location()).toHaveTextContent('/shifts/shift-s01/cycles?source=training-01&episode=1'))
+    await waitFor(() => expect(location()).toHaveTextContent('/shifts/shift-s01?source=training-01&panel=episode%3A1'))
   })
 
   it('эпизод из ?episode= выделен на графике', async () => {
@@ -262,11 +270,18 @@ describe('OverviewPage: вкладки и переходы', () => {
     expect(screen.getByRole('button', { name: /Замедление 1/ })).not.toHaveClass('selected')
   })
 
-  it('клик по строке остановки — экран 03 с источником и сменой', async () => {
+  it('клик по строке остановки — разбор боковой панелью; ссылка в строке ведёт на полный экран 03', async () => {
     const { user } = renderOverview()
     await loaded()
+    expect(screen.getByRole('link', { name: '14:00–14:20' })).toHaveAttribute(
+      'href',
+      '/events/S01-D1?source=training-01&shift=shift-s01',
+    )
     await user.click(screen.getByText('Анализ не выполнен'))
-    await waitFor(() => expect(location()).toHaveTextContent('/events/S01-D1?source=training-01&shift=shift-s01'))
+    await waitFor(() =>
+      expect(location()).toHaveTextContent('/shifts/shift-s01?source=training-01&panel=event%3AS01-D1'),
+    )
+    expect(await screen.findByRole('dialog', { name: 'Разбор остановки' })).toBeInTheDocument()
   })
 })
 

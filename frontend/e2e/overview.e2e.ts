@@ -1,5 +1,5 @@
 /**
- * Экран 01 «Обзор смены» и переход на 04 «Замедление цикла» на смене S01 из ТЗ.
+ * Экран 01 «Обзор смены» и замедление цикла (экран 04) — боковой панелью и полным экраном — на смене S01 из ТЗ.
  *
  * Контрольные числа — приёмка D02, D03 (spec/docs/acceptance.md): 1 368 годных из задания 1 500,
  * брак 72, простой 50 мин, OEE 76 %. Числа считает только сервер (AGENTS.md), экран их показывает;
@@ -39,7 +39,10 @@ test.describe('Экран 01: обзор смены S01', () => {
     await expect(page.getByRole('heading', { name: /Остановки/ })).toContainText('2')
   })
 
-  test('клик по полосе эпизода замедления открывает экран 04 (D09)', async ({ page, loginAs }) => {
+  test('клик по полосе эпизода замедления открывает его панелью, «Открыть полностью» — экран 04 (D09)', async ({
+    page,
+    loginAs,
+  }) => {
     const api = await loginAs('anna')
     const s01 = await api.shiftId('S01')
     await page.goto(`/shifts/${s01}?source=${SOURCE}`)
@@ -48,6 +51,9 @@ test.describe('Экран 01: обзор смены S01', () => {
     await expect(band).toBeVisible()
     await band.click()
 
+    const panel = page.getByRole('dialog', { name: 'Замедление цикла · эпизод 1' })
+    await expect(panel).toBeVisible()
+    await panel.getByRole('link', { name: /Открыть полностью/ }).click()
     await expect(page).toHaveURL(new RegExp(`/shifts/${s01}/cycles\\?.*episode=1`))
     await expect(page.getByRole('heading', { name: 'Замедление цикла' })).toBeVisible()
     // первый эпизод S01: 60 циклов по 40 с при идеальных 30 с, 10 мин потерь (D09)

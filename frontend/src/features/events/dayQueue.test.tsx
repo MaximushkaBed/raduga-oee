@@ -57,7 +57,7 @@ describe('EventsIndex / EventsPage: очередь дня', () => {
 
   it('экран дня: заголовок дня, строки со станком и сменой, ссылки сохраняют день, показателей одной смены нет', async () => {
     renderApp('/events/S01-D0?source=training-01&date=2026-11-01&status=pending', { caps, routes })
-    expect(await screen.findByRole('heading', { name: /События за 1 ноября 2026/ })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /Разбор остановок за 1 ноября 2026/ })).toBeInTheDocument()
     const queue = screen.getByRole('region', { name: 'Очередь остановок' })
     const second = await within(queue).findByRole('link', { name: /TPA-02 · S02 ·/ })
     expect(second).toHaveAttribute('href', '/events/S02-D0?source=training-01&date=2026-11-01&status=pending')
@@ -73,7 +73,7 @@ describe('EventsIndex / EventsPage: очередь дня', () => {
       caps,
       routes: { ...routes, [`GET ${ORG}/events`]: reply({ data: [s01] }) },
     })
-    expect(await screen.findByRole('heading', { name: 'События смены S01' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /^Разбор остановок · смена S01/ })).toBeInTheDocument()
     expect(await screen.findByText('Простой', { selector: '.head-kpis span' })).toBeInTheDocument()
     const queue = screen.getByRole('region', { name: 'Очередь остановок' })
     expect(within(queue).queryByText(/TPA-01 · S01 ·/)).toBeNull()

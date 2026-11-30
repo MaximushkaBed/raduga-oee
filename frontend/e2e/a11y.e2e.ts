@@ -80,7 +80,11 @@ test('графики обзора смены подписаны, полоса э
   await expect(bands).toHaveCount(4)
   await bands.nth(1).focus()
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/\/cycles\?.*episode=2/)
-  await expect(page.getByRole('heading', { name: 'Замедление цикла' })).toBeVisible()
+  // эпизод открывается боковой панелью поверх обзора; Esc её закрывает
+  await expect(page).toHaveURL(/panel=episode%3A2/)
+  const panel = page.getByRole('dialog', { name: 'Замедление цикла · эпизод 2' })
+  await expect(panel.getByRole('heading', { name: 'Замедление цикла', exact: true })).toBeVisible()
   expect(await unnamedButtons(page)).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
 })

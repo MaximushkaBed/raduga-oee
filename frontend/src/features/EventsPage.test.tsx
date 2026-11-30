@@ -116,9 +116,12 @@ const location = () => screen.getByTestId('location').textContent
 describe('EventsPage: шапка и разбор остановки', () => {
   it('показывает смену, интервал, статус, длительность и простой/OEE смены', async () => {
     await openEvents(pageRoutes())
-    expect(screen.getByRole('heading', { level: 1, name: 'События смены S01' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Разбор остановок · смена S01 · TPA-01' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Остановка 09:40–10:10' })).toBeInTheDocument()
-    expect(screen.getByText(/Учебный набор · TPA-01/)).toBeInTheDocument()
+    // подпись — задача экрана и сколько ещё на проверке
+    expect(screen.getByText(/Подтвердите причину каждой остановки/)).toHaveTextContent(
+      'сверьте сообщение станка с записью мастера · Учебный набор',
+    )
     const meta = screen.getByText('Длительность').parentElement!
     expect(meta).toHaveTextContent('На проверке')
     expect(meta).toHaveTextContent('30 мин')

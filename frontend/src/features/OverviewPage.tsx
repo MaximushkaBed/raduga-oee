@@ -3,6 +3,7 @@
  * Всё считает сервер (`GET /shifts/{id}/analysis`); неизвестное — «—», не 0.
  * Идущую смену перечитываем по `telemetry.changed` из SSE, без потока — опрос раз в 2 с.
  * Вкладка и эпизод хранятся в адресе, чтобы «назад» с экранов 03/04 возвращал то же состояние.
+ * Остановка и замедление открываются боковой панелью поверх обзора (`?panel=`, `panel/`), не уводя со смены.
  * Здесь загрузка и раскладка; панели и подписи — в `overview/`.
  */
 import { useState } from 'react'
@@ -19,8 +20,10 @@ import { OeeFormula } from './overview/OeeFormula'
 import { OverviewAside } from './overview/OverviewAside'
 import { OverviewKpis } from './overview/OverviewKpis'
 import { ShiftChartsPanel } from './overview/ShiftChartsPanel'
-import { AREA_CRUMB, episodeUrl, LIVE_POLL_MS, parseEpisode, parseTab, type Tab, withTab } from './overview/shiftView'
+import { AREA_CRUMB, LIVE_POLL_MS, parseEpisode, parseTab, type Tab, withTab } from './overview/shiftView'
 import { StopsPanel } from './overview/StopsPanel'
+import { parsePanel, withPanel, type PanelRef } from './panel/panelParam'
+import { EpisodePanel, EventPanel } from './panel/ShiftPanels'
 import { ShiftPicker } from './overview/ShiftPicker'
 
 /** Обзор одной смены: показатели OEE, графики, структура потерь и список остановок. */
@@ -45,8 +48,10 @@ export function OverviewPage() {
 
   // replace: переключение вкладок не засоряет историю браузера
   const setTab = (nextTab: Tab) => setSearch(withTab(search, nextTab), { replace: true })
-  // выбор янтарного участка открывает экран 04; источник передаём дальше, чтобы он не сменился молча
-  const selectEpisode = (i: number) => navigate(episodeUrl(shiftId!, source, i))
+  // панель — запись в истории: «назад» закрывает её; листание эпизодов внутри панели историю не засоряет
+  const panel = parsePanel(search)
+  const openPanel = (p: PanelRef | null, replace = false) => setSearch(withPanel(search, p), { replace })
+  const selectEpisode = (i: number) => openPanel({ kind: 'episode', index: i })
 
   if (error || !a)
     return (
@@ -86,7 +91,27 @@ export function OverviewPage() {
         <OverviewAside analysis={a} source={source} shiftId={shiftId} onSelectEpisode={selectEpisode} />
       </section>
 
-      <StopsPanel analysis={a} source={source} />
+      <StopsPanel analysis={a} source={source} onOpen={(id) => openPanel({ kind: 'event', id })} />
+      {panel?.kind === 'event' && (
+        <EventPanel
+          org={org!}
+          source={source}
+          shiftId={shiftId!}
+          eventId={panel.id}
+          onClose={() => openPanel(null)}
+          onChanged={() => void reload(true)}
+        />
+      )}
+      {panel?.kind === 'episode' && (
+        <EpisodePanel
+          org={org!}
+          source={source}
+          shiftId={shiftId!}
+          index={panel.index}
+          onGo={(i) => openPanel({ kind: 'episode', index: i }, true)}
+          onClose={() => openPanel(null)}
+        />
+      )}
     </Shell>
   )
 }
