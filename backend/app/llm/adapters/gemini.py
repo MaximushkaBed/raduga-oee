@@ -1,6 +1,7 @@
 """Google Gemini (Generative Language API, REST). Промпт, схема и допустимые данные принадлежат вызывающему модулю.
 
-SDK не нужен: один POST `models/{model}:generateContent` через httpx (уже в зависимостях сервера).
+SDK не нужен: один POST `models/{model}:generateContent` стандартной библиотекой (urllib) — без новых
+зависимостей в образе сервера.
 Структурированный ответ — `responseMimeType=application/json` и `responseJsonSchema`: Gemini возвращает
 JSON по той же схеме, что получает адаптер OpenAI, поэтому предметные модули не знают, какой провайдер выбран.
 Ключ передаётся заголовком `x-goog-api-key`, а не в адресе: адрес попадает в журналы прокси.
@@ -10,8 +11,8 @@ from __future__ import annotations
 
 import json
 import os
-
-import httpx
+import urllib.error
+import urllib.request
 
 from app.llm.port import ModelError, ModelReply
 
@@ -67,19 +68,29 @@ class GeminiAdapter:
                 "temperature": 0.2,
             },
         }
+        request = urllib.request.Request(
+            API_URL.format(model=self.model),
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+            method="POST",
+        )
         try:
-            with httpx.Client(timeout=TIMEOUT_S) as client:
-                response = client.post(API_URL.format(model=self.model), json=body, headers={"x-goog-api-key": key})
-        except httpx.TimeoutException as exc:
+            with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310 — адрес фиксирован
+                request_id = response.headers.get("x-request-id")
+                raw = response.read()
+        except urllib.error.HTTPError as exc:
+            code, message = _STATUS_ERRORS.get(exc.code, ("provider_error", "Ошибка провайдера модели."))
+            raise ModelError(code, message, request_id=exc.headers.get("x-request-id")) from exc
+        except TimeoutError as exc:
             raise ModelError("connection_error", "Провайдер модели не ответил вовремя.") from exc
-        except httpx.HTTPError as exc:
+        except (urllib.error.URLError, OSError) as exc:
             raise ModelError("connection_error", "Соединение с провайдером модели прервано.") from exc
-        request_id = response.headers.get("x-request-id")
-        if response.status_code >= 400:
-            code, message = _STATUS_ERRORS.get(response.status_code, ("provider_error", "Ошибка провайдера модели."))
-            raise ModelError(code, message, request_id=request_id)
-
-        data = response.json()
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise ModelError(
+                "provider_error", "Провайдер модели вернул ответ не в JSON.", request_id=request_id
+            ) from exc
         candidates = data.get("candidates") or []
         if not candidates:
             # промпт заблокирован фильтром: ответа нет, есть только причина
