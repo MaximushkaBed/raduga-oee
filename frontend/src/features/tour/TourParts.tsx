@@ -44,7 +44,7 @@ export function TourKpis({ overview }: { overview: TourOverview }) {
   const n = overview.pending_events
   return (
     <>
-      <section className="kpis">
+      <section className="kpis tour-kpis">
         <div className="kpi">
           <span className="kpi-label">Годные</span>
           <b className="kpi-value">{int(overview.good)}</b>
@@ -60,7 +60,7 @@ export function TourKpis({ overview }: { overview: TourOverview }) {
           <b className="kpi-value">{pct(overview.oee)}</b>
           <span className="kpi-sub">доступность × производительность × качество</span>
         </div>
-        <div className="kpi">
+        <div className={`kpi${n > 0 ? ' kpi-warm' : ''}`}>
           <span className="kpi-label">На проверке</span>
           <b className="kpi-value">{n}</b>
           <span className="kpi-sub">{plural(n, 'остановка ждёт', 'остановки ждут', 'остановок ждут')} мастера</span>
