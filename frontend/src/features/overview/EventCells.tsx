@@ -27,7 +27,7 @@ export function AiCell({ event }: { event: EventRow }) {
 export function DecisionCell({ event }: { event: EventRow }) {
   if (event.decision && event.review_status === 'needs_review')
     return (
-      <span className="status status-warn" title="После решения появились новые свидетельства">
+      <span className="status status-warn" title="После решения поступили новые сведения об остановке">
         <i /> {event.decision.category_title} · нужен пересмотр
       </span>
     )

@@ -1,6 +1,6 @@
 """HTTP-контракты производственных отчётов и подписки на их обновления."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
@@ -13,11 +13,17 @@ class StreamTarget(BaseModel):
     event_id: str | None = Field(default=None, min_length=1)
     run_id: str | None = Field(default=None, min_length=1)
 
+    queue_source: str | None = Field(default=None, min_length=1)
+    queue_shift: str | None = Field(default=None, min_length=1)
+    queue_date: date | None = None
+
     @model_validator(mode="after")
     def one_resource(self) -> Self:
         """У каждого события SSE есть одна карточка, которую клиент может перечитать."""
-        if sum(value is not None for value in (self.shift_id, self.event_id, self.run_id)) != 1:
-            raise ValueError("Укажите один из параметров shift_id, event_id или run_id.")
+        if sum(value is not None for value in (self.shift_id, self.event_id, self.run_id, self.queue_source)) != 1:
+            raise ValueError("Укажите один из параметров shift_id, event_id, run_id или queue_source.")
+        if (self.queue_shift or self.queue_date) and not self.queue_source:
+            raise ValueError("Фильтры очереди требуют queue_source.")
         return self
 
 

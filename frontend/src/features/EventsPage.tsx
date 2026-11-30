@@ -132,6 +132,14 @@ export function EventsPage() {
     await Promise.all([detail.reload(true), queue.reload(true), shift.reload(true)])
   }
 
+  useLiveUpdates(
+    org,
+    { queue_source: source, queue_shift: scopeQs.shift, queue_date: scopeQs.date },
+    Boolean(detail.data && scope.kind !== 'none'),
+    10000,
+    refreshAll,
+  )
+
   const setFilter = (s: string) => {
     const next = new URLSearchParams(search)
     next.set('status', s)

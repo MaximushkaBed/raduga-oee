@@ -174,6 +174,11 @@ class OrgContext:
         allowed = permission_matrix().get(permission, set())
         return any(g.role in allowed and self._covers(g, machine_external_id) for g in self.grants)
 
+    def roles_for(self, permission: str, machine: str) -> list[str]:
+        """Роли, по которым пользователь вправе совершить действие именно на этом станке."""
+        allowed = permission_matrix().get(permission, set())
+        return sorted({g.role for g in self.grants if g.role in allowed and self._covers(g, machine)})
+
     def can_any(self, permission: str) -> bool:
         """Есть ли разрешение хоть на какую-то область — только для показа раздела, не для доступа к объекту."""
         allowed = permission_matrix().get(permission, set())

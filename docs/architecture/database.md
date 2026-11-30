@@ -1,4 +1,4 @@
-# Физическая схема БД `5466c1fae08f`
+# Физическая схема БД `0d4ac3f492d9`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -200,6 +200,9 @@
 | `evidence` | `json` | нет | — |
 | `idempotency_key` | `character varying(128)` | да | — |
 | `created_at` | `timestamp with time zone` | нет | — |
+| `author_roles` | `json` | да | — |
+| `withdrawn_at` | `timestamp with time zone` | да | — |
+| `decision_revision` | `integer` | нет | 0 |
 
 - `ck_human_proposals_category` — `CHECK (((category)::text = ANY ((ARRAY['failure'::character varying, 'changeover'::character varying, 'material_wait'::character varying, 'other'::character varying])::text[])))`
 - `human_proposals_author_user_id_fkey` — `FOREIGN KEY (author_user_id) REFERENCES users(id)`

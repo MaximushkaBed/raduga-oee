@@ -66,6 +66,9 @@ export function EventQueue({
                   {queueCategorySuffix(q)}
                 </b>
                 <span className="muted small">{queueSubtitle(q)}</span>
+                {!!q.active_proposal_count && (
+                  <span className="muted small">Предложения сотрудников: {q.active_proposal_count}</span>
+                )}
               </span>
               <span className={`ring ring-${q.review_status}`} aria-label={reviewTitle(q.review_status)} />
             </Link>

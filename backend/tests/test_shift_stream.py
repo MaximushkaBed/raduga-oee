@@ -178,3 +178,26 @@ def test_subscription_requires_one_target(as_user, live_server):
         for params in ({}, {"event_id": "one", "run_id": "two"}, {"shift_id": "one", "event_id": "two"}):
             with viewer.stream("GET", f"{ORG}/stream", params=params) as response:
                 assert response.status_code == 422
+
+
+def test_proposal_stream_follows_visible_queue(as_user, live_server):
+    master, author = as_user("sergey"), as_user("dmitry")
+    events = master.get(f"{ORG}/events", params={"source": "training-01"}).json()["data"]
+    own = next(row for row in events if row["machine"] == "TPA-01")
+    foreign = next(row for row in events if row["machine"] == "TPA-02")
+    url = f"{ORG}/stream"
+    params = {"queue_source": "training-01", "queue_shift": own["shift_id"]}
+    with httpx.Client(base_url=live_server, cookies=dict(author.cookies), timeout=12) as client:
+        with client.stream("GET", url, params={**params, "queue_shift": foreign["shift_id"]}) as denied:
+            assert denied.status_code == 404
+        with client.stream("GET", url, params=params) as connection:
+            connection.raise_for_status()
+            lines = connection.iter_lines()
+            rev, kind, href = next_frame(lines)
+            assert kind == "snapshot" and href == f"{ORG}/events?source=training-01&shift={own['shift_id']}"
+            path = f"{ORG}/events/{own['id']}/proposals"
+            row = author.post(path, json={"category": "other"})
+            row.raise_for_status()
+            assert next_frame(lines) == (rev + 1, "proposals.changed", href)
+            author.post(path + f"/{row.json()['id']}/withdraw").raise_for_status()
+            assert next_frame(lines) == (rev + 2, "proposals.changed", href)

@@ -7,9 +7,14 @@ import { orgUrl, qs } from './api'
 import { usePolling } from './usePolling'
 
 /** Цель подписки — ровно одна: смена, анализ остановки или прогон. */
-export type LiveTarget = { shift_id: string } | { event_id: string } | { run_id: string }
+export type LiveTarget =
+  | { shift_id: string }
+  | { event_id: string }
+  | { run_id: string }
+  | { queue_source: string; queue_shift?: string; queue_date?: string }
 
 const EVENT_OF: Record<string, string> = {
+  queue_source: 'proposals.changed',
   shift_id: 'telemetry.changed',
   event_id: 'assessment.finished',
   run_id: 'run.changed',
@@ -22,6 +27,7 @@ export function streamUrl(org: string, target: LiveTarget): string {
 
 /** Имя SSE-события, которое означает «цель изменилась». */
 export function changeEvent(target: LiveTarget): string {
+  if ('queue_source' in target) return EVENT_OF.queue_source
   return EVENT_OF[Object.keys(target)[0]]
 }
 

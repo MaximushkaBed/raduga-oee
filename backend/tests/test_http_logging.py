@@ -254,3 +254,23 @@ def test_assessment_logs_link_two_requests_to_one_worker_attempt(app_, logs, fak
     assert all("request_id" not in e and e["attempt"] == 1 for e in (claimed, finished))
     assert (finished["outcome"], finished["status"], finished["level"]) == ("done", "error", "ERROR")
     assert finished["duration_ms"] >= 0 and finished["error_code"]
+
+
+def test_proposal_audit_only_records_committed_transitions(as_user, logs):
+    client = as_user("dmitry")
+    stop = client.get(f"{ORG}/events", params={"source": "training-01"}).json()["data"][0]
+    url = f"{ORG}/events/{stop['id']}/proposals"
+    headers = {"Idempotency-Key": "proposal-log-regression"}
+    body = {"category": "other", "comment": LEAK}
+    response = client.post(url, json=body, headers=headers)
+    assert response.status_code == 201
+    proposal_id = response.json()["id"]
+    assert client.post(url, json=body, headers=headers).status_code == 200
+    assert client.post(url, json={**body, "category": "failure"}, headers=headers).status_code == 409
+    withdraw = client.post(f"{url}/{proposal_id}/withdraw")
+    withdraw.raise_for_status()
+    assert client.post(f"{url}/{proposal_id}/withdraw").status_code == 200
+    for name, request in (("proposal.created", response), ("proposal.withdrawn", withdraw)):
+        (event,) = logs.events(name)
+        assert event["request_id"] == request.headers["X-Request-ID"]
+        assert (event["event_id"], event["proposal_id"]) == (stop["id"], proposal_id)

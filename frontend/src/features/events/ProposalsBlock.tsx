@@ -4,6 +4,7 @@
  * остаётся за мастером: блок стоит перед «Решением мастера», оформлен иначе и ничего в нём не меняет.
  */
 import { useState } from 'react'
+import { api, errorText, orgUrl } from '../../shared/api'
 import type { EventDetail } from '../../shared/types'
 import { ProposalForm } from './ProposalForm'
 import { ProposalList } from './ProposalList'
@@ -26,6 +27,21 @@ export function ProposalsBlock({
 }) {
   const [open, setOpen] = useState(false)
   const [sent, setSent] = useState(false)
+  const [withdrawing, setWithdrawing] = useState<string | null>(null)
+  const [withdrawError, setWithdrawError] = useState('')
+  async function withdraw(id: string) {
+    setWithdrawing(id)
+    setWithdrawError('')
+    setSent(false)
+    try {
+      await api.post(orgUrl(org, `/events/${event.id}/proposals/${id}/withdraw`))
+      await onChanged()
+    } catch (err) {
+      setWithdrawError(errorText(err, 'Не удалось отозвать предложение.'))
+    } finally {
+      setWithdrawing(null)
+    }
+  }
   const canPropose = event.permissions.propose
   if (!canPropose && event.proposals.length === 0) return null
 
@@ -35,7 +51,10 @@ export function ProposalsBlock({
         Предложения сотрудников{event.proposals.length > 0 && ` (${event.proposals.length})`}
       </h3>
       <p className="muted small">Мнение сотрудников о причине. Окончательную причину сохраняет мастер.</p>
+      {withdrawError && <p role="alert">{withdrawError}</p>}
       <ProposalList
+        withdraw={withdraw}
+        withdrawing={withdrawing}
         proposals={event.proposals}
         evidence={event.evidence}
         decision={event.decision}

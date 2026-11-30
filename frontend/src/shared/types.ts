@@ -170,6 +170,7 @@ export interface EventRow {
   start: string
   end: string
   duration_seconds: number
+  active_proposal_count?: number
   review_status: 'pending' | 'needs_clarification' | 'confirmed' | 'needs_review'
   assessment: Assessment | null
   decision: Decision | null
@@ -201,13 +202,15 @@ export type ProposalEvidence = ProposalReference & { text: string }
 
 /**
  * Предложение причины сотрудником (`proposals` в карточке остановки, ответ `POST …/proposals`).
- * Это мнение человека, а не решение: категорию для сводки меняет только мастер. Роль автора сервер
- * не отдаёт — только имя.
+ * Это мнение человека, а не решение: категорию для сводки меняет только мастер. Роли фиксируются при подаче.
  */
 export interface Proposal {
   id: string
   category: string
   comment: string | null
+  author_roles?: string[] | null
+  can_withdraw?: boolean
+  withdrawn_at?: string | null
   evidence: ProposalEvidence[]
   author: string
   created_at: string

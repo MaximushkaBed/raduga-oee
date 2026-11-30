@@ -120,9 +120,9 @@ export function proposalCategoryTitle(category: string): string {
   return CATEGORY_TITLES[category] ?? category
 }
 
-/** Автор предложения. Сервер отдаёт только имя; пустое имя не должно оставлять «· 10:20». */
+/** Автор предложения. У прежних предложений роли в момент подачи неизвестны. */
 export function proposalAuthor(p: Proposal): string {
-  return p.author || 'Сотрудник'
+  return [p.author || 'Сотрудник', ...(p.author_roles ?? [])].join(' · ')
 }
 
 /**
@@ -130,6 +130,7 @@ export function proposalAuthor(p: Proposal): string {
  * статус самого предложения: сервер не хранит «принято / отклонено», решение сохраняется отдельно.
  */
 export function proposalStatus(p: Proposal, decision: Decision | null): { title: string; tone: 'ok' | 'pending' } {
+  if (p.withdrawn_at) return { title: 'Отозвано автором', tone: 'pending' }
   if (!decision) return { title: 'Ждёт решения мастера', tone: 'pending' }
   return decision.category === p.category
     ? { title: 'Совпадает с решением мастера', tone: 'ok' }

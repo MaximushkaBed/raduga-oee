@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
-from app.db.models.investigations import MasterDecision
+from app.db.models.investigations import HumanProposal, MasterDecision
 from app.db.models.shifts import StopEvent
 from app.investigations.evidence import evidence_hash
 from app.investigations.policy import CATEGORY_TITLES
@@ -46,12 +46,15 @@ def latest_decisions(db: Session, shift_ids: Collection[str]) -> list[tuple[Stop
 
 
 def needs_review(db: Session, event: StopEvent, decision: MasterDecision | None) -> bool:
-    """Остановка ждёт мастера: решения нет или после решения изменились свидетельства.
-
-    Решения, сохранённые до появления evidence_hash (поле NULL), считаются окончательными:
-    сравнивать их не с чем, и возвращать их на пересмотр было бы ложной тревогой.
-    """
-    return decision is None or (
+    """Новые свидетельства или действующее предложение после текущего вердикта возвращают остановку мастеру."""
+    if decision is None:
+        return True
+    late_proposal = select(HumanProposal.id).where(
+        HumanProposal.event_id == event.id,
+        HumanProposal.decision_revision == decision.revision,
+        HumanProposal.withdrawn_at.is_(None),
+    )
+    return bool(db.scalar(select(late_proposal.exists()))) or (
         decision.evidence_hash is not None and decision.evidence_hash != evidence_hash(db, event)
     )
 

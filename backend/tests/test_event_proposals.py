@@ -37,8 +37,9 @@ def test_operator_proposal_is_visible_once_and_does_not_confirm_stop(as_user):
         and saved["author"] == "Дмитрий Соколов"
     )
     after = master.get(path).json()
-    assert after["proposals"] == [*before["proposals"], saved]
-    for key in ("decision", "version", "decision_history", "review_status", "duration_seconds", "evidence"):
+    assert saved["can_withdraw"] and saved["author_roles"] == ["Оператор"]
+    assert after["proposals"] == [*before["proposals"], {**saved, "can_withdraw": False}]
+    for key in ("decision", "version", "decision_history", "duration_seconds", "evidence"):
         assert after[key] == before[key]
     analysis_after = master.get(analysis_url).json()
     assert analysis_after["downtime_by_category_seconds"] == analysis_before["downtime_by_category_seconds"]
@@ -108,5 +109,62 @@ def test_proposal_pins_note_revision_and_replays_after_edit(as_user):
             db.execute(
                 delete(MasterNote).where(
                     MasterNote.shift_id == card["shift_id"], MasterNote.record_id == note["record_id"]
+                )
+            )
+
+
+def test_late_proposal_reopens_review_and_only_author_can_withdraw(as_user):
+    from sqlalchemy import delete
+
+    from app.db.models.investigations import MasterDecision
+    from app.db.session import session_factory
+
+    master, author = as_user("sergey"), as_user("dmitry")
+    path = event_path(master)
+    initial = master.get(path).json()
+    vote = {"category": "other"}
+    decision = {**vote, "expected_version": initial["version"]}
+    saved = master.put(path + "/decision", json=decision)
+    saved.raise_for_status()
+    try:
+        receipt = author.post(path + "/proposals", json=vote, headers={"Idempotency-Key": "late"})
+        receipt.raise_for_status()
+        proposal = receipt.json()
+        url = path + f"/proposals/{proposal['id']}/withdraw"
+        assert master.post(url).status_code == 403
+        assert as_user("bob").post(url.replace("raduga-demo", "org-b")).status_code == 404
+        assert author.post(path + "/proposals/missing/withdraw").status_code == 404
+        reopened = master.get(path).json()
+        assert reopened["decision"] == saved.json()["decision"]
+        assert reopened["review_status"] == "needs_review"
+        queue = master.get(ORG + "/events", params={"source": "training-01", "status": "pending"}).json()["data"]
+        assert (
+            next(r for r in queue if r["id"] == initial["id"])["active_proposal_count"]
+            == initial["active_proposal_count"] + 1
+        )
+        withdrawn = author.post(url)
+        withdrawn.raise_for_status()
+        assert withdrawn.json()["withdrawn_at"] and not withdrawn.json()["can_withdraw"]
+        assert author.post(url).json() == withdrawn.json()
+        assert (
+            author.post(path + "/proposals", json=vote, headers={"Idempotency-Key": "late"}).json() == withdrawn.json()
+        )
+        assert master.get(path).json()["review_status"] == "confirmed"
+        author.post(path + "/proposals", json=vote).raise_for_status()
+        master.put(path + "/decision", json={**vote, "expected_version": initial["version"] + 1}).raise_for_status()
+        assert master.get(path).json()["review_status"] == "confirmed"
+    finally:
+        # Вернуть состояние общей учебной смены для следующих приёмочных сценариев.
+        from app.db.models.investigations import HumanProposal
+
+        with session_factory().begin() as db:
+            db.execute(
+                delete(HumanProposal).where(
+                    HumanProposal.event_id == initial["id"], HumanProposal.decision_revision > initial["version"]
+                )
+            )
+            db.execute(
+                delete(MasterDecision).where(
+                    MasterDecision.event_id == initial["id"], MasterDecision.revision > initial["version"]
                 )
             )

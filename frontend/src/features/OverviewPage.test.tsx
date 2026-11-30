@@ -174,7 +174,7 @@ describe('OverviewPage: причина ИИ и решение мастера —
     expect(tr('12:00')).toHaveTextContent('— · нужно уточнить')
     expect(tr('12:00')).toHaveTextContent('Нужно уточнить')
     expect(tr('12:20')).toHaveTextContent('Переналадка · нужен пересмотр')
-    expect(within(tr('12:20')).getByTitle('После решения появились новые свидетельства')).toBeInTheDocument()
+    expect(within(tr('12:20')).getByTitle('После решения поступили новые сведения об остановке')).toBeInTheDocument()
   })
 })
 

@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.core.errors import not_found
 from app.core.timezone import iso
 from app.db.models.equipment import Machine
-from app.db.models.investigations import CauseAssessment, MasterDecision
+from app.db.models.investigations import CauseAssessment, HumanProposal, MasterDecision
 from app.db.models.shifts import Shift, StopEvent
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict, latest_assessment
@@ -69,6 +69,11 @@ def _event_summary(db: Session, e: StopEvent, decision: MasterDecision | None, a
         "start": iso(e.start),
         "end": iso(e.end),
         "duration_seconds": (e.end - e.start).total_seconds(),
+        "active_proposal_count": db.scalar(
+            select(func.count())
+            .select_from(HumanProposal)
+            .where(HumanProposal.event_id == e.id, HumanProposal.withdrawn_at.is_(None))
+        ),
         "review_status": review_status(decision is not None, changed, assessment["status"] if assessment else None),
         "assessment": assessment,
         "decision": decision_dict(decision),
@@ -88,14 +93,8 @@ def get_event(db: Session, ctx: OrgContext, event_id: str, permission: str = "ev
     return event
 
 
-def list_events(
-    db: Session, ctx: OrgContext, source: DataSource, shift_id: str | None, status: str | None, day: date | None = None
-) -> list[dict]:
-    """Очередь остановок источника по доступным станкам (production.read), в порядке начала.
-
-    status — фильтр по review_status; all или None — без фильтра. Фильтр pending включает и
-    needs_review: событие, вернувшееся на пересмотр, снова стоит в очереди «На проверке».
-    """
+def visible_queue_events(ctx: OrgContext, source: DataSource, shift_id: str | None, day: date | None):
+    """Общая область REST-очереди и её SSE, включая местную дату начала ночной смены."""
     allowed = ctx.machines_with("production.read")
     query = (
         select(StopEvent)
@@ -111,6 +110,18 @@ def list_events(
         query = query.where(shift_day == day)
     if shift_id:
         query = query.where(StopEvent.shift_id == shift_id)
+    return query
+
+
+def list_events(
+    db: Session, ctx: OrgContext, source: DataSource, shift_id: str | None, status: str | None, day: date | None = None
+) -> list[dict]:
+    """Очередь остановок источника по доступным станкам (production.read), в порядке начала.
+
+    status — фильтр по review_status; all или None — без фильтра. Фильтр pending включает и
+    needs_review: событие, вернувшееся на пересмотр, снова стоит в очереди «На проверке».
+    """
+    query = visible_queue_events(ctx, source, shift_id, day)
     out = []
     for event in db.scalars(query.order_by(StopEvent.start)):
         row = event_row(db, event)
@@ -152,7 +163,9 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
         "product": e.shift.product,
         "evidence": evidence,
         "states": state_rows(shift.states, shift.horizon),
-        "proposals": list_proposals(db, e.id),
+        "proposals": list_proposals(
+            db, e.id, ctx.user.id if ctx.can("decisions.propose", e.shift.machine.external_id) else None
+        ),
         "decision_history": [decision_dict(d) for d in history],
         "assessment_history": assessment_history,
         "version": current.revision if current else 0,

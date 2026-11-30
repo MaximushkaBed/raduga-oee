@@ -25,6 +25,8 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 EVENT_FIELDS = {
     "http.request": {"method", "route", "status", "duration_ms"},
     "db.integrity_conflict": {"error_type"},
+    "proposal.created": {"event_id", "proposal_id"},
+    "proposal.withdrawn": {"event_id", "proposal_id"},
     "stream.accepted": {"source_id", "accepted", "duplicate"},
     "stream.rejected": {"source_id", "size", "index", "error_code"},
     "import.previewed": {"batch_id", "source_id", "can_commit", "new_records"},

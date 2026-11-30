@@ -123,6 +123,21 @@ def propose(
     return result
 
 
+@router.post("/organizations/{org_slug}/events/{event_id}/proposals/{proposal_id}/withdraw", response_model=ProposalOut)
+def withdraw_proposal(
+    org_slug: str,
+    event_id: str,
+    proposal_id: str,
+    request: Request,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Отзыв автором с правом decisions.propose. Повтор возвращает исходное время отзыва."""
+    event = stop_events.get_event(db, ctx, event_id, permission="production.read")
+    ctx.require("decisions.propose", event.shift.machine.external_id)
+    return proposals.withdraw_proposal(db, event, proposal_id, lambda: refresh_org_context(request, db, org_slug))
+
+
 @router.put("/organizations/{org_slug}/events/{event_id}/decision", response_model=DecisionResult)
 def decide(
     event_id: str,

@@ -134,9 +134,9 @@ def open_subscription(
 async def resource_stream(
     request: Request, org_slug: str, subscription: tuple[StreamTarget, Snapshot] = Depends(open_subscription)
 ) -> AsyncIterator[ServerSentEvent]:
-    """Обновления выбранной смены, разбора остановки или прогона. При подключении выдаёт ссылку на снимок."""
+    """Обновления выбранной смены, разбора остановки, очереди предложений или прогона. При подключении выдаёт ссылку на снимок."""
     target, initial = subscription
-    data = {**target.model_dump(exclude_none=True), "href": initial.href}
+    data = {**target.model_dump(mode="json", exclude_none=True), "href": initial.href}
     revision = initial.revision
     # При переподключении снимок покрывает все пропущенные изменения, независимо от Last-Event-ID.
     yield ServerSentEvent(id=str(revision), event="snapshot", data=data)

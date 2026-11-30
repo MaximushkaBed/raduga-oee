@@ -26,11 +26,15 @@ export function ProposalList({
   decision,
   canReadRaw,
   onOpenRaw,
+  withdraw,
+  withdrawing,
 }: {
   proposals: Proposal[]
   evidence: Evidence[]
   decision: Decision | null
   canReadRaw: boolean
+  withdraw: (id: string) => void
+  withdrawing: string | null
   onOpenRaw: (recordId: string, schema: string) => void
 }) {
   if (proposals.length === 0) return <p className="muted">Сотрудники пока не предлагали причину этой остановки.</p>
@@ -55,6 +59,16 @@ export function ProposalList({
             <p className="proposal-category">
               Предлагает: <b>{proposalCategoryTitle(p.category)}</b>
             </p>
+            {p.can_withdraw && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={withdrawing !== null}
+                onClick={() => withdraw(p.id)}
+              >
+                {withdrawing === p.id ? 'Отзываем…' : 'Отозвать предложение'}
+              </button>
+            )}
             {p.comment && <p className="proposal-comment">«{p.comment}»</p>}
             {p.evidence.length === 0 ? (
               <p className="muted small">Без ссылок на свидетельства.</p>

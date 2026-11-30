@@ -97,6 +97,24 @@ const form = () => screen.getByRole('form', { name: 'Предложить при
 const decisionBlock = () => screen.getByRole('heading', { name: 'Решение мастера' }).closest('.decision') as HTMLElement
 
 describe('Предложения сотрудников: список', () => {
+  it('показывает роль и отзыв собственного предложения, сохраняет возможность повторить после ошибки', async () => {
+    const row = makeProposal({ author_roles: ['Оператор'], can_withdraw: true })
+    const { st, routes } = proposalServer({ proposals: [row] })
+    let attempts = 0
+    routes[`POST ${EVENT}/proposals/${row.id}/withdraw`] = () => {
+      if (++attempts === 1) return errorReply(503, 'unavailable', 'Повторите позже.')
+      st.proposals = [{ ...row, withdrawn_at: at('11:00:00'), can_withdraw: false }]
+      return reply(st.proposals[0])
+    }
+    await openCard(routes)
+    expect(block()).toHaveTextContent('Дмитрий Соколов · Оператор')
+    await userEvent.click(screen.getByRole('button', { name: 'Отозвать предложение' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Повторите позже.')
+    await userEvent.click(screen.getByRole('button', { name: 'Отозвать предложение' }))
+    expect(await screen.findByText('Отозвано автором')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Отозвать предложение' })).toBeNull()
+  })
+
   it('автор, время, категория, комментарий и свидетельство со снимком текста', async () => {
     const proposal = makeProposal({
       evidence: [

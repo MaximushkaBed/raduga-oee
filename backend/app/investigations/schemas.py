@@ -80,6 +80,9 @@ class ProposalOut(BaseModel):
     comment: str | None
     evidence: list[Annotated[ProposedMessage | ProposedNote, Field(discriminator="kind")]]
     author: str
+    author_roles: list[str] | None = Field(description="Роли на станке при подаче; null у прежних записей.")
+    withdrawn_at: str | None
+    can_withdraw: bool
     created_at: str
 
 
@@ -192,6 +195,7 @@ class EventRow(BaseModel):
     start: str
     end: str
     duration_seconds: float
+    active_proposal_count: int
     review_status: Literal["pending", "confirmed", "needs_clarification", "needs_review"]
     assessment: AssessmentOut | None
     decision: DecisionOut | None
