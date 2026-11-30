@@ -174,10 +174,55 @@ describe('ForecastPage: выпущенный прогноз и его прове
   })
 })
 
+const OUTLOOK = {
+  source: 'training-01',
+  machine: null,
+  machines: [
+    {
+      machine: 'TPA-01',
+      product: 'Корпус',
+      history: [
+        { shift: 'S01', shift_id: 'a', date: '2026-11-01', complete: true, good: 1368, target_good: 1500 },
+        { shift: 'S03', shift_id: 'b', date: '2026-11-02', complete: false, good: 900, target_good: 1500 },
+        { shift: 'S05', shift_id: 'c', date: '2026-11-03', complete: true, good: 1400, target_good: 1500 },
+      ],
+      next: { date: '2026-11-04', start: '', end: '', target_good: 1500, assumed: true },
+      forecast: {
+        predicted_good: 1420,
+        range_low: 1380,
+        range_high: 1460,
+        n_observations: 3,
+        fulfillment: 0.9467,
+        fulfillment_low: 0.92,
+        fulfillment_high: 0.9733,
+        slope_per_shift: 16,
+        inputs: ['S01', 'S05'],
+        excluded_incomplete: ['S03'],
+        model: 'baseline-trend-v1',
+      },
+      reason: null,
+    },
+  ],
+}
+
 describe('ForecastsPage: прогноз последнего прогона и прогнозы всех прогонов', () => {
   function renderList(body: MockReply, extra: Record<string, MockReply> = {}) {
-    return renderApp('/forecasts', { caps, routes: { [`GET ${ORG}/forecasts`]: body, ...extra } })
+    return renderApp('/forecasts', {
+      caps,
+      routes: { [`GET ${ORG}/forecasts`]: body, [`GET ${ORG}/outlook`]: reply(OUTLOOK), ...extra },
+    })
   }
+
+  it('вверху — прогноз станка по его фактическим сменам; план следующей смены подписан как допущение', async () => {
+    renderList(reply({ data: [] }))
+    const card = await screen.findByRole('article', { name: 'Прогноз TPA-01' })
+    expect(within(card).getByText('Ожидаем годных').nextElementSibling).toHaveTextContent('1 420')
+    expect(card).toHaveTextContent('диапазон 1 380–1 460 шт')
+    expect(card).toHaveTextContent('допущение: как у последней смены станка')
+    expect(card).toHaveTextContent('Неполные смены (S03) не учтены.')
+    // сценарии — отдельно и с пояснением, что это не прогноз станка
+    expect(screen.getByRole('heading', { name: 'Что если: сценарии' })).toBeInTheDocument()
+  })
 
   it('вверху — последний прогон: прогноз на следующую смену и счётчики проверки из summary API', async () => {
     const run = makeScenarioRun({ status: 'completed' })
@@ -241,9 +286,7 @@ describe('ForecastsPage: прогноз последнего прогона и �
 
   it('прогонов нет — пустое состояние ведёт в «Сценарии», кнопки нового сценария нет', async () => {
     renderList(reply({ data: [] }))
-    expect(
-      await screen.findByRole('heading', { name: 'Прогноз появится, когда сценарий отработает три смены' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Сценариев с прогнозом пока нет' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Перейти к сценариям' })).toHaveAttribute('href', '/scenarios')
     expect(screen.queryByRole('link', { name: /Новый сценарий/ })).not.toBeInTheDocument()
   })

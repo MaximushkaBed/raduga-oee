@@ -128,3 +128,93 @@
 .fc-latest .dark-panel {
   margin-top: 4px;
 }
+
+/* Прогноз работы станков (forecast/MachineOutlook.tsx): карточка на станок, мини-график «факт → прогноз» */
+.outlook-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 14px;
+  margin-top: 10px;
+}
+.outlook-card {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  padding: 14px 16px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.outlook-card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.outlook-card h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.outlook-card p {
+  margin: 0;
+}
+.outlook-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.outlook-figures > div {
+  display: grid;
+}
+.outlook-figures .kpi-value {
+  font-size: 30px;
+}
+.outlook-figures .warm .kpi-value {
+  color: var(--warning-text);
+}
+.outlook-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.outlook-line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.outlook-dot {
+  fill: var(--ink);
+}
+/* неполная смена — полая серая точка: выпуск известен лишь частично */
+.outlook-dot.incomplete {
+  fill: var(--surface);
+  stroke: var(--ink-faint);
+  stroke-width: 2;
+}
+.outlook-target {
+  stroke: var(--ok);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+.outlook-range {
+  stroke: var(--lime-strong);
+  stroke-width: 3;
+}
+.outlook-forecast {
+  fill: var(--lime);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.outlook-tick {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.outlook-tick.strong {
+  fill: var(--ink);
+  font-weight: 650;
+}
+@media (max-width: 760px) {
+  .outlook-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

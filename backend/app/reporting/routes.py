@@ -29,6 +29,7 @@ from app.reporting.dashboard import analytics_dashboard
 from app.reporting.explanations import answer_offline, no_history
 from app.reporting.machine_explanation import MachineSnapshot
 from app.reporting.machine_history import machine_history, visible_machine
+from app.reporting.machine_outlook import machine_outlook
 from app.reporting.report_docx import DOCX_MEDIA
 from app.reporting.schemas import (
     AnalyticsDashboard,
@@ -39,6 +40,7 @@ from app.reporting.schemas import (
     EpisodeList,
     MachineExplanation,
     MachineHistory,
+    OutlookReport,
     RecoveryPair,
     RecoveryReport,
     ScreenExplanation,
@@ -256,6 +258,20 @@ def explain_shift(shift_id: str, ctx: OrgContext = Depends(org_context), db: Ses
     ctx.require("ai.ask", shift.machine.external_id)
     snapshot = screen_explanations.shift_snapshot(db, ctx, shift)
     return answer_offline(db, "shift", snapshot.explain)
+
+
+@router.get("/organizations/{org_slug}/outlook", response_model=OutlookReport)
+def outlook(
+    source: str,
+    machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Прогноз следующей смены по фактическим сменам каждого станка. Право production.read; чужой станок — 404."""
+    if not ctx.can_any("production.read"):
+        raise forbidden("Нет доступа к производственным данным.")
+    src = source_queries.get_source(db, ctx, source)
+    return machine_outlook(db, ctx, src, machine)
 
 
 @router.post("/organizations/{org_slug}/analytics/report", response_model=AnalyticsReport)

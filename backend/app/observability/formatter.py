@@ -47,6 +47,7 @@ EVENT_FIELDS = {
     "shift.plan_options": {"shift_id", "outcome"},
     "analytics.machine_history": {"source_id", "shifts"},
     "analytics.dashboard": {"source_id", "shifts"},
+    "forecast.outlook": {"source_id", "machines"},
     "analytics.report_docx": {"source_id", "outcome"},
     # пояснение ИИ на экране: вид, исход и код ошибки, без текста модели и данных смены
     "ai.explanation": {"kind", "outcome", "error_code", "checks", "duration_ms"},

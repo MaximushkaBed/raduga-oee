@@ -556,3 +556,53 @@ class AnalyticsReport(BaseModel):
     model: str
     facts: dict = Field(description="Итоги, причины, часы, смены и станки — из GET analytics/dashboard.")
     narrative: dict = Field(description="Разделы текста: summary, totals, causes, timing, trend, machines, actions.")
+
+
+class OutlookShift(BaseModel):
+    shift: str
+    shift_id: str
+    date: str
+    complete: bool
+    good: int | None
+    target_good: int
+
+
+class OutlookPlan(BaseModel):
+    """Следующая смена — допущение (assumed=true): как последняя смена станка, через обычный интервал."""
+
+    date: str
+    start: str
+    end: str
+    target_good: int
+    assumed: bool
+
+
+class OutlookForecast(BaseModel):
+    predicted_good: int
+    range_low: int
+    range_high: int
+    n_observations: int
+    fulfillment: float | None
+    fulfillment_low: float | None
+    fulfillment_high: float | None
+    slope_per_shift: float = Field(description="Наклон тренда годных, шт за смену: знак — растёт или падает.")
+    inputs: list[str]
+    excluded_incomplete: list[str]
+    model: str
+
+
+class MachineOutlook(BaseModel):
+    machine: str
+    product: str
+    history: list[OutlookShift]
+    next: OutlookPlan | None
+    forecast: OutlookForecast | None
+    reason: str | None = Field(description="Почему прогноза нет (мало полных смен) — вместо нуля.")
+
+
+class OutlookReport(BaseModel):
+    """Прогноз следующей смены по фактическим сменам каждого станка источника."""
+
+    source: str
+    machine: str | None
+    machines: list[MachineOutlook]
