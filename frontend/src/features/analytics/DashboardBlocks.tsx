@@ -1,0 +1,331 @@
+/**
+ * Блоки дашборда «Аналитика»: ряд KPI, причины остановок (Pareto), когда стоим (тепловая карта по часам
+ * смены), тренд по сменам и карточки станков. Порядок на экране — «что не так → почему → когда → где»
+ * (правила дашбордов: Few, NN/g, IBCS). Числа — из `GET analytics/dashboard`, здесь только отрисовка.
+ * Количества показаны длиной и положением, цвет — статус: красный только там, где нужно действие.
+ */
+import type { CSSProperties } from 'react'
+import { Link } from 'react-router-dom'
+import { qs } from '../../shared/api'
+import { date, fulfillmentPercent, minutes, pct } from '../../shared/format'
+import { plural } from '../../shared/plural'
+import { findingText } from '../machine/history'
+import {
+  byMachine,
+  heatMax,
+  heatStrength,
+  ORIGIN_LABEL,
+  paretoHeadline,
+  shiftLabel,
+  type AnalyticsDashboard,
+  type DashboardCause,
+  type DashboardMachine,
+  type DashboardShift,
+  type DashboardTotals,
+} from './dashboard'
+
+const shiftUrl = (id: string, source: string) => `/shifts/${encodeURIComponent(id)}${qs({ source })}`
+
+/** Ряд KPI: всё ли в порядке за период. Неизвестное — «—» с пояснением, а не 0. */
+export function DashboardKpis({ totals: t }: { totals: DashboardTotals }) {
+  const excluded = t.shifts - t.complete_shifts
+  return (
+    <section className="kpis dash-kpis" aria-label="Итоги периода">
+      {/* totals.oee — OEE полных смен, взвешенный по плановому времени (app/shifts/analytics.py) */}
+      <div className="kpi">
+        <span className="kpi-label">OEE</span>
+        <b className="kpi-value">{pct(t.oee)}</b>
+        <span className="kpi-sub">
+          по {t.complete_shifts} {plural(t.complete_shifts, 'полной смене', 'полным сменам', 'полным сменам')}
+          {excluded > 0 && ` · ${excluded} без итога`}
+        </span>
+      </div>
+      {/* totals.fulfillment — сумма годных к сумме заданий полных смен (quality_summaries, shifts.target_good) */}
+      <div className={`kpi${t.fulfillment !== null && t.fulfillment < 1 ? ' kpi-warm' : ''}`}>
+        <span className="kpi-label">Выполнение задания</span>
+        <b className="kpi-value">{fulfillmentPercent(t.fulfillment)}</b>
+        <span className="kpi-sub">годные к заданию</span>
+      </div>
+      {/* totals.stop_seconds — STOP в плановое время всех смен; unreviewed — без решения и без предложения ИИ */}
+      <div className="kpi">
+        <span className="kpi-label">Простой</span>
+        <b className="kpi-value">{minutes(t.stop_seconds)}</b>
+        <span className="kpi-sub">
+          {t.unreviewed_stop_seconds > 0
+            ? `${minutes(t.unreviewed_stop_seconds)} без установленной причины`
+            : 'у всех остановок есть причина'}
+        </span>
+      </div>
+      {/* totals.reject_share — брак к выпуску полных смен (quality_summaries) */}
+      <div className="kpi">
+        <span className="kpi-label">Брак</span>
+        <b className="kpi-value">{pct(t.reject_share, 1)}</b>
+        <span className="kpi-sub">от выпуска</span>
+      </div>
+      {/* totals.no_signal_seconds — NO_SIGNAL: состояние неизвестно, в простой не входит */}
+      <div className="kpi">
+        <span className="kpi-label">Без связи</span>
+        <b className="kpi-value">{minutes(t.no_signal_seconds)}</b>
+        <span className="kpi-sub">{t.no_signal_seconds > 0 ? 'что было — неизвестно' : 'данные полные'}</span>
+      </div>
+    </section>
+  )
+}
+
+/** Причины остановок по убыванию минут: что чинить первым. Длина полосы — доля от самой большой причины. */
+export function CausePareto({ items, source }: { items: DashboardCause[]; source: string }) {
+  const max = items[0]?.seconds ?? 0
+  return (
+    <section className="panel" aria-labelledby="dash-causes">
+      <h2 id="dash-causes">{paretoHeadline(items)}</h2>
+      <p className="muted small">
+        Причины остановок в минутах простоя, а не в числе случаев: одна поломка на час важнее десяти коротких пауз.
+      </p>
+      {items.length === 0 ? (
+        <p className="muted">За период остановок не было.</p>
+      ) : (
+        <ul className="dash-pareto">
+          {items.map((c) => (
+            <li key={`${c.category}-${c.origin}`} className={`dash-cause origin-${c.origin}`}>
+              <span className="dash-cause-name">
+                <b>{c.title}</b>
+                <span className="muted small">{ORIGIN_LABEL[c.origin]}</span>
+              </span>
+              <span className="dash-bar" aria-hidden="true">
+                <i style={{ width: `${max ? (100 * c.seconds) / max : 0}%` }} />
+              </span>
+              <span className="dash-cause-value">
+                <b>{minutes(c.seconds)}</b>
+                <span className="muted small">
+                  {pct(c.share)} · {c.events} {plural(c.events, 'случай', 'случая', 'случаев')}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {/* неразобранный простой — повод к действию: ведём в очередь мастера */}
+      {items.some((c) => c.origin === 'unreviewed') && (
+        <Link className="btn dash-cta" to={`/events${qs({ source, status: 'pending' })}`}>
+          Разобрать остановки
+        </Link>
+      )}
+    </section>
+  )
+}
+
+/**
+ * Когда стоим: строка — смена, столбец — час от начала смены, насыщенность — минуты простоя.
+ * Шкала общая для всей карты. «Без связи» заштриховано: там неизвестно, а не «не стояли».
+ */
+export function StopHeatmap({ board, source }: { board: AnalyticsDashboard; source: string }) {
+  const max = heatMax(board.shifts)
+  const hours = Array.from({ length: board.hours }, (_, i) => i + 1)
+  return (
+    <section className="panel" aria-labelledby="dash-heat">
+      <h2 id="dash-heat">Когда случаются остановки</h2>
+      <p className="muted small">
+        Минуты простоя по часам от начала смены. Тёмная колонка — остановки повторяются в одно и то же время смены.
+      </p>
+      <div className="dash-heat-scroll">
+        <table className="dash-heat">
+          <caption className="sr-only">Минуты простоя по часам смены</caption>
+          <thead>
+            <tr>
+              <th scope="col">Смена</th>
+              {hours.map((h) => (
+                <th key={h} scope="col">
+                  {h} ч
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {byMachine(board.shifts).map((s) => (
+              <tr key={s.shift_id}>
+                <th scope="row">
+                  <Link to={shiftUrl(s.shift_id, source)}>{shiftLabel(s)}</Link>
+                  <span className="muted small"> · {date(s.date)}</span>
+                </th>
+                {hours.map((h) => {
+                  const stop = s.stop_by_hour[h - 1] ?? 0
+                  const gap = (s.no_signal_by_hour[h - 1] ?? 0) > 0
+                  const title = `${s.shift}, ${h}-й час: ${stop > 0 ? `простой ${minutes(stop)}` : 'без простоя'}${
+                    gap ? `, без связи ${minutes(s.no_signal_by_hour[h - 1])}` : ''
+                  }`
+                  return (
+                    <td
+                      key={h}
+                      className={`dash-heat-cell${gap ? ' no-signal' : ''}`}
+                      style={{ '--strength': heatStrength(stop, max) } as CSSProperties}
+                      title={title}
+                    >
+                      <span className="sr-only">{title}</span>
+                      {stop > 0 && <span aria-hidden="true">{Math.round(stop / 60)}</span>}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small dash-legend">
+        <i className="dash-swatch" /> минуты простоя (число в ячейке) · <i className="dash-swatch no-signal" /> без
+        связи — неизвестно
+      </p>
+    </section>
+  )
+}
+
+const W = 720
+const H = 200
+const PAD = { l: 44, r: 12, t: 12, b: 34 }
+
+/** Тренд OEE и выполнения по сменам: становится ли лучше. Смена без итога — разрыв, а не провал в ноль. */
+export function ShiftTrend({ shifts, source }: { shifts: DashboardShift[]; source: string }) {
+  const values = shifts.flatMap((s) => [s.oee, s.fulfillment]).filter((v): v is number => v !== null)
+  const top = Math.max(1.1, ...values)
+  const x = (i: number) => PAD.l + (shifts.length < 2 ? 0.5 : i / (shifts.length - 1)) * (W - PAD.l - PAD.r)
+  const y = (v: number) => PAD.t + (1 - v / top) * (H - PAD.t - PAD.b)
+  const line = (key: 'oee' | 'fulfillment') => {
+    let d = ''
+    let pen = false
+    shifts.forEach((s, i) => {
+      const v = s[key]
+      if (v === null) {
+        pen = false
+        return
+      }
+      d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)} `
+      pen = true
+    })
+    return d.trim()
+  }
+  const ticks = [0, 0.25, 0.5, 0.75, 1]
+  return (
+    <section className="panel" aria-labelledby="dash-trend">
+      <h2 id="dash-trend">Как менялись смены</h2>
+      <p className="muted small">
+        OEE и выполнение задания по сменам по порядку. Пунктир — задание выполнено на 100%. Смена без итога — разрыв
+        линии.
+      </p>
+      <svg className="dash-trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="OEE и выполнение по сменам">
+        {ticks.map((t) => (
+          <g key={t}>
+            <line className="dash-grid" x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} />
+            <text className="dash-tick" x={PAD.l - 6} y={y(t) + 4} textAnchor="end">
+              {pct(t)}
+            </text>
+          </g>
+        ))}
+        <line className="dash-target" x1={PAD.l} x2={W - PAD.r} y1={y(1)} y2={y(1)} />
+        <path className="dash-line fulfillment" d={line('fulfillment')} />
+        <path className="dash-line oee" d={line('oee')} />
+        {shifts.map((s, i) => (
+          <g key={s.shift_id}>
+            <title>{`${shiftLabel(s)}: OEE ${pct(s.oee)}, выполнение ${fulfillmentPercent(s.fulfillment)}`}</title>
+            {s.fulfillment !== null && (
+              <circle
+                className={`dash-dot fulfillment${s.fulfillment < 1 ? ' below' : ''}`}
+                cx={x(i)}
+                cy={y(s.fulfillment)}
+                r={4}
+              />
+            )}
+            {s.oee !== null && <circle className="dash-dot oee" cx={x(i)} cy={y(s.oee)} r={4} />}
+            {s.oee === null && (
+              <text className="dash-tick" x={x(i)} y={H - PAD.b - 4} textAnchor="middle">
+                нет итога
+              </text>
+            )}
+            <a href={shiftUrl(s.shift_id, source)}>
+              <text className="dash-xlabel" x={x(i)} y={H - 14} textAnchor="middle">
+                {s.shift}
+              </text>
+            </a>
+          </g>
+        ))}
+      </svg>
+      <p className="muted small dash-legend">
+        <i className="dash-key oee" /> OEE · <i className="dash-key fulfillment" /> выполнение задания
+      </p>
+    </section>
+  )
+}
+
+/** Карточка станка: его итоги, главные причины и повторяющееся время остановок — у одного станка своё. */
+function MachineCard({ card: c, source }: { card: DashboardMachine; source: string }) {
+  const max = c.top_causes[0]?.seconds ?? 0
+  return (
+    <article className="dash-machine" aria-label={`Станок ${c.machine}`}>
+      <header>
+        <h3>{c.machine}</h3>
+        <Link className="link small" to={`/machines/${encodeURIComponent(c.machine)}${qs({ source })}`}>
+          История станка
+        </Link>
+      </header>
+      <dl className="dash-machine-kpis">
+        <div>
+          <dt>OEE</dt>
+          <dd>{pct(c.oee)}</dd>
+        </div>
+        <div>
+          <dt>Выполнение</dt>
+          <dd className={c.fulfillment !== null && c.fulfillment < 1 ? 'warm' : undefined}>
+            {fulfillmentPercent(c.fulfillment)}
+          </dd>
+        </div>
+        <div>
+          <dt>Простой</dt>
+          <dd>{minutes(c.stop_seconds)}</dd>
+        </div>
+      </dl>
+      <h4>Главные причины</h4>
+      {c.top_causes.length === 0 ? (
+        <p className="muted small">Остановок не было.</p>
+      ) : (
+        <ul className="dash-mini-causes">
+          {c.top_causes.map((cause) => (
+            <li key={`${cause.category}-${cause.origin}`} className={`origin-${cause.origin}`}>
+              <span>
+                {cause.title}
+                {cause.origin === 'ai' && <span className="muted small"> · ИИ</span>}
+              </span>
+              <span className="dash-bar" aria-hidden="true">
+                <i style={{ width: `${max ? (100 * cause.seconds) / max : 0}%` }} />
+              </span>
+              <b>{minutes(cause.seconds)}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h4>Повторяется по времени</h4>
+      {c.findings.length === 0 ? (
+        <p className="muted small">Закономерности по часам смены нет.</p>
+      ) : (
+        <ul className="dash-findings">
+          {c.findings.map((f) => (
+            <li key={f.state} className={`finding-${f.state}`}>
+              {findingText(f)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
+  )
+}
+
+export function MachineCards({ cards, source }: { cards: DashboardMachine[]; source: string }) {
+  return (
+    <section className="panel" aria-labelledby="dash-machines">
+      <h2 id="dash-machines">Станки</h2>
+      <p className="muted small">У каждого станка свои проблемы: систематическое у одного теряется в общих итогах.</p>
+      <div className="dash-machines">
+        {cards.map((c) => (
+          <MachineCard key={c.machine} card={c} source={source} />
+        ))}
+      </div>
+    </section>
+  )
+}

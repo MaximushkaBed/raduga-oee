@@ -1,6 +1,8 @@
 /**
- * Раздел «Аналитика» — `/analytics?source=…[&machine=…]`: матрица корреляций показателей по сменам.
- * Данные: `GET analytics/correlations` (docs/architecture/README.md, «Матрица корреляций»).
+ * Раздел «Аналитика» — `/analytics?source=…[&machine=…]`: дашборд периода и связи показателей по сменам.
+ * Сверху дашборд (`GET analytics/dashboard`, блоки — analytics/DashboardBlocks.tsx): итоги, причины остановок,
+ * когда стоим, тренд и карточки станков — порядок «что не так → почему → когда → где». Ниже, для
+ * углублённого разбора, — связи показателей (`GET analytics/correlations`): выборка смен, сильные связи, матрица.
  *
  * Правила: в расчёт входят только полные смены — сколько исключено и почему, сказано над картой;
  * коэффициент по малому числу смен сервер не выдаёт; пары, связанные формулой, помечены, чтобы
@@ -16,6 +18,8 @@ import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { PageState } from './common'
 import { CorrelationLegend, CorrelationMatrix } from './analytics/CorrelationMatrix'
+import { CausePareto, DashboardKpis, MachineCards, ShiftTrend, StopHeatmap } from './analytics/DashboardBlocks'
+import type { AnalyticsDashboard } from './analytics/dashboard'
 import { ShiftSample } from './analytics/ShiftSample'
 import { formatR, strongPairs, STRONG, type CorrelationReport } from './analytics/correlations'
 
@@ -29,6 +33,10 @@ export function AnalyticsPage() {
       api.get<CorrelationReport>(
         orgUrl(org!, `/analytics/correlations${qs({ source, machine, include_shifts: 'true' })}`),
       ),
+    [org, source, machine],
+  )
+  const board = useAsync(
+    () => api.get<AnalyticsDashboard>(orgUrl(org!, `/analytics/dashboard${qs({ source, machine })}`)),
     [org, source, machine],
   )
   const sourceTitle = caps?.sources.find((s) => s.slug === source)?.title ?? source
@@ -46,14 +54,14 @@ export function AnalyticsPage() {
       <div className="page-head">
         <div>
           <h1>Аналитика</h1>
-          <div className="subtitle">Выполнение плана, простой и связь показателей по сменам</div>
+          <div className="subtitle">Что не так за период, почему, когда и на каком станке</div>
         </div>
         <div className="pickers">
           <label className="select">
             <span className="sr-only">Станок</span>
             <select value={machine ?? ''} onChange={(e) => pickMachine(e.target.value)}>
               <option value="">Все станки</option>
-              {(r?.machines ?? []).map((m) => (
+              {(r?.machines ?? board.data?.machines ?? []).map((m) => (
                 <option key={m} value={m}>
                   {m}
                 </option>
@@ -86,6 +94,26 @@ export function AnalyticsPage() {
           )}
         </div>
       </div>
+      {/* ответ показываем только для текущего выбора: при смене станка старые числа не остаются на экране */}
+      {!board.loading && !board.error && board.data?.source === source && board.data.machine === machine ? (
+        <>
+          <DashboardKpis totals={board.data.totals} />
+          <div className="dash-row">
+            <CausePareto items={board.data.pareto.items} source={source} />
+            <ShiftTrend shifts={board.data.shifts} source={source} />
+          </div>
+          <StopHeatmap board={board.data} source={source} />
+          <MachineCards cards={board.data.machine_cards} source={source} />
+        </>
+      ) : (
+        <PageState error={board.error} onRetry={() => void board.reload()} />
+      )}
+      <div className="dash-section">
+        <h2>Связи показателей</h2>
+        <p className="muted">
+          Для углублённого разбора: какие показатели смен меняются вместе. Нажмите ячейку матрицы, чтобы увидеть смены.
+        </p>
+      </div>
       {!report.loading && !report.error && r && r.source === source && r.machine === machine ? (
         <Report key={JSON.stringify([source, machine])} report={r} />
       ) : (
@@ -106,41 +134,24 @@ function Report({ report }: { report: CorrelationReport }) {
   const excluded = report.shifts_excluded
   const reasons = Object.entries(report.excluded_reasons)
   const strong = strongPairs(report)
-  const machines = report.machine ? 1 : report.machines.length
   return (
     <>
-      {/* основа расчёта — тем же рядом карточек, что на обзоре смены: сколько смен вошло, сколько связей, станков */}
-      <section className="kpis kpis-3 corr-kpis">
-        {/* shifts_used / shifts_excluded / excluded_reasons — сервер (app/reporting/correlations.py):
-            в расчёт идут только полные смены, у неполных показатели неизвестны */}
-        <div className={`kpi${excluded > 0 ? ' kpi-warm' : ''}`}>
-          <span className="kpi-label">Смен в расчёте</span>
-          <b className="kpi-value">
-            {used} из {used + excluded}
-          </b>
-          <span className="kpi-sub">
-            {excluded > 0
-              ? `Не вошли ${excluded} ${plural(excluded, 'смена', 'смены', 'смен')}: их показатели неизвестны (${reasons
-                  .map(([code, n]) => `${incompleteTitle(code)} — ${n}`)
-                  .join(', ')})`
-              : 'все смены полные'}
-          </span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Сильных связей</span>
-          <b className="kpi-value">{used >= report.min_shifts ? strong.length : '—'}</b>
-          <span className="kpi-sub">|r| от {formatR(STRONG)}, без пар, связанных формулой</span>
-        </div>
-        <div className="kpi">
-          <span className="kpi-label">Станков</span>
-          <b className="kpi-value">{machines}</b>
-          <span className="kpi-sub">{report.machine ?? 'все станки источника'}</span>
-        </div>
-      </section>
+      {/* основа расчёта связей — строкой, а не вторым рядом KPI: на странице один ряд итогов (дашборд выше).
+          shifts_used / shifts_excluded / excluded_reasons — сервер (app/reporting/correlations.py) */}
+      <p className="corr-basis">
+        <b>
+          Смен в расчёте: {used} из {used + excluded}.
+        </b>{' '}
+        {excluded > 0
+          ? `Не вошли ${excluded} ${plural(excluded, 'смена', 'смены', 'смен')}: их показатели неизвестны (${reasons
+              .map(([code, n]) => `${incompleteTitle(code)} — ${n}`)
+              .join(', ')}).`
+          : 'Все смены полные.'}
+      </p>
       {report.shifts && (
         <section className="panel" aria-labelledby="sample-heading">
           <h2 id="sample-heading" ref={heading} tabIndex={-1}>
-            {pair ? 'Смены для выбранной пары' : 'Выполнение плана по сменам'}
+            {pair ? 'Смены для выбранной пары' : 'Смены в расчёте связей'}
           </h2>
           <ShiftSample
             key={pair?.join('-') ?? 'plan'}

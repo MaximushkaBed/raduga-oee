@@ -143,3 +143,293 @@
   outline: 2px solid var(--ink);
   outline-offset: -3px;
 }
+
+/*
+ * Дашборд вкладки «Аналитика» (analytics/DashboardBlocks.tsx). Количества — длиной полос и положением точек,
+ * цвет — статус: красный — простой и «не выполнено» (нужно действие), жёлтый — выделение, серый — неизвестно.
+ */
+.dash-kpis {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+.dash-kpis .kpi-warm .kpi-value {
+  color: var(--warning-text);
+}
+.dash-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.dash-row > .panel {
+  min-width: 0;
+}
+.dash-section {
+  margin: 28px 0 8px;
+  padding-top: 18px;
+  border-top: 2px solid var(--divider);
+}
+.dash-section h2 {
+  margin: 0 0 4px;
+}
+
+/* причины остановок: имя и происхождение, полоса, минуты */
+.dash-pareto {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.dash-cause {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.9fr) minmax(0, 1.4fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.dash-cause-name,
+.dash-cause-value {
+  display: grid;
+}
+.dash-cause-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dash-bar {
+  display: block;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.dash-bar i {
+  display: block;
+  height: 100%;
+  background: var(--stopped);
+}
+/* предложение ИИ — штриховкой: гипотеза, а не решение мастера; не разобрано — серым, это неизвестно */
+.origin-ai .dash-bar i {
+  background: repeating-linear-gradient(-45deg, var(--stopped) 0 5px, var(--scrap) 5px 9px);
+}
+.origin-unreviewed .dash-bar i {
+  background: var(--ink-faint);
+}
+
+/* тепловая карта: строка — смена, столбец — час смены */
+.dash-heat-scroll {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+.dash-heat {
+  border-collapse: separate;
+  border-spacing: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.dash-heat th {
+  font-weight: 550;
+  font-size: 13px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  text-align: left;
+  padding-right: 8px;
+}
+.dash-heat thead th {
+  text-align: center;
+  padding: 0 0 4px;
+}
+.dash-heat-cell {
+  --strength: 0;
+  width: 56px;
+  min-width: 40px;
+  height: 30px;
+  border-radius: 4px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 650;
+  background: color-mix(in srgb, var(--stopped) calc(var(--strength) * 80%), var(--surface-muted));
+  color: var(--ink);
+}
+.dash-heat-cell.no-signal {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 4px, var(--ink-faint) 4px 5px);
+}
+.dash-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.dash-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--stopped) 60%, var(--surface-muted));
+}
+.dash-swatch.no-signal {
+  background: repeating-linear-gradient(-45deg, var(--surface-muted) 0 4px, var(--ink-faint) 4px 5px);
+}
+
+/* тренд по сменам */
+.dash-trend {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin-top: 6px;
+}
+.dash-grid {
+  stroke: var(--divider);
+}
+.dash-target {
+  stroke: var(--ok);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+.dash-tick,
+.dash-xlabel {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.dash-xlabel {
+  fill: var(--cobalt);
+}
+.dash-line {
+  fill: none;
+  stroke-width: 2.5;
+}
+.dash-line.oee {
+  stroke: var(--ink);
+}
+.dash-line.fulfillment {
+  stroke: var(--lime-strong);
+}
+.dash-dot.oee {
+  fill: var(--ink);
+}
+.dash-dot.fulfillment {
+  fill: var(--lime-strong);
+}
+/* точка ниже задания — красной обводкой: требует внимания */
+.dash-dot.fulfillment.below {
+  stroke: var(--stopped);
+  stroke-width: 2;
+}
+.dash-key {
+  display: inline-block;
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+}
+.dash-key.oee {
+  background: var(--ink);
+}
+.dash-key.fulfillment {
+  background: var(--lime-strong);
+}
+
+/* карточки станков — одинаковая сетка на 2, 5 и N станков (small multiples) */
+.dash-machines {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  margin-top: 10px;
+}
+.dash-machine {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  padding: 14px 16px;
+  background: var(--surface);
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+.dash-machine header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.dash-machine h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.dash-machine h4 {
+  margin: 8px 0 2px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.dash-machine-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 4px 0 0;
+}
+.dash-machine-kpis dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.dash-machine-kpis dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+.dash-machine-kpis dd.warm {
+  color: var(--warning-text);
+}
+.dash-mini-causes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.dash-mini-causes li {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+}
+.dash-mini-causes .dash-bar {
+  height: 8px;
+}
+.dash-findings {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+
+@media (max-width: 1100px) {
+  .dash-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 14px;
+  }
+  .dash-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  /* выбор источника с длинным названием не вылезает за край экрана */
+  .page-head .pickers .select,
+  .page-head .pickers select {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .dash-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dash-kpis .kpi {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .dash-cause {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .dash-cause .dash-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+.dash-cta {
+  margin-top: 14px;
+  justify-self: start;
+}
