@@ -22,9 +22,6 @@ import { HowTo } from './events/HowTo'
 import { DEFAULT_FILTER } from './events/labels'
 import { queueScope, scopeParams } from './events/scope'
 
-/** Запасной опрос события, пока идёт анализ ИИ: мастер ждёт ответа на экране, поэтому интервал короткий. */
-const ASSESSMENT_POLL_MS = 1500
-
 /** «Назад»: из очереди дня — в сводку этого дня, из очереди смены — в обзор смены. */
 function backUrl(day: string | null, shiftId: string | null, source: string): string {
   if (day) return `/overview${qs({ source, date: day })}`
@@ -120,9 +117,7 @@ export function EventsPage() {
     [org, shiftId],
   )
 
-  // Пока анализ выполняется — ждём уведомление `assessment.finished` по SSE (без потока — опрос, ADR-0014).
   const running = detail.data?.assessment?.status === 'running'
-  useLiveUpdates(org, { event_id: eventId! }, running, ASSESSMENT_POLL_MS, () => detail.reload(true))
   // Когда анализ закончился, обновляем очередь и шапку: в них тоже видна предложенная категория.
   // В зависимостях — reload-функции: они меняются только с областью запроса, а объекты useAsync — каждый рендер.
   const wasRunning = useRef(false)
@@ -227,6 +222,7 @@ export function EventsPage() {
               org={org!}
               source={source}
               onChanged={refreshAll}
+              refreshAssessment={() => detail.reload(true)}
               queue={queue.data?.data ?? []}
               onNext={(id) => navigate(`/events/${id}${qs({ source, ...scopeQs, status: 'pending' })}`)}
             />

@@ -58,6 +58,8 @@ function decisionServer(initial: Partial<EventDetail> = {}) {
     version: 3,
     history: [] as Decision[],
     put: [] as RecordedRequest[],
+    countedSeconds: 1800,
+    invariants: { stop_seconds: 3000, oee: 0.76 as number | null },
     /** ответы на очередные PUT; когда кончатся — успешное сохранение */
     failures: [] as MockReply[],
   }
@@ -82,6 +84,7 @@ function decisionServer(initial: Partial<EventDetail> = {}) {
       if (failure) return failure
       const body = req.body as { category: string; comment: string | null }
       const titles: Record<string, string> = { failure: 'Поломка', changeover: 'Переналадка', other: 'Иное' }
+      const from = st.history.at(-1)?.category ?? 'pending'
       st.history = [
         ...st.history,
         makeDecision({
@@ -93,7 +96,12 @@ function decisionServer(initial: Partial<EventDetail> = {}) {
         }),
       ]
       st.version++
-      return reply(detail())
+      return reply({
+        decision: st.history.at(-1),
+        applied_revision: st.history.length,
+        allocation: { from_category: from, to_category: body.category, seconds: st.countedSeconds },
+        invariants: st.invariants,
+      })
     },
   }
   return { st, routes }
@@ -446,12 +454,35 @@ describe('EventsPage: решение мастера', () => {
     await user.click(within(block).getByRole('button', { name: 'Сохранить решение' }))
 
     await screen.findByText('Решение сохранено')
+    const receipt = within(block).getByRole('region', { name: 'Результат сохранения' })
+    expect(receipt).toHaveFocus()
+    expect(receipt).toHaveTextContent('На проверке → Переналадка')
+    expect(receipt).toHaveTextContent('ИИ предлагал «Поломка». Мастер выбрал «Переналадка».')
+    expect(receipt).toHaveTextContent('30 мин')
+    expect(receipt).toHaveTextContent('Общий простой50 мин')
+    expect(receipt).toHaveTextContent('OEE76%')
     expect(server.st.put[0].body).toEqual({
       category: 'changeover',
       comment: 'Меняли форму по плану',
       expected_version: 3,
     })
     await waitFor(() => expect(decisionBlock()).toHaveTextContent('— «Меняли форму по плану»'))
+  })
+
+  it('при повторном выборе категории показывает учтённые минуты без перерыва и неизвестный OEE', async () => {
+    const user = userEvent.setup()
+    const server = decisionServer()
+    server.st.countedSeconds = 1200
+    server.st.invariants = { stop_seconds: 2400, oee: null }
+    await openEvents(server.routes)
+    const block = within(decisionBlock())
+    await user.click(block.getByRole('button', { name: 'Подтвердить' }))
+    await user.click(await block.findByRole('button', { name: 'Изменить решение' }))
+    await user.click(block.getByRole('button', { name: 'Сохранить решение' }))
+    const receipt = await block.findByRole('region', { name: 'Результат сохранения' })
+    expect(receipt).toHaveTextContent('20 мин · Остаются в категории «Поломка»')
+    expect(receipt).toHaveTextContent('Общий простой40 мин')
+    expect(receipt).toHaveTextContent('OEE— · нет расчёта')
   })
 
   it('без предложения ИИ ничего не выбрано и «Сохранить решение» недоступно до выбора', async () => {

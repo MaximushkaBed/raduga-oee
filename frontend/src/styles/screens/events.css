@@ -237,6 +237,29 @@
 .decision-current {
   font-size: 17px;
 }
+.decision-receipt {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.decision-receipt p {
+  margin: 6px 0;
+}
+.decision-receipt dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 10px 0 0;
+}
+.decision-receipt dt {
+  font-size: 13px;
+}
+.decision-receipt dd {
+  margin: 0;
+  font-weight: 700;
+}
 .history {
   margin-top: 18px;
 }

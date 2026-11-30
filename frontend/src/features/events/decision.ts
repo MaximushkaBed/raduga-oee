@@ -7,6 +7,14 @@
 import { ApiError, errorText } from '../../shared/api'
 import type { Assessment, Decision, EventRow } from '../../shared/types'
 
+/** Результат PUT. Распределение относится к принятой версии, общие показатели — к смене при ответе. */
+export interface DecisionResult {
+  decision: Decision
+  applied_revision: number
+  allocation: { from_category: string; to_category: string; seconds: number }
+  invariants: { stop_seconds: number; oee: number | null }
+}
+
 /** Тело запроса решения мастера. */
 export interface DecisionRequest {
   category: string

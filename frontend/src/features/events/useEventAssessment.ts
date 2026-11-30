@@ -1,0 +1,42 @@
+/** Показ сохранённого разбора остановки и ожидание результата запущенного задания в той же карточке. */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, errorText, orgUrl } from '../../shared/api'
+import type { EventDetail } from '../../shared/types'
+import { useLiveUpdates } from '../../shared/useLiveUpdates'
+
+export function useEventAssessment(
+  org: string,
+  event: EventDetail,
+  explainOnOpen: boolean,
+  onChanged: () => Promise<void>,
+  refreshAssessment: () => unknown,
+) {
+  const [asking, setAsking] = useState(false)
+  const [askError, setAskError] = useState<string | null>(null)
+  const attempted = useRef(false)
+  const url = orgUrl(org, `/events/${event.id}/assessments`)
+  useLiveUpdates(org, { event_id: event.id }, event.assessment?.status === 'running', 1500, refreshAssessment)
+
+  const ask = useCallback(
+    async (onlyMissing = false) => {
+      setAsking(true)
+      setAskError(null)
+      try {
+        await api.post(onlyMissing ? url + '?if_missing=true' : url)
+        await onChanged()
+      } catch (err) {
+        setAskError(errorText(err, 'Не удалось запустить анализ.'))
+      } finally {
+        setAsking(false)
+      }
+    },
+    [url, onChanged],
+  )
+
+  useEffect(() => {
+    if (!explainOnOpen || !event.permissions.ask_ai || event.assessment || attempted.current) return
+    attempted.current = true
+    void ask(true)
+  }, [explainOnOpen, event.permissions.ask_ai, event.assessment, ask])
+  return { asking, askError, onAsk: () => void ask() }
+}

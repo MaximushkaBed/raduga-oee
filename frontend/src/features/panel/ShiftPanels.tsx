@@ -37,16 +37,19 @@ export function EventPanel({
   onChanged: () => void
 }) {
   const ev = useAsync(() => api.get<EventDetail>(orgUrl(org, `/events/${eventId}`)), [org, eventId])
-  const e = ev.data
+  const e = ev.data?.id === eventId ? ev.data : null
   return (
     <SidePanel title="Разбор остановки" fullUrl={eventUrl(eventId, source, shiftId)} onClose={onClose}>
       {e ? (
         <EventDetailView
+          key={e.id}
           event={e}
           org={org}
           source={source}
           queue={[]}
           onNext={() => undefined}
+          explainOnOpen
+          refreshAssessment={() => ev.reload(true)}
           onChanged={async () => {
             await ev.reload(true)
             onChanged()

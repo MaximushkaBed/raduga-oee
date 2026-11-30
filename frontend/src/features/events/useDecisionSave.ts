@@ -6,6 +6,7 @@ import {
   decisionHeaders,
   decisionSignature,
   type DecisionFailure,
+  type DecisionResult,
 } from './decision'
 
 /**
@@ -24,16 +25,16 @@ export function useDecisionSave(url: string, version: number, onSaved: () => Pro
    * Сохраняет выбор. `onDone` вызывается сразу после ответа сервера, до перезагрузки события,
    * очереди и шапки: форма закрывается, не дожидаясь трёх запросов.
    */
-  async function save(choice: string, comment: string, onDone: () => void) {
+  async function save(choice: string, comment: string, onDone: (result: DecisionResult) => void) {
     setSaving(true)
     setError(null)
     const body = buildDecisionRequest(choice, comment, version)
     const signature = decisionSignature(body)
     if (idem.current?.signature !== signature) idem.current = { key: crypto.randomUUID(), signature }
     try {
-      await api.put(url, body, decisionHeaders(idem.current.key))
+      const result = await api.put<DecisionResult>(url, body, decisionHeaders(idem.current.key))
       idem.current = null
-      onDone()
+      onDone(result)
       await onSaved()
     } catch (err) {
       const failure = decisionFailure(err)

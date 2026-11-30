@@ -8,9 +8,10 @@ import { Link } from 'react-router-dom'
 import { orgUrl, qs } from '../../shared/api'
 import { dateTime } from '../../shared/format'
 import type { Decision, EventDetail, EventRow } from '../../shared/types'
-import { choiceDiffers, nextPendingEvent } from './decision'
+import { choiceDiffers, nextPendingEvent, type DecisionResult } from './decision'
 import { DecisionForm } from './DecisionForm'
 import { DecisionHistory } from './DecisionHistory'
+import { DecisionReceipt } from './DecisionReceipt'
 import { useDecisionSave } from './useDecisionSave'
 
 /**
@@ -40,11 +41,12 @@ export function DecisionBlock({
   onNext: (id: string) => void
   suggested: string | null
 }) {
-  const current = event.decision
+  const [saved, setSaved] = useState<DecisionResult | null>(null)
+  // PUT уже подтвердил эту версию, пока фоновое перечитывание карточки ещё идёт.
+  const current = saved && saved.decision.revision > (event.decision?.revision ?? 0) ? saved.decision : event.decision
   const [editing, setEditing] = useState(!current)
   const [choice, setChoice] = useState<string | null>(current?.category ?? suggested)
   const [comment, setComment] = useState('')
-  const [justSaved, setJustSaved] = useState(false)
   const { saving, error, save } = useDecisionSave(orgUrl(org, `/events/${event.id}/decision`), event.version, onSaved)
 
   // предложение ИИ может прийти позже монтирования (анализ закончился) — тогда предвыбираем его
@@ -59,8 +61,8 @@ export function DecisionBlock({
 
   function submit() {
     if (!choice) return
-    void save(choice, comment, () => {
-      setJustSaved(true)
+    void save(choice, comment, (result) => {
+      setSaved(result)
       setEditing(false)
       setComment('')
     })
@@ -71,10 +73,16 @@ export function DecisionBlock({
       <h3>Решение мастера</h3>
       {current && !editing ? (
         <>
-          {justSaved && (
-            <div className="alert alert-ok" role="status">
-              Решение сохранено
-            </div>
+          {saved && (
+            <DecisionReceipt
+              result={saved}
+              currentRevision={current.revision}
+              assessment={event.assessment_history.find(
+                (item) =>
+                  item.id === saved.decision.based_on_assessment_id &&
+                  saved.applied_revision === saved.decision.revision,
+              )}
+            />
           )}
           <p className="decision-current">
             <b>{current.category_title}</b> · {current.author}, {dateTime(current.created_at)} · версия{' '}
@@ -87,7 +95,16 @@ export function DecisionBlock({
                 Следующая на проверке
               </button>
             )}
-            <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setChoice(current.category)
+                setSaved(null)
+                setEditing(true)
+              }}
+              disabled={saving}
+            >
               Изменить решение
             </button>
             <Link className="btn btn-ghost" to={`/shifts/${event.shift_id}${qs({ source })}`}>

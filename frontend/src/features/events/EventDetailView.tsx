@@ -2,8 +2,6 @@
  * Разбор одной остановки на экране 03: шапка со статусом, лента состояний вокруг остановки,
  * доказательства с исходными записями, анализ ИИ, предложения сотрудников и решение мастера.
  */
-import { useState } from 'react'
-import { api, errorText, orgUrl } from '../../shared/api'
 import { minutes, range } from '../../shared/format'
 import type { EventDetail, EventRow } from '../../shared/types'
 import { StateBar } from '../charts'
@@ -15,6 +13,7 @@ import { ProposalsBlock } from './ProposalsBlock'
 import { reviewTitle, reviewTone } from './labels'
 import { RawRecordDialog } from './RawRecordDialog'
 import { stopWindow } from './timeWindow'
+import { useEventAssessment } from './useEventAssessment'
 import { useRawRecord } from './useRawRecord'
 
 /**
@@ -26,6 +25,8 @@ export function EventDetailView({
   org,
   source,
   onChanged,
+  refreshAssessment = onChanged,
+  explainOnOpen = false,
   queue,
   onNext,
 }: {
@@ -33,27 +34,14 @@ export function EventDetailView({
   org: string
   source: string
   onChanged: () => Promise<void>
+  refreshAssessment?: () => unknown
+  explainOnOpen?: boolean
   queue: EventRow[]
   onNext: (id: string) => void
 }) {
   const { raw, open: openRaw, close: closeRaw } = useRawRecord(org, source, event.shift)
-  const [askError, setAskError] = useState<string | null>(null)
-  const [asking, setAsking] = useState(false)
+  const assessment = useEventAssessment(org, event, explainOnOpen, onChanged, refreshAssessment)
   const win = stopWindow(event.start, event.end)
-
-  /** Запускает анализ ИИ; дальше ход анализа подхватывает `EventsPage` (SSE или запасной опрос). */
-  async function ask() {
-    setAsking(true)
-    setAskError(null)
-    try {
-      await api.post(orgUrl(org, `/events/${event.id}/assessments`))
-      await onChanged()
-    } catch (err) {
-      setAskError(errorText(err, 'Не удалось запустить анализ.'))
-    } finally {
-      setAsking(false)
-    }
-  }
 
   return (
     <>
@@ -71,7 +59,7 @@ export function EventDetailView({
       <EvidenceList evidence={event.evidence} canReadRaw={event.permissions.raw_read} onOpenRaw={openRaw} />
       {raw && <RawRecordDialog raw={raw} onClose={closeRaw} />}
 
-      <AiBlock event={event} asking={asking} askError={askError} onAsk={ask} />
+      <AiBlock event={event} {...assessment} />
 
       {/* Предложения — перед решением: мастер читает мнения сотрудников, а затем решает сам. */}
       <ProposalsBlock event={event} org={org} onChanged={onChanged} onOpenRaw={openRaw} />

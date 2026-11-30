@@ -18,6 +18,36 @@ async function firstEventUrl(api: Api, shift: string) {
 }
 
 test.describe('Экран 03: решение мастера', () => {
+  test('из интервала 09:40 мастер видит перенос 30 минут и контрольные итоги прямо в панели (A04)', async ({
+    page,
+    loginAs,
+  }) => {
+    // У мастера B отдельная S01: исправление не затрагивает учебную смену других сценариев.
+    const api = await loginAs('bob')
+    const shift = await api.shiftId('S01')
+    await page.goto(`/shifts/${shift}?source=${SOURCE}`)
+    const bar = page.getByRole('group', { name: 'Ход смены по состояниям' })
+    await bar.getByRole('link', { name: /09:40–10:10/ }).click()
+    const panel = page.getByRole('dialog', { name: 'Разбор остановки' })
+    await expect(panel.getByText('S01-A0', { exact: true })).toBeVisible()
+    await expect(panel.getByText('S01-N0', { exact: true })).toBeVisible()
+    await expect(panel.getByText('Не удалось выполнить анализ')).toBeVisible({ timeout: 20_000 })
+
+    const result = panel.getByRole('region', { name: 'Результат сохранения' })
+    await panel.getByRole('radio', { name: 'Поломка' }).check()
+    await panel.getByRole('button', { name: 'Сохранить решение' }).click()
+    await expect(result).toContainText('На проверке → Поломка')
+    await panel.getByRole('button', { name: 'Изменить решение' }).click()
+    await panel.getByRole('radio', { name: 'Иное' }).check()
+    await panel.getByRole('button', { name: 'Сохранить решение' }).click()
+    await expect(result).toContainText('30 мин · Поломка → Иное')
+    await expect(result).toBeFocused()
+    await expect(result).toBeInViewport()
+    await expect(result).toContainText('Общий простой50 мин')
+    await expect(result).toContainText('OEE76%')
+    await expect(page).toHaveURL(new RegExp(`/shifts/${shift}\\?`))
+  })
+
   test('решение сохраняется с автором и комментарием и видно после перезагрузки (A05)', async ({ page, loginAs }) => {
     const api = await loginAs('sergey')
     await page.goto(await firstEventUrl(api, 'S03'))
