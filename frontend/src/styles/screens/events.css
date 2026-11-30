@@ -409,3 +409,15 @@
     gap: 4px;
   }
 }
+
+/* переключатель смены на разборе остановок (events/ShiftSwitcher.tsx) */
+.shift-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.shift-switcher select {
+  max-width: 100%;
+}

@@ -20,6 +20,7 @@ import { EventDetailView } from './events/EventDetailView'
 import { RepairQueue } from './events/RepairQueue'
 import { EventQueue } from './events/EventQueue'
 import { HowTo } from './events/HowTo'
+import { ShiftSwitcher } from './events/ShiftSwitcher'
 import { DEFAULT_FILTER } from './events/labels'
 import { queueScope, scopeParams } from './events/scope'
 
@@ -197,6 +198,8 @@ export function EventsPage() {
           </div>
         </div>
       </div>
+      {/* смена для разбора: из «Аналитики» приходят разбирать весь период, а очередь — одной смены */}
+      {!isDay && <ShiftSwitcher org={org!} source={source} shiftId={shiftId} />}
       {/* показатели одной смены — тем же рядом карточек, что на обзоре смены; в очереди дня их нет:
           они относились бы только к смене открытого события */}
       {mt && !isDay && (
