@@ -30,6 +30,45 @@ test('S09: структура потерь и таблица остановок 
 })
 
 test.describe('Экран 01: обзор смены S01', () => {
+  test('эпизод 2: значения и подписи помещаются в свои ячейки в панели и на полном экране', async ({
+    page,
+    loginAs,
+  }) => {
+    const api = await loginAs('anna')
+    const s01 = await api.shiftId('S01')
+    await page.goto(`/shifts/${s01}?source=${SOURCE}`)
+    await page.getByRole('button', { name: /^Замедление 2:/ }).click()
+    const panel = page.getByRole('dialog', { name: 'Замедление цикла · эпизод 2' })
+    const stats = page.locator('.ep-stats')
+
+    async function checkMetrics(width: number) {
+      await page.setViewportSize({ width, height: 844 })
+      await expect(stats.locator('b')).toHaveText(['40 с', '30 с', '60', '120 шт', '10 мин', '40 шт'])
+      await page.evaluate(() => document.fonts.ready)
+      const overflowing = await stats.locator('b, span').evaluateAll((nodes) =>
+        nodes
+          .filter((node) => {
+            const cell = node.parentElement!.getBoundingClientRect()
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            return Array.from(range.getClientRects()).some(
+              (rect) => rect.left < cell.left - 1 || rect.right > cell.right + 1,
+            )
+          })
+          .map((node) => node.textContent),
+      )
+      expect(overflowing).toEqual([])
+    }
+
+    await expect(panel).toBeVisible()
+    await checkMetrics(1366)
+    await checkMetrics(390)
+    await panel.getByRole('link', { name: /Открыть полностью/ }).click()
+    await expect(panel).toHaveCount(0)
+    await checkMetrics(390)
+    await checkMetrics(1920)
+  })
+
   test('лента открывает выбранную остановку и возвращает фокус после закрытия', async ({ page, loginAs }) => {
     const api = await loginAs('anna')
     const s01 = await api.shiftId('S01')

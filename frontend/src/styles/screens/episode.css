@@ -48,8 +48,11 @@
   padding: 9px 11px;
 }
 .ep-stats {
+  /* Одна сводка открывается и на всю страницу, и в боковой панели шириной до 760 px. */
+  container: episode-stats / inline-size;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
   border-top: 1px solid var(--divider);
   border-bottom: 1px solid var(--divider);
   padding: 16px 0;
@@ -57,23 +60,34 @@
 }
 .ep-stats div {
   display: grid;
-  padding: 0 18px;
-  border-left: 1px solid var(--divider);
-}
-.ep-stats div:first-child {
-  border-left: 0;
-  padding-left: 0;
+  align-content: start;
+  gap: 4px;
+  overflow-wrap: anywhere;
 }
 .ep-stats b {
-  /* значение не рвётся на две строки («10 мин»), на узком экране шрифт мельче */
-  font-size: clamp(28px, 3vw, 40px);
-  white-space: nowrap;
+  font-size: clamp(28px, 5cqi, 40px);
   font-weight: 760;
   letter-spacing: -0.02em;
   line-height: 1.15;
 }
 .ep-stats span {
   color: var(--muted);
+}
+@container episode-stats (width > 64rem) {
+  .ep-stats div + div {
+    padding-left: 16px;
+    border-left: 1px solid var(--divider);
+  }
+}
+@container episode-stats (max-width: 64rem) {
+  .ep-stats div {
+    grid-column: span 2;
+  }
+}
+@container episode-stats (max-width: 32rem) {
+  .ep-stats div {
+    grid-column: span 3;
+  }
 }
 .ep-grid {
   border-top: 0;
@@ -127,28 +141,8 @@
   width: 100%;
 }
 @media (max-width: 1180px) {
-  .ep-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px 0;
-  }
-  .ep-stats div:nth-child(4) {
-    border-left: 0;
-    padding-left: 0;
-  }
   .episode-head-right {
     justify-items: start;
-  }
-}
-@media (max-width: 760px) {
-  .ep-stats {
-    grid-template-columns: 1fr 1fr;
-  }
-  .ep-stats div {
-    border-left: 0;
-    padding-left: 0;
-  }
-  .ep-stats b {
-    font-size: 30px;
   }
 }
 
