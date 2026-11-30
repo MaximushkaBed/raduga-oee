@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models.equipment import Machine
 from app.db.models.investigations import MasterNote
-from app.db.models.shifts import ControllerMessage, Shift, StopEvent
+from app.db.models.shifts import Shift, StopEvent
 
 
 def lock_scoped_stop(db: Session, event_id: str, org_id: str) -> str | None:
@@ -17,15 +17,6 @@ def lock_scoped_stop(db: Session, event_id: str, org_id: str) -> str | None:
     return db.scalar(
         select(StopEvent.id).where(StopEvent.id == event_id, StopEvent.organization_id == org_id).with_for_update()
     )
-
-
-def messages_in_interval(db: Session, shift_id: str, start: datetime, end: datetime) -> Sequence[ControllerMessage]:
-    """Сообщения смены в полуоткрытом интервале свидетельств."""
-    return db.scalars(
-        select(ControllerMessage)
-        .where(ControllerMessage.shift_id == shift_id, ControllerMessage.time >= start, ControllerMessage.time < end)
-        .order_by(ControllerMessage.time, ControllerMessage.record_id)
-    ).all()
 
 
 def get_master_note(db: Session, identifier: str) -> MasterNote | None:
@@ -41,23 +32,6 @@ def latest_note(db: Session, shift_id: str, record_id: str) -> MasterNote | None
         .order_by(MasterNote.revision.desc())
         .limit(1)
     )
-
-
-def notes_in_interval(db: Session, shift_id: str, start: datetime, end: datetime) -> Sequence[MasterNote]:
-    """Последние версии заметок, пересекающих полуоткрытый интервал смены."""
-    # Заметка версионируется (ADR-0006): в свидетельства идёт только её последняя версия.
-    latest_rev = (
-        select(MasterNote.record_id, func.max(MasterNote.revision).label("rev"))
-        .where(MasterNote.shift_id == shift_id)
-        .group_by(MasterNote.record_id)
-        .subquery()
-    )
-    return db.scalars(
-        select(MasterNote)
-        .join(latest_rev, (MasterNote.record_id == latest_rev.c.record_id) & (MasterNote.revision == latest_rev.c.rev))
-        .where(MasterNote.shift_id == shift_id, MasterNote.start < end, MasterNote.end > start)
-        .order_by(MasterNote.start, MasterNote.record_id)
-    ).all()
 
 
 def queue_query(

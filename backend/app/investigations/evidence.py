@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import hashlib
+from collections import defaultdict
+from collections.abc import Collection
 from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
-from app.db.crud import accounts as accounts_crud
-from app.db.crud import investigations as investigations_crud
+from app.db.crud.evidence import EvidenceWindows
 from app.db.models.shifts import Shift, StopEvent
 from app.investigations import ai
 
@@ -29,22 +30,31 @@ def interval_evidence(
     что относится к делу, и тот же набор уходит модели (ADR-0005).
     editor_id — пользователь с правом править свои заметки на этом станке; у читателя значение None.
     """
-    messages = investigations_crud.messages_in_interval(db, shift_id, start, end)
-    notes = investigations_crud.notes_in_interval(db, shift_id, start, end)
-    out = [
-        {
-            "record_id": msg.record_id,
-            "kind": "controller_message",
-            "schema": "messages",
-            "origin": "import",
-            "time": iso(msg.time),
-            "text": msg.message,
-        }
-        for msg in messages
-    ]
-    for note in notes:
-        author = accounts_crud.get_user(db, note.author_user_id) if note.author_user_id else None
-        out.append(
+    return _records(EvidenceWindows.for_interval(db, shift_id, start, end), editor_id).get(shift_id, [])
+
+
+def evidence_for_events(db: Session, event_ids: Collection[str]) -> dict[str, list[dict]]:
+    """Свидетельства нескольких остановок для проверки актуальности оценок и решений."""
+    if not event_ids:
+        return {}
+    return _records(EvidenceWindows.for_events(db, event_ids))
+
+
+def _records(windows: EvidenceWindows, editor_id: str | None = None) -> dict[str, list[dict]]:
+    by_window = defaultdict(list)
+    for key, msg in windows.messages():
+        by_window[key].append(
+            {
+                "record_id": msg.record_id,
+                "kind": "controller_message",
+                "schema": "messages",
+                "origin": "import",
+                "time": iso(msg.time),
+                "text": msg.message,
+            }
+        )
+    for key, note, author in windows.notes():
+        by_window[key].append(
             {
                 "record_id": note.record_id,
                 "kind": "master_note",
@@ -55,13 +65,13 @@ def interval_evidence(
                 "end": iso(note.end),
                 "text": note.comment,
                 "revision": note.revision,
-                "author": author.display_name if author else None,
+                "author": author,
                 # у импортированной записи момент загрузки — не время наблюдения, поэтому не показываем
                 "created_at": iso(note.created_at) if note.origin == "user" else None,
                 "editable": bool(editor_id and note.author_user_id == editor_id),
             }
         )
-    return out
+    return dict(by_window)
 
 
 def interval_evidence_ids(db: Session, shift: Shift, start: datetime, end: datetime) -> list[str]:
@@ -80,7 +90,12 @@ def evidence_hash(db: Session, event: StopEvent) -> str:
     Сохраняется в решении мастера. Если позже появилась новая заметка или версия заметки, отпечаток
     меняется и событие возвращается на пересмотр, а вердикт не переписывается (review.md, п. 5).
     """
-    recs = [(rec["record_id"], rec.get("revision", 0), rec["text"]) for rec in evidence_for(db, event)]
+    return records_hash(evidence_for(db, event))
+
+
+def records_hash(records: list[dict]) -> str:
+    """Совместимый с сохранёнными решениями отпечаток уже прочитанных свидетельств."""
+    recs = [(rec["record_id"], rec.get("revision", 0), rec["text"]) for rec in records]
     return hashlib.sha256(repr(sorted(recs)).encode()).hexdigest()
 
 

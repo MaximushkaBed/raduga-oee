@@ -190,3 +190,108 @@ def test_author_with_read_only_role_cannot_edit_previous_observation(as_user):
     finally:
         with session_factory().begin() as db:
             db.execute(delete(MasterNote).where(MasterNote.id == note.id))
+
+
+def test_evidence_interval_requires_timezone():
+    from sqlalchemy import select
+    from sqlalchemy.exc import StatementError
+
+    from app.investigations.evidence import interval_evidence
+
+    with session_factory()() as db:
+        stop = db.scalars(select(StopEvent).limit(1)).one()
+        with pytest.raises(StatementError, match="naive datetime"):
+            interval_evidence(db, stop.shift_id, stop.start.replace(tzinfo=None), stop.end)
+
+
+def test_queue_batches_evidence_for_decisions_and_assessments(as_user, fake_model, assessment_worker):
+    """Перенос заметки между двумя остановками меняет оба отпечатка, даже когда старая версия ещё пересекается."""
+    from collections import Counter
+
+    from sqlalchemy import event
+
+    from app.db.models.investigations import CauseAssessment, MasterDecision
+    from app.db.session import engine
+
+    client = as_user("bob")
+    queue = f"{ORG}/events"
+    params = {"source": "training-01", "status": "all"}
+    rows = client.get(queue, params=params).json()["data"]
+    stops = [row for row in rows if row["shift_id"] == rows[0]["shift_id"]][:2]
+    assert len(stops) == 2
+    first, second = stops
+    note = client.post(
+        f"{ORG}/notes",
+        json={"shift_id": first["shift_id"], "start": first["start"], "end": first["end"], "comment": "Осмотр"},
+    )
+    note.raise_for_status()
+    note = note.json()
+    decisions, assessments = [], []
+    fake_model(
+        {
+            "status": "insufficient_evidence",
+            "category": "none",
+            "explanation": "Мало данных",
+            "evidence_ids": [],
+            "conflict": False,
+        }
+    )
+
+    def check_queue(stale):
+        reads = Counter()
+
+        def record(_conn, _cursor, statement, _params, _context, _many):
+            for table in ("controller_messages", "master_notes", "human_proposals"):
+                if table in statement.lower():
+                    reads[table] += 1
+
+        event.listen(engine(), "before_cursor_execute", record)
+        try:
+            response = client.get(queue, params=params)
+            response.raise_for_status()
+        finally:
+            event.remove(engine(), "before_cursor_execute", record)
+        by_id = {row["id"]: row for row in response.json()["data"]}
+        for stop in stops:
+            listed = by_id[stop["id"]]
+            detail = client.get(f"{queue}/{stop['id']}").json()
+            assert listed["assessment"] == detail["assessment"]
+            assert listed["assessment"]["stale"] is stale
+            assert listed["review_status"] == detail["review_status"] == ("needs_review" if stale else "confirmed")
+        assert reads == {"controller_messages": 1, "master_notes": 1, "human_proposals": 1}
+
+    try:
+        for stop in stops:
+            path = f"{queue}/{stop['id']}"
+            accepted = client.post(path + "/assessments")
+            accepted.raise_for_status()
+            assessments.append(accepted.json()["assessment_id"])
+            version = client.get(path).json()["version"]
+            saved = client.put(
+                path + "/decision",
+                json={"category": "other", "expected_version": version, "based_on_assessment_id": None},
+            )
+            saved.raise_for_status()
+            decisions.append(saved.json()["decision"]["id"])
+        assert assessment_worker() == 2
+        check_queue(False)
+        moved = client.post(
+            f"{ORG}/notes/{note['note_id']}/revisions",
+            json={
+                "expected_revision": 1,
+                "start": second["start"],
+                "end": second["end"],
+                "comment": "Уточнён интервал",
+            },
+        )
+        moved.raise_for_status()
+        check_queue(True)
+    finally:
+        with session_factory().begin() as db:
+            db.execute(delete(MasterDecision).where(MasterDecision.id.in_(decisions)))
+            db.execute(delete(CauseAssessment).where(CauseAssessment.id.in_(assessments)))
+            db.execute(
+                delete(MasterNote).where(
+                    MasterNote.shift_id == first["shift_id"], MasterNote.record_id == note["record_id"]
+                )
+            )

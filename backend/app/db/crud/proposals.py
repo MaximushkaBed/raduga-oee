@@ -1,5 +1,6 @@
 """Чтение и запись предложений по доступным остановкам в транзакции вызывающего кода."""
 
+from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass
 
@@ -12,16 +13,19 @@ from app.db.models.investigations import HumanProposal
 from app.db.models.shifts import StopEvent
 
 
-def active_counts(db: Session, event_ids: Collection[str]) -> dict[str, int]:
-    """Число действующих предложений по остановкам. Остановки без предложений отсутствуют в результате."""
+def active_counts_by_revision(db: Session, event_ids: Collection[str]) -> dict[str, dict[int, int]]:
+    """Число действующих предложений каждой остановки по ревизиям, при которых они поступили."""
     if not event_ids:
         return {}
     rows = db.execute(
-        select(HumanProposal.event_id, func.count())
+        select(HumanProposal.event_id, HumanProposal.decision_revision, func.count())
         .where(HumanProposal.event_id.in_(event_ids), HumanProposal.is_active)
-        .group_by(HumanProposal.event_id)
+        .group_by(HumanProposal.event_id, HumanProposal.decision_revision)
     )
-    return dict(rows.all())
+    counts = defaultdict(dict)
+    for event_id, revision, count in rows:
+        counts[event_id][revision] = count
+    return dict(counts)
 
 
 def queue_proposal_revision(db: Session, events: Select[tuple[StopEvent]]) -> int:

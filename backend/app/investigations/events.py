@@ -7,6 +7,7 @@ assessments и decisions. Доступ проверяется по станку 
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from datetime import date
 
@@ -21,13 +22,13 @@ from app.db.crud import shifts as shifts_crud
 from app.db.crud import sources as sources_crud
 from app.db.crud.assessments import EventAssessments, latest_assessments
 from app.db.crud.decisions import EventDecisions, latest_for_events
-from app.db.crud.proposals import EventProposals, active_counts
-from app.db.models.investigations import CauseAssessment, MasterDecision
+from app.db.crud.proposals import EventProposals, active_counts_by_revision
+from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict
-from app.investigations.decision_queries import decision_dict, needs_review
-from app.investigations.evidence import assessment_input, evidence_for
+from app.investigations.decision_queries import decision_changed, decision_dict
+from app.investigations.evidence import assessment_input, evidence_for, evidence_for_events
 from app.investigations.policy import review_status
 from app.investigations.proposals import proposal_dict
 from app.shifts.queries import shift_input, state_rows
@@ -49,34 +50,35 @@ def event_permissions(ctx: OrgContext, machine_ext: str) -> dict:
 def event_rows(db: Session, events: Sequence[StopEvent]) -> list[dict]:
     """Оценки, решения мастера и счётчики предложений загружаются сразу для всех доступных строк."""
     event_ids = [e.id for e in events]
-    counts = active_counts(db, event_ids)
+    counts = active_counts_by_revision(db, event_ids)
     decisions = latest_for_events(db, event_ids)
     assessments = latest_assessments(db, event_ids)
-    return [_event_row(db, e, decisions.get(e.id), assessments.get(e.id), counts.get(e.id, 0)) for e in events]
-
-
-def _event_row(
-    db: Session, e: StopEvent, decision: MasterDecision | None, latest: CauseAssessment | None, active_count: int
-) -> dict:
-    """Строка события остановки: интервал, длительность (секунды), статус разбора, оценка ИИ и решение.
-
-    Интервал передаётся в формате ISO 8601 для очереди, карточки и сводки смены.
-    """
-    assessment = None
-    if latest:
-        current_hash = None
-        if latest.status not in {"running", "error"}:
-            current_hash = assessment_input(e, evidence_for(db, e)).input_hash()
-        assessment = assessment_dict(latest, current_hash)
-    return _event_summary(db, e, decision, assessment, active_count)
+    check_ids = {key for key, latest in assessments.items() if latest.status not in {"running", "error"}}
+    check_ids.update(
+        key
+        for key, decision in decisions.items()
+        if decision.evidence_hash is not None and decision.revision not in counts.get(key, {})
+    )
+    evidence = evidence_for_events(db, check_ids)
+    rows = []
+    for e in events:
+        records = evidence.get(e.id, [])
+        latest = assessments.get(e.id)
+        assessment = None
+        if latest:
+            current_hash = (
+                assessment_input(e, records).input_hash() if latest.status not in {"running", "error"} else None
+            )
+            assessment = assessment_dict(latest, current_hash)
+        rows.append(_event_summary(e, decisions.get(e.id), assessment, counts.get(e.id, {}), records))
+    return rows
 
 
 def _event_summary(
-    db: Session, e: StopEvent, decision: MasterDecision | None, assessment: dict | None, active_count: int
+    e: StopEvent, decision: MasterDecision | None, assessment: dict | None, counts: dict[int, int], evidence: list[dict]
 ) -> dict:
-    """Данные строки по конкретным версиям решения и оценки, прочитанным вызывающей операцией."""
-    # отпечаток свидетельств нужен только для сравнения с решением, без решения его не считаем
-    changed = decision is not None and needs_review(db, e, decision)
+    """Статус очереди и карточки по уже прочитанным ревизиям и свидетельствам."""
+    changed = decision is not None and decision_changed(decision, decision.revision in counts, evidence)
     return {
         "id": e.id,
         "record_id": e.state_record_id,
@@ -86,7 +88,7 @@ def _event_summary(
         "start": iso(e.start),
         "end": iso(e.end),
         "duration_seconds": (e.end - e.start).total_seconds(),
-        "active_proposal_count": active_count,
+        "active_proposal_count": sum(counts.values()),
         "review_status": review_status(decision is not None, changed, assessment["status"] if assessment else None),
         "assessment": assessment,
         "decision": decision_dict(decision),
@@ -150,11 +152,11 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
     proposal_editor = ctx.user.id if ctx.can("decisions.propose", e.shift.machine.external_id) else None
     proposals = EventProposals(db, e.id).history()
     row = _event_summary(
-        db,
         e,
         current,
         assessment_history[-1] if assessment_history else None,
-        sum(p.is_active for p in proposals),
+        Counter(p.decision_revision for p in proposals if p.is_active),
+        evidence,
     )
     shift = shift_input(db, e.shift, with_cycles=False)
     return {

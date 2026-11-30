@@ -13,7 +13,7 @@ from app.db.crud.decisions import latest_decisions as latest_decisions
 from app.db.crud.proposals import EventProposals
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
-from app.investigations.evidence import evidence_hash
+from app.investigations.evidence import evidence_for, records_hash
 from app.investigations.policy import CATEGORY_TITLES
 from app.shifts import metrics
 from app.shifts.queries import shift_input
@@ -23,9 +23,14 @@ def needs_review(db: Session, event: StopEvent, decision: MasterDecision | None)
     """Новые свидетельства или действующее предложение после текущего вердикта возвращают остановку мастеру."""
     if decision is None:
         return True
-    return EventProposals(db, event.id).has_active_at_revision(decision.revision) or (
-        decision.evidence_hash is not None and decision.evidence_hash != evidence_hash(db, event)
-    )
+    has_late = EventProposals(db, event.id).has_active_at_revision(decision.revision)
+    records = evidence_for(db, event) if decision.evidence_hash is not None and not has_late else []
+    return decision_changed(decision, has_late, records)
+
+
+def decision_changed(decision: MasterDecision, has_late_proposal: bool, records: list[dict]) -> bool:
+    """Прежнее решение без отпечатка возвращается мастеру только при новом предложении."""
+    return has_late_proposal or (decision.evidence_hash is not None and decision.evidence_hash != records_hash(records))
 
 
 def pending_count(db: Session, shift_id: str) -> int:
