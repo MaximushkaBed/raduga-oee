@@ -55,17 +55,6 @@
 .nav-item.active {
   background: var(--lime);
 }
-.nav-item.disabled {
-  color: var(--ink-disabled);
-  cursor: not-allowed;
-}
-.nav-item .soon {
-  margin-left: auto;
-  font-size: 11px;
-  border: 1px solid var(--divider);
-  border-radius: 6px;
-  padding: 0 5px;
-}
 .main {
   min-width: 0;
 }

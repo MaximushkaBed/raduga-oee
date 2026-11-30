@@ -1,0 +1,123 @@
+/**
+ * Экран 14 «Помощь» и статья справки. Главное: поиск идёт на сервер с паузой и хранится в адресе;
+ * демонстрации честно неактивны; статью читает любой участник, а кнопка действия активна только
+ * при праве — иначе названы роли, которым оно доступно; путь действия не уводит с сайта.
+ */
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { renderApp } from '../test/render-app'
+import { errorReply, makeCaps, reply } from '../test/test-utils'
+import type { Article, ArticleSummary } from './help/help'
+
+const LIST = '/api/v1/help/articles'
+
+const summary = (slug: string, title: string, text: string): ArticleSummary => ({
+  id: slug,
+  slug,
+  version: 1,
+  updated_at: '2026-11-30',
+  language: 'ru',
+  type: 'article',
+  title,
+  summary: text,
+})
+const OEE = summary('oee', 'Как считается OEE', 'Доступность, производительность и качество.')
+const CSV = summary('csv-import', 'Загрузить CSV', 'Проверка и повторный импорт.')
+
+const article = (overrides: Partial<Article> = {}): Article => ({
+  ...summary('members', 'Участники и права', 'Роли и область станков.'),
+  content: ['Каждое назначение определяет роль и область.', 'Мастер подтверждает причину остановки.'],
+  related_actions: [
+    {
+      title: 'Открыть участников',
+      path: '/settings/members',
+      permission: 'org.members.read',
+      roles: ['Владелец', 'Администратор'],
+    },
+  ],
+  ...overrides,
+})
+
+describe('HelpPage: каталог', () => {
+  it('инструкции ведут в статьи, демонстрации неактивны с пометкой «Скоро»', async () => {
+    renderApp('/help', { routes: { [`GET ${LIST}`]: reply({ data: [OEE, CSV], total: 2 }) } })
+    const row = await screen.findByRole('link', { name: /Как считается OEE/ })
+    expect(row).toHaveAttribute('href', '/help/oee')
+    expect(screen.getByRole('link', { name: /Загрузить CSV/ })).toHaveAttribute('href', '/help/csv-import')
+    const demos = screen.getByRole('region', { name: 'Попробовать на примере' })
+    expect(within(demos).getAllByRole('button', { name: 'Скоро' })).toHaveLength(3)
+    within(demos)
+      .getAllByRole('button')
+      .forEach((b) => expect(b).toBeDisabled())
+    expect(demos).toHaveTextContent('S10: 100 минут без связи · 3 шага')
+    expect(screen.getByRole('link', { name: 'Помощь' })).toHaveClass('active')
+  })
+
+  it('поиск: запрос уходит на сервер после паузы и попадает в адрес; демонстрации скрыты', async () => {
+    const { fetch } = renderApp('/help', {
+      routes: {
+        [`GET ${LIST}`]: (req) =>
+          reply(req.search.get('q') === 'csv' ? { data: [CSV], total: 1 } : { data: [OEE, CSV], total: 2 }),
+      },
+    })
+    await screen.findByRole('link', { name: /Как считается OEE/ })
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Поиск по справке' }), 'csv')
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/help?q=csv'))
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Как считается OEE/ })).toBeNull())
+    expect(screen.getByRole('link', { name: /Загрузить CSV/ })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Попробовать на примере' })).toBeNull()
+    // по одному запросу на исходный список и на итоговую строку — не по запросу на каждую букву
+    expect(fetch.callsTo('GET', LIST).map((c) => c.search.get('q'))).toEqual([null, 'csv'])
+    // только статьи: демонстрации каталог отдаёт отдельно, по `type=demo`
+    expect(fetch.callsTo('GET', LIST).map((c) => c.search.get('type'))).toEqual(['article', 'article'])
+  })
+
+  it('пустой результат — подсказка, что искать', async () => {
+    renderApp('/help?q=xyz', { routes: { [`GET ${LIST}`]: reply({ data: [], total: 0 }) } })
+    expect(await screen.findByRole('heading', { name: 'Ничего не нашлось' })).toBeInTheDocument()
+    expect(screen.getByText(/По запросу «xyz» инструкций нет/)).toBeInTheDocument()
+    expect(screen.getByRole('searchbox')).toHaveValue('xyz')
+  })
+
+  it('ошибка сервера — плашка с текстом', async () => {
+    renderApp('/help', { routes: { [`GET ${LIST}`]: errorReply(503, 'unavailable', 'Справка временно недоступна.') } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Справка временно недоступна.')
+  })
+})
+
+describe('HelpArticlePage: статья', () => {
+  const open = (a: Article, caps = makeCaps(['org.members.read'])) =>
+    renderApp('/help/members', { caps, routes: { [`GET ${LIST}/members`]: reply(a) } })
+
+  it('текст, редакция и активная кнопка действия при праве', async () => {
+    open(article())
+    expect(await screen.findByRole('heading', { level: 1, name: 'Участники и права' })).toBeInTheDocument()
+    expect(screen.getByText('Мастер подтверждает причину остановки.')).toBeInTheDocument()
+    expect(screen.getByText('Редакция 1 от 30 ноября 2026 г.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Открыть участников' })).toHaveAttribute('href', '/settings/members')
+    expect(screen.getByRole('link', { name: /Все инструкции/ })).toHaveAttribute('href', '/help')
+  })
+
+  it('без права статья читается, кнопка неактивна, названы роли с доступом', async () => {
+    open(article(), makeCaps(['production.read']))
+    const button = await screen.findByRole('button', { name: 'Открыть участников' })
+    expect(button).toBeDisabled()
+    expect(screen.getByText(/Действие доступно ролям: Владелец, Администратор\./)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Открыть участников' })).toBeNull()
+  })
+
+  it('путь действия вне приложения не превращается в ссылку', async () => {
+    const evil = { title: 'Чужой сайт', path: '//evil.example', permission: 'org.members.read', roles: [] }
+    open(article({ related_actions: [evil] }))
+    await screen.findByRole('heading', { level: 1, name: 'Участники и права' })
+    expect(screen.queryByText('Чужой сайт')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Перейти к делу' })).toBeNull()
+  })
+
+  it('неизвестная статья — своё пустое состояние со ссылкой на каталог', async () => {
+    renderApp('/help/nope', { routes: { [`GET ${LIST}/nope`]: errorReply(404, 'not_found', 'Статья не найдена.') } })
+    expect(await screen.findByRole('heading', { name: 'Статья не найдена' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Открыть все инструкции' })).toHaveAttribute('href', '/help')
+  })
+})

@@ -88,9 +88,6 @@
     padding: 7px 10px;
     white-space: nowrap;
   }
-  .nav-item.disabled {
-    display: none;
-  }
   .topbar {
     gap: 12px;
   }

@@ -1,6 +1,6 @@
 /**
- * Оболочка экранов: меню по `/capabilities` (только отображение, ADR-0007), неактивный раздел «скоро»
- * (AGENTS.md: заглушку не выдаём за работающую функцию), роли в шапке, меню профиля и выход.
+ * Оболочка экранов: меню по `/capabilities` (только отображение, ADR-0007), справка для всех,
+ * роли в шапке, меню профиля и выход.
  */
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -41,31 +41,27 @@ describe('Shell: меню по разрешениям', () => {
     renderShell()
     await ready()
     expect(linkNames(mainNav())).toEqual(['Обзор', 'Смены', 'События', 'Прогноз', 'Сценарии'])
-    expect(linkNames(bottomNav())).toEqual(['Источники', 'Настройки'])
+    expect(linkNames(bottomNav())).toEqual(['Источники', 'Настройки', 'Помощь'])
   })
 
   it('только чтение производства — нет прогноза, сценариев, источников и настроек', async () => {
     renderShell({ permissions: ['production.read'] })
     await ready()
     expect(linkNames(mainNav())).toEqual(['Обзор', 'Смены', 'События'])
-    expect(linkNames(bottomNav())).toEqual([])
+    expect(linkNames(bottomNav())).toEqual(['Помощь'])
   })
 
   it('технический администратор — только источники', async () => {
     renderShell({ permissions: ['sources.metadata.read'] })
     await ready()
     expect(linkNames(mainNav())).toEqual([])
-    expect(linkNames(bottomNav())).toEqual(['Источники'])
+    expect(linkNames(bottomNav())).toEqual(['Источники', 'Помощь'])
   })
 
-  it('недоделанный раздел «Помощь» виден, но неактивен и помечен «скоро» — это не ссылка', async () => {
-    renderShell()
+  it('«Помощь» — ссылка при любых правах: справку читает каждый участник', async () => {
+    renderShell({ permissions: [] })
     await ready()
-    const help = within(bottomNav()).getByText('Помощь').parentElement!
-    expect(help).toHaveAttribute('aria-disabled', 'true')
-    expect(help).toHaveTextContent('скоро')
-    expect(help.tagName).not.toBe('A')
-    expect(within(bottomNav()).queryByRole('link', { name: /Помощь/ })).not.toBeInTheDocument()
+    expect(within(bottomNav()).getByRole('link', { name: 'Помощь' })).toHaveAttribute('href', '/help')
   })
 
   it.each(['/shifts/s1', '/shifts/s1/cycles'])('%s — одна смена, подсвечены «Смены», а не «Обзор»', async (route) => {

@@ -22,6 +22,8 @@ import { SourcesPage } from './features/SourcesPage'
 import { SourceDetailPage } from './features/SourceDetailPage'
 import { RunPage, ScenariosPage } from './features/EmulatorPage'
 import { EpisodePage } from './features/EpisodePage'
+import { HelpPage } from './features/HelpPage'
+import { HelpArticlePage } from './features/HelpArticlePage'
 import { Shell } from './app/Shell'
 import { Empty, Loading } from './features/common'
 
@@ -82,6 +84,8 @@ export default function App() {
         <Route path="/scenarios/runs/:runId" element={<RunPage />} />
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceSlug" element={<SourceDetailPage />} />
+        <Route path="/help" element={<HelpPage />} />
+        <Route path="/help/:slug" element={<HelpArticlePage />} />
         <Route
           path="*"
           element={

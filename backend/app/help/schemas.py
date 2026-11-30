@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class RelatedAction(BaseModel):
@@ -12,6 +12,9 @@ class RelatedAction(BaseModel):
     title: str
     path: str
     permission: str
+    roles: list[str] = Field(
+        description="Названия ролей с этим правом из permissions.json: интерфейс объясняет, кому доступно действие."
+    )
 
 
 class ArticleSummary(BaseModel):

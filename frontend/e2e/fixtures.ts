@@ -137,7 +137,7 @@ export class AppShell {
     this.bottomNav = page.getByRole('navigation', { name: 'Служебные разделы' })
   }
 
-  /** Подписи рабочих пунктов меню (ссылок) в порядке показа; «скоро» — не ссылка и сюда не входит. */
+  /** Подписи пунктов меню (ссылок) в порядке показа. */
   async menuLinks(): Promise<string[]> {
     const links = this.page.getByRole('navigation').getByRole('link')
     return (await links.allInnerTexts()).map((t) => t.trim())

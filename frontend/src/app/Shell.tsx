@@ -2,8 +2,7 @@
  * Общая оболочка всех экранов: боковое меню, хлебные крошки «Радуга / …», роли и меню профиля.
  *
  * Пункты меню фильтруются по `/capabilities` — это только отображение, сервер проверяет доступ сам
- * (ADR-0007). Недоделанный раздел не прячется и не притворяется рабочим: он показан неактивным
- * с пометкой «скоро» (правило AGENTS.md).
+ * (ADR-0007).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
@@ -30,8 +29,6 @@ interface NavItem {
   icon: ReactNode
   /** Разрешение, без которого пункт скрыт (достаточно иметь его хотя бы на одном станке). */
   needs?: string
-  /** Раздел ещё не сделан: пункт неактивен, текст — подсказка. */
-  soon?: string
 }
 
 const MAIN: NavItem[] = [
@@ -44,7 +41,8 @@ const MAIN: NavItem[] = [
 const BOTTOM: NavItem[] = [
   { to: '/sources', label: 'Источники', icon: <IconDatabase />, needs: 'sources.metadata.read' },
   { to: '/settings/members', label: 'Настройки', icon: <IconSettings />, needs: 'org.members.read' },
-  { to: '/help', label: 'Помощь', icon: <IconHelp />, soon: 'Центр помощи — следующий этап' },
+  // справка открыта всем участникам: права нужны только для действий, на которые она ссылается
+  { to: '/help', label: 'Помощь', icon: <IconHelp /> },
 ]
 
 /** Область назначения в меню профиля: «вся организация», «участок …» или «станок …». */
@@ -74,21 +72,13 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
   }, [pathname, caps])
   const allowed = (item: NavItem) => !item.needs || caps?.permissions[item.needs]?.any
 
-  const renderItem = (item: NavItem) => {
-    return item.soon ? (
-      <span key={item.to} className="nav-item disabled" title={item.soon} aria-disabled="true">
-        {item.icon}
-        <span>{item.label}</span>
-        <span className="soon">скоро</span>
-      </span>
-    ) : (
-      // «Смены» подсвечены и на карточке смены `/shifts/:id`, и на замедлении `/shifts/:id/cycles`
-      <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
-        {item.icon}
-        <span>{item.label}</span>
-      </NavLink>
-    )
-  }
+  // «Смены» подсвечены и на карточке смены `/shifts/:id`, и на замедлении `/shifts/:id/cycles`
+  const renderItem = (item: NavItem) => (
+    <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+      {item.icon}
+      <span>{item.label}</span>
+    </NavLink>
+  )
 
   // «Иван Петров» → «ИП» для аватара
   const initials = (me?.user.display_name ?? '?')

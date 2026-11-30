@@ -2,7 +2,26 @@
 
 from datetime import date
 
+from app.accounts.auth import permission_matrix, role_titles
 from app.help.schemas import Article, RelatedAction
+
+
+def _action(title: str, path: str, permission: str) -> RelatedAction:
+    """Переход из статьи к действию и роли, которым оно доступно.
+
+    Роли берутся из той же матрицы, по которой сервер проверяет доступ, — у интерфейса нет своей копии,
+    и подсказка «нужна роль …» не расходится с проверкой. Порядок — как в permissions.json.
+    Неизвестное право — ошибка при запуске, а не молча пустой список ролей у кнопки.
+    """
+    allowed = permission_matrix().get(permission)
+    if allowed is None:
+        raise ValueError(f"Статья ссылается на неизвестное право {permission!r}.")
+    return RelatedAction(
+        title=title,
+        path=path,
+        permission=permission,
+        roles=[name for role, name in role_titles().items() if role in allowed],
+    )
 
 
 def _article(slug: str, title: str, summary: str, paragraphs: list[str], *actions: RelatedAction) -> Article:
@@ -46,7 +65,7 @@ PUBLIC_ARTICLES = (
             "OEE — произведение этих трёх долей. Для учебной S01 плановое время составляет 450 минут, работа — 400 минут, произведено 1440 изделий, из них 1368 годных. OEE этой смены равен 76%.",
             "В S10 связь отсутствовала 100 минут. Фактическое состояние станка в это время неизвестно. Экран показывает наблюдаемые изделия и причину, по которой полный OEE недоступен.",
         ],
-        RelatedAction(title="Выбрать смену", path="/shifts", permission="production.read"),
+        _action("Выбрать смену", path="/shifts", permission="production.read"),
     ),
     _article(
         "csv-import",
@@ -57,7 +76,7 @@ PUBLIC_ARTICLES = (
             "Запустите предварительную проверку. При ошибке найдите указанные файл и строку, исправьте данные и повторите проверку.",
             "После успешной проверки подтвердите импорт. Повторное подтверждение того же пакета сохраняет прежние показатели. Состав пакета и доступные исходные строки можно проверить в карточке источника.",
         ],
-        RelatedAction(title="Открыть импорт", path="/sources", permission="sources.import"),
+        _action("Открыть импорт", path="/sources", permission="sources.import"),
     ),
     _article(
         "members",
@@ -68,7 +87,7 @@ PUBLIC_ARTICLES = (
             "Мастер подтверждает причину остановки в своей области. Оператор может предложить причину и приложить свидетельства. Право управлять участниками само по себе не даёт доступа к выпуску и остановкам.",
             "В настройках участников выберите роль и область, проверьте доступ перед сохранением. Для приглашения скопируйте выданную ссылку и передайте её сотруднику.",
         ],
-        RelatedAction(title="Открыть участников", path="/settings/members", permission="org.members.read"),
+        _action("Открыть участников", path="/settings/members", permission="org.members.read"),
     ),
     _article(
         "stop-review",
@@ -79,7 +98,7 @@ PUBLIC_ARTICLES = (
             "Чтобы предложить причину, укажите категорию и при необходимости отметьте свидетельства. Собственное предложение можно отозвать. Если предложение пришло после подтверждения, остановка возвращается мастеру на перепроверку.",
             "Мастер сохраняет итоговую категорию и при необходимости комментарий. Выбранная причина меняет распределение минут простоя по категориям. Длительность самой остановки сохраняется.",
         ],
-        RelatedAction(title="Открыть события", path="/events", permission="production.read"),
+        _action("Открыть события", path="/events", permission="production.read"),
     ),
     _article(
         "chatgpt-connection",
@@ -89,6 +108,6 @@ PUBLIC_ARTICLES = (
             "В этой версии стенда подключение внешнего ChatGPT через MCP ещё не опубликовано. Адрес сервера и проверка личного подключения появятся вместе с поддержкой авторизации.",
             "Анализ причины внутри Радуги доступен из карточки остановки при соответствующем праве на станок. Если анализ сообщает об отсутствии настройки, администратору стенда нужно проверить конфигурацию провайдера. Мастер может сохранить ручное решение.",
         ],
-        RelatedAction(title="Открыть события", path="/events", permission="production.read"),
+        _action("Открыть события", path="/events", permission="production.read"),
     ),
 )
