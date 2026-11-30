@@ -1,16 +1,21 @@
 """Выбор адаптера по конфигурации сервера."""
 
 from app.core.config import ModelSettings
+from app.llm.adapters.gemini import GeminiAdapter
 from app.llm.adapters.openai import OpenAIAdapter
 from app.llm.port import ModelError, StructuredModel
+
+# Провайдер → адаптер. Предметные модули зависят только от порта StructuredModel (AGENTS.md).
+ADAPTERS = {"openai": OpenAIAdapter, "gemini": GeminiAdapter}
 
 
 def get_model() -> StructuredModel:
     """Подключить выбранный провайдер в момент запроса к модели."""
     settings = ModelSettings.from_env()
-    if settings.ai_provider != "openai":
+    adapter = ADAPTERS.get(settings.ai_provider)
+    if adapter is None:
         raise ModelError("not_configured", "Подключение модели не настроено.")
-    return OpenAIAdapter(settings.ai_model, settings.ai_effort)
+    return adapter(settings.ai_model, settings.ai_effort)
 
 
 def is_configured() -> bool:
@@ -18,4 +23,5 @@ def is_configured() -> bool:
 
     Только для интерфейса (кнопки «ИИ объясняет»): сеть не трогаем, отказ провайдера вернёт сам вызов.
     """
-    return ModelSettings.from_env().ai_provider == "openai" and OpenAIAdapter.has_key()
+    adapter = ADAPTERS.get(ModelSettings.from_env().ai_provider)
+    return adapter is not None and adapter.has_key()

@@ -39,6 +39,9 @@ def _load_dotenv() -> None:
 _load_dotenv()
 
 
+DEFAULT_MODELS = {"openai": "gpt-5-mini", "gemini": "gemini-2.5-flash"}
+
+
 @dataclass(frozen=True)
 class ModelSettings:
     """Настройки анализатора доступны и для автономного прогона без БД."""
@@ -50,9 +53,10 @@ class ModelSettings:
     @classmethod
     def from_env(cls) -> ModelSettings:
         """Читает текущую конфигурацию без ключа доступа."""
-        return cls(
-            os.getenv("AI_PROVIDER") or "openai", os.getenv("AI_MODEL") or "gpt-5-mini", os.getenv("AI_EFFORT") or "low"
-        )
+        provider = os.getenv("AI_PROVIDER") or "openai"
+        # модель по умолчанию — своя у каждого провайдера: имя модели OpenAI Gemini не поймёт
+        model = os.getenv("AI_MODEL") or DEFAULT_MODELS.get(provider, "gpt-5-mini")
+        return cls(provider, model, os.getenv("AI_EFFORT") or "low")
 
 
 @dataclass(frozen=True)
