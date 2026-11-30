@@ -24,16 +24,17 @@ from collections.abc import Callable
 from datetime import UTC, date
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.config import CONTRACTS_DIR
-from app.db.models.accounts import User
-from app.db.models.equipment import Machine
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import equipment as equipment_crud
+from app.db.crud import shifts as shifts_crud
+from app.db.crud import simulation as simulation_crud
+from app.db.crud import sources as sources_crud
 from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioDraft, ScenarioVersion, SimulationRun
-from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.llm.port import ModelError
 from app.shifts.comparison import ComparisonUnavailable, without_slowdowns
@@ -77,19 +78,11 @@ def machine_baseline(db: Session, ctx: OrgContext, machine_ext: str) -> dict:
     Возвращает идеальный цикл (секунды), число гнёзд, задание (шт) и изделие; если смен нет — значения None.
     Станок чужой или вне области scenarios.read — 404.
     """
-    machine = db.scalar(
-        select(Machine).where(Machine.organization_id == ctx.org.id, Machine.external_id == machine_ext)
-    )
+    machine = equipment_crud.machine_by_external_id(db, ctx.org.id, machine_ext)
     if machine is None or not ctx.can("scenarios.read", machine_ext):
         raise _err(404, "not_found", "Станок не найден.")
     # Норматив берётся только из реальных (импортированных) смен, не из прогонов эмулятора.
-    shift = db.scalar(
-        select(Shift)
-        .join(DataSource, DataSource.id == Shift.source_id)
-        .where(Shift.machine_id == machine.id, DataSource.kind == "import")
-        .order_by(Shift.start.desc())
-        .limit(1)
-    )
+    shift = shifts_crud.latest_imported_for_machine(db, machine.id)
     if shift is None:
         return {
             "machine_id": machine_ext,
@@ -235,9 +228,7 @@ def validate(db: Session, ctx: OrgContext, spec: dict, *, for_publication: bool 
         err("effects", "Условия эффектов заданы неверно.")
 
     machine_ext = spec["machine_id"]
-    machine = db.scalar(
-        select(Machine).where(Machine.organization_id == ctx.org.id, Machine.external_id == machine_ext)
-    )
+    machine = equipment_crud.machine_by_external_id(db, ctx.org.id, machine_ext)
     # станок вне области чтения описывается так же, как несуществующий (ADR-0007)
     if machine is None or not ctx.can("scenarios.read", machine_ext):
         err("machine_id", "Станок не найден.")
@@ -266,12 +257,7 @@ def validate(db: Session, ctx: OrgContext, spec: dict, *, for_publication: bool 
 
 def get_draft(db: Session, ctx: OrgContext, draft_id: str, *, for_update: bool = False) -> ScenarioDraft:
     """Прочитать свой черновик. Команды записи блокируют его до завершения транзакции."""
-    query = select(ScenarioDraft).where(
-        ScenarioDraft.id == draft_id, ScenarioDraft.organization_id == ctx.org.id, ScenarioDraft.owner_id == ctx.user.id
-    )
-    if for_update:
-        query = query.with_for_update().execution_options(populate_existing=True)
-    draft = db.scalar(query)
+    draft = simulation_crud.owned_draft(db, draft_id, ctx.org.id, ctx.user.id, for_update=for_update)
     if draft is None or not ctx.can("scenarios.read", draft.spec["machine_id"]):
         raise _err(404, "not_found", "Черновик не найден.")
     if for_update:
@@ -289,9 +275,7 @@ def _check_revision(draft: ScenarioDraft, expected: int) -> None:
 
 def draft_dict(db: Session, d: ScenarioDraft) -> dict:
     """Черновик для ответа API: условия, результат проверки, происхождение эффектов, ошибка ИИ, версии."""
-    versions = db.scalars(
-        select(ScenarioVersion).where(ScenarioVersion.draft_id == d.id).order_by(ScenarioVersion.version)
-    ).all()
+    versions = simulation_crud.versions_for_draft(db, d.id)
     return {
         "id": d.id,
         "description": d.description,
@@ -332,15 +316,16 @@ def create_draft(
         },
         "effects": dict(DEFAULT_EFFECTS),
     }
-    draft = ScenarioDraft(
+    validation = validate(db, ctx, spec)
+    draft = simulation_crud.create_scenario_draft(
+        db,
         organization_id=ctx.org.id,
         owner_id=ctx.user.id,
         description=description.strip(),
         spec=spec,
         effects_origin="manual",
+        validation=validation,
     )
-    draft.validation = validate(db, ctx, spec)
-    db.add(draft)
     db.commit()
     return draft
 
@@ -423,13 +408,12 @@ def publish(db: Session, ctx: OrgContext, draft_id: str) -> ScenarioVersion:
     if not validation["ok"]:
         db.commit()  # сохраняем свежий результат проверки, чтобы интерфейс показал ошибки
         raise _err(422, "scenario_invalid", "Запуск заблокирован: исправьте условия.", {"errors": validation["errors"]})
-    last = db.scalar(select(func.max(ScenarioVersion.version)).where(ScenarioVersion.draft_id == draft.id)) or 0
-    prev = db.scalar(
-        select(ScenarioVersion).where(ScenarioVersion.draft_id == draft.id, ScenarioVersion.version == last)
-    )
+    last = simulation_crud.last_version_number(db, draft.id) or 0
+    prev = simulation_crud.draft_version(db, draft.id, last)
     if prev is not None and prev.spec == draft.spec:
         return prev  # те же условия — та же версия
-    ver = ScenarioVersion(
+    ver = simulation_crud.create_scenario_version(
+        db,
         organization_id=ctx.org.id,
         draft_id=draft.id,
         version=last + 1,
@@ -438,7 +422,6 @@ def publish(db: Session, ctx: OrgContext, draft_id: str) -> ScenarioVersion:
         effects_origin=draft.effects_origin,
         created_by=ctx.user.id,
     )
-    db.add(ver)
     db.commit()
     return ver
 
@@ -451,7 +434,7 @@ def start_run(
     Версия вне области scenarios.read — 404; нет runs.control_own — 403; неверная дата — 422.
     seed не задан — выбирается случайно и сохраняется в прогоне: прогон можно воспроизвести (ADR-0010).
     """
-    ver = db.get(ScenarioVersion, version_id)
+    ver = simulation_crud.get_scenario_version(db, version_id)
     if ver is None or ver.organization_id != ctx.org.id or not ctx.can("scenarios.read", ver.spec["machine_id"]):
         raise _err(404, "not_found", "Сценарий не найден.")
     if not ctx.can("runs.control_own", ver.spec["machine_id"]):
@@ -474,17 +457,11 @@ def start_run(
 def list_scenarios(db: Session, ctx: OrgContext) -> list[dict]:
     """Опубликованные версии сценариев по станкам из области scenarios.read, новые сверху, с числом прогонов."""
     out = []
-    for ver in db.scalars(
-        select(ScenarioVersion)
-        .where(ScenarioVersion.organization_id == ctx.org.id)
-        .order_by(ScenarioVersion.created_at.desc())
-    ):
+    for ver in simulation_crud.versions_for_org(db, ctx.org.id):
         if not ctx.can("scenarios.read", ver.spec["machine_id"]):
             continue
-        author = db.get(User, ver.created_by)
-        runs = db.scalar(
-            select(func.count()).select_from(SimulationRun).where(SimulationRun.scenario_version_id == ver.id)
-        )
+        author = accounts_crud.get_user(db, ver.created_by)
+        runs = simulation_crud.count_for_version(db, ver.id)
         out.append(
             {
                 "id": ver.id,
@@ -498,7 +475,7 @@ def list_scenarios(db: Session, ctx: OrgContext) -> list[dict]:
                 "author": author.display_name,
                 "created_at": ver.created_at.isoformat(),
                 "runs": runs,
-                "own_draft": db.get(ScenarioDraft, ver.draft_id).owner_id == ctx.user.id,
+                "own_draft": simulation_crud.get_scenario_draft(db, ver.draft_id).owner_id == ctx.user.id,
             }
         )
     return out
@@ -521,7 +498,7 @@ def comparison(db: Session, shift: Shift, target_cycle_s: float | None) -> dict:
             "external_id": shift.external_id,
             "machine": shift.machine.external_id,
             "product": shift.product,
-            "source": db.get(DataSource, shift.source_id).slug,
+            "source": sources_crud.get_data_source(db, shift.source_id).slug,
             "target_good": shift.target_good,
         },
         **result,

@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -17,7 +16,7 @@ from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
-from app.db.models.simulation import SimulationRun
+from app.db.crud import simulation as simulation_crud
 from app.db.session import get_db
 from app.observability import log_event
 from app.shifts import queries as shift_queries
@@ -50,11 +49,7 @@ def list_runs(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_
     if not ctx.can_any("scenarios.read"):
         raise forbidden("Нет доступа к сценариям.")
     out = []
-    for run in db.scalars(
-        select(SimulationRun)
-        .where(SimulationRun.organization_id == ctx.org.id)
-        .order_by(SimulationRun.created_at.desc())
-    ):
+    for run in simulation_crud.runs_for_org(db, ctx.org.id):
         if ctx.can("scenarios.read", run_queries.run_machine(db, run)):
             out.append(run_queries.run_dict(db, ctx, run, with_feed=False))
     return {"data": out}

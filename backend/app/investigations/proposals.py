@@ -3,15 +3,14 @@
 import logging
 from collections.abc import Callable
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext, role_titles
 from app.core.errors import forbidden, not_found
 from app.core.timezone import iso
-from app.db.models.investigations import HumanProposal, MasterDecision
+from app.db.crud import proposals as proposal_crud
+from app.db.models.investigations import HumanProposal
 from app.db.models.shifts import StopEvent
-from app.db.types import utcnow
 from app.investigations.evidence import evidence_for
 from app.investigations.policy import DecisionError
 from app.observability import log_event
@@ -36,25 +35,6 @@ def proposal_dict(proposal: HumanProposal, editor_id: str | None) -> dict:
     }
 
 
-def list_proposals(db: Session, event_id: str, editor_id: str | None) -> list[dict]:
-    """Предложения к одной доступной остановке, в порядке подачи."""
-    rows = db.scalars(
-        select(HumanProposal)
-        .where(HumanProposal.event_id == event_id)
-        .order_by(HumanProposal.created_at, HumanProposal.id)
-    )
-    return [proposal_dict(row, editor_id) for row in rows]
-
-
-def queue_proposal_revision(db: Session, event_ids) -> int:
-    """Подача и первый отзыв увеличивают счётчик видимой очереди на один, повтор оставляет его прежним."""
-    return db.scalar(
-        select(func.count(HumanProposal.id) + func.count(HumanProposal.withdrawn_at)).where(
-            HumanProposal.event_id.in_(event_ids)
-        )
-    )
-
-
 def _reference_key(record: dict) -> tuple[str, str, int]:
     """Номер записи уникален внутри вида свидетельства; у заметки существенна и её версия."""
     return record["kind"], record["record_id"], record.get("revision", 0)
@@ -62,7 +42,7 @@ def _reference_key(record: dict) -> tuple[str, str, int]:
 
 def _lock_for_proposal(db: Session, event: StopEvent, refresh_context: Callable[[], OrgContext]) -> OrgContext:
     """Сериализует запись с командой мастера и перепроверяет доступ после ожидания."""
-    locked = db.scalar(select(StopEvent.id).where(StopEvent.id == event.id).with_for_update())
+    locked = proposal_crud.lock_event(db, event.id)
     ctx = refresh_context()
     if locked is None or not ctx.can("production.read", event.shift.machine.external_id):
         raise not_found("Событие не найдено.")
@@ -88,13 +68,7 @@ def submit_proposal(
     if refs:
         ctx.require("evidence.read", event.shift.machine.external_id)
     if key is not None:
-        previous = db.scalar(
-            select(HumanProposal).where(
-                HumanProposal.event_id == event.id,
-                HumanProposal.author_user_id == ctx.user.id,
-                HumanProposal.idempotency_key == key,
-            )
-        )
+        previous = proposal_crud.proposal_by_request(db, event.id, ctx.user.id, key)
         if previous is not None:
             if (category, comment, keys) != (
                 previous.category,
@@ -111,19 +85,16 @@ def submit_proposal(
             raise DecisionError("invalid_evidence", "Выберите действующие свидетельства этой остановки без повторов.")
         # Карточка содержит текст, который видел автор, даже если заметку потом исправили.
         snapshot = [{**ref, "text": available[_reference_key(ref)]} for ref in refs]
-    proposal = HumanProposal(
-        author_roles=ctx.roles_for("decisions.propose", event.shift.machine.external_id),
-        decision_revision=db.scalar(
-            select(func.coalesce(func.max(MasterDecision.revision), 0)).where(MasterDecision.event_id == event.id)
-        ),
+    proposal = proposal_crud.create(
+        db,
         event_id=event.id,
         author=ctx.user,
+        roles=ctx.roles_for("decisions.propose", event.shift.machine.external_id),
         category=category,
         comment=comment,
         evidence=snapshot,
-        idempotency_key=key,
+        key=key,
     )
-    db.add(proposal)
     db.commit()
     log_event(log, logging.INFO, "proposal.created", proposal_id=proposal.id, event_id=event.id)
     return proposal_dict(proposal, ctx.user.id), False
@@ -134,13 +105,12 @@ def withdraw_proposal(
 ) -> dict:
     """Отозвать своё предложение под блокировкой остановки, сохраняя историю и время первого отзыва."""
     ctx = _lock_for_proposal(db, event, refresh_context)
-    row = db.scalar(select(HumanProposal).where(HumanProposal.id == proposal_id, HumanProposal.event_id == event.id))
+    row = proposal_crud.proposal_for_event(db, event.id, proposal_id)
     if row is None:
         raise not_found("Предложение не найдено.")
     if row.author_user_id != ctx.user.id:
         raise forbidden("Отозвать предложение может только его автор.")
-    if row.withdrawn_at is None:
-        row.withdrawn_at = utcnow()
+    if proposal_crud.withdraw(row):
         db.commit()
         log_event(log, logging.INFO, "proposal.withdrawn", proposal_id=row.id, event_id=event.id)
     return proposal_dict(row, ctx.user.id)

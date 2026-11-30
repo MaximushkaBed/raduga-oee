@@ -19,22 +19,17 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.db.crud import equipment as equipment_crud
+from app.db.crud import investigations as investigations_crud
+from app.db.crud import shifts as shifts_crud
+from app.db.crud import sources as sources_crud
 from app.db.models.accounts import Organization
-from app.db.models.equipment import Machine
-from app.db.models.investigations import MasterNote
 from app.db.models.shifts import (
-    ControllerMessage,
-    Cycle,
-    PlannedBreak,
-    QualitySummary,
-    Shift,
     StateObservation,
-    StopEvent,
 )
-from app.db.models.sources import DataSource, RawRecord
+from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.shifts.intervals import contains_instant
 from app.sources import parser
@@ -91,15 +86,14 @@ def _parse(etype: str, row: dict[str, str], index: int) -> dict:
 def _stop_event(db: Session, org_id: str, source_id: str, st: StateObservation):
     """Создаёт StopEvent для закрытого STOP: разбирать незаконченную остановку нечего."""
     if st.state == "STOP" and st.end is not None:
-        db.add(
-            StopEvent(
-                organization_id=org_id,
-                source_id=source_id,
-                shift_id=st.shift_id,
-                state_record_id=st.record_id,
-                start=st.start,
-                end=st.end,
-            )
+        shifts_crud.create_stop_event(
+            db,
+            organization_id=org_id,
+            source_id=source_id,
+            shift_id=st.shift_id,
+            state_record_id=st.record_id,
+            start=st.start,
+            end=st.end,
         )
 
 
@@ -115,12 +109,7 @@ def _close_open_state(
     record_id: str | None = None,
 ):
     """Закрывает последнее наблюдение; после явного закрытия разрешает пробел до следующего."""
-    latest = db.scalar(
-        select(StateObservation)
-        .where(StateObservation.shift_id == shift_id)
-        .order_by(StateObservation.start.desc())
-        .limit(1)
-    )
+    latest = shifts_crud.last_state(db, shift_id)
     if record_id is not None and (latest is None or latest.record_id != record_id or latest.end is not None):
         raise StreamError(index, "state_not_open", "record_id")
     if latest is None:
@@ -149,8 +138,8 @@ def ingest_events(
     (эмулятор передаёт виртуальное время; без списка — момент приёма на сервере).
     Возвращает счётчики {"accepted", "duplicate"}. Commit делает вызывающий.
     """
-    machines = {mc.external_id: mc for mc in db.scalars(select(Machine).where(Machine.organization_id == org.id))}
-    seq = db.scalar(select(func.max(RawRecord.seq)).where(RawRecord.source_id == source.id)) or 0
+    machines = {mc.external_id: mc for mc in equipment_crud.machines_for_org(db, org.id)}
+    seq = sources_crud.last_sequence(db, source.id) or 0
     changed_shifts: set[str] = set()
     stats = {"accepted": 0, "duplicate": 0}
     now = utcnow()
@@ -166,44 +155,29 @@ def ingest_events(
         if len(key) > 256:
             raise StreamError(i, "record_key_too_long")
         payload_hash = parser.sha256(parser.canonical_payload(row))
-        prev = db.scalar(
-            select(RawRecord).where(
-                RawRecord.organization_id == org.id,
-                RawRecord.source_id == source.id,
-                RawRecord.schema == STREAM_TYPES[etype],
-                RawRecord.record_key == key,
-            )
-        )
+        prev = sources_crud.record_by_key(db, org.id, source.id, STREAM_TYPES[etype], key)
         if prev is not None:
             if prev.payload_hash != payload_hash:
                 raise StreamError(i, "conflict_existing_key")
             stats["duplicate"] += 1
             continue
 
-        shift_query = select(Shift).where(
-            Shift.source_id == source.id,
-            Shift.machine_id == machines[p["machine_id"]].id,
-            Shift.external_id == p["shift_id"],
+        shift, duplicate_fact = shifts_crud.stream_shift_and_fact(
+            db,
+            source.id,
+            machines[p["machine_id"]].id,
+            p["shift_id"],
+            cycle_no=p["cycle_no"] if etype == "cycle" else None,
+            break_start=p["start"] if etype == "planned_break" else None,
         )
-        # Архив различает исходные строки «01» и «1», а у станка это один номер цикла.
-        # Аналогично начало перерыва может быть записано с другим смещением UTC.
-        if etype in {"cycle", "planned_break"}:
-            same_fact = (
-                select(Cycle.id).where(Cycle.shift_id == Shift.id, Cycle.cycle_no == p["cycle_no"])
-                if etype == "cycle"
-                else select(PlannedBreak.id).where(PlannedBreak.shift_id == Shift.id, PlannedBreak.start == p["start"])
-            )
-            found = db.execute(shift_query.add_columns(same_fact.exists())).one_or_none()
-            if found and found[1]:
-                raise StreamError(i, "conflict_existing_key")
-            shift = found[0] if found else None
-        else:
-            shift = db.scalar(shift_query)
+        if duplicate_fact:
+            raise StreamError(i, "conflict_existing_key")
         if etype == "shift":
             # Смена уже есть в источнике, хотя её исходной записи нет: не перезаписываем молча.
             if shift is not None:
                 raise StreamError(i, "conflict_existing_key")
-            shift = Shift(
+            shift = shifts_crud.create_shift(
+                db,
                 organization_id=org.id,
                 source_id=source.id,
                 machine_id=machines[p["machine_id"]].id,
@@ -216,60 +190,53 @@ def ingest_events(
                 active_cavities=p["active_cavities"],
                 target_good=p["target_good"],
             )
-            db.add(shift)
             db.flush()
         elif shift is None:
             raise StreamError(i, "unknown_shift", "shift_id")
         elif field := parser.row_window_error(STREAM_TYPES[etype], p, shift.start, shift.end):
             raise StreamError(i, "outside_shift_window", field)
         elif etype == "planned_break":
-            db.add(PlannedBreak(shift_id=shift.id, start=p["start"], end=p["end"]))
+            shifts_crud.create_planned_break(db, shift_id=shift.id, start=p["start"], end=p["end"])
         elif etype == "state_change":
             # Переход ровно в момент конца смены не имеет длительности внутри неё — отклоняется.
             if not contains_instant(shift.start, shift.end, p["start"]):
                 raise StreamError(i, "outside_shift_window", "start")
             # Повтор старого перехода уже распознан по исходному ключу. Новое состояние закрытую смену не открывает.
             closed_key = "|".join((p["machine_id"], p["shift_id"]))
-            closed = db.scalar(
-                select(RawRecord.id).where(
-                    RawRecord.source_id == source.id,
-                    RawRecord.schema == "shift_end",
-                    RawRecord.record_key == closed_key,
-                )
-            )
+            closed = shifts_crud.shift_end_record(db, source.id, closed_key)
             if closed:
                 raise StreamError(i, "shift_closed", "shift_id")
             _close_open_state(db, org.id, source.id, shift.id, p["start"], i, field="start")
-            db.add(
-                StateObservation(
-                    shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=None, state=p["state"]
-                )
+            shifts_crud.create_state_observation(
+                db, shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=None, state=p["state"]
             )
         elif etype == "cycle":
-            db.add(
-                Cycle(
-                    shift_id=shift.id,
-                    cycle_no=p["cycle_no"],
-                    end=p["end"],
-                    duration_s=p["duration_s"],
-                    produced=p["produced"],
-                )
+            shifts_crud.create_cycle(
+                db,
+                shift_id=shift.id,
+                cycle_no=p["cycle_no"],
+                end=p["end"],
+                duration_s=p["duration_s"],
+                produced=p["produced"],
             )
         elif etype == "message":
-            db.add(ControllerMessage(shift_id=shift.id, record_id=p["record_id"], time=p["time"], message=p["message"]))
+            shifts_crud.create_controller_message(
+                db, shift_id=shift.id, record_id=p["record_id"], time=p["time"], message=p["message"]
+            )
         elif etype == "note":
-            db.add(
-                MasterNote(
-                    shift_id=shift.id,
-                    record_id=p["record_id"],
-                    start=p["start"],
-                    end=p["end"],
-                    comment=p["comment"],
-                    origin="import",
-                )
+            investigations_crud.create_master_note(
+                db,
+                shift_id=shift.id,
+                record_id=p["record_id"],
+                start=p["start"],
+                end=p["end"],
+                comment=p["comment"],
+                origin="import",
             )
         elif etype == "quality":
-            db.add(QualitySummary(shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]))
+            shifts_crud.create_quality_summary(
+                db, shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]
+            )
         elif etype in {"state_end", "shift_end"}:
             if not shift.start < p["end"] <= shift.end:
                 raise StreamError(i, "outside_shift_window", "end")
@@ -286,28 +253,25 @@ def ingest_events(
 
         # seq — сквозной порядок принятых событий источника; он же номер «строки» потока.
         seq += 1
-        db.add(
-            RawRecord(
-                organization_id=org.id,
-                source_id=source.id,
-                batch_id=None,
-                schema=STREAM_TYPES[etype],
-                record_key=key,
-                filename="stream",
-                row_number=seq,
-                payload=row,
-                payload_hash=payload_hash,
-                available_at=(available_at[i] if available_at else now),
-                ingested_at=now,
-                seq=seq,
-            )
+        sources_crud.create_raw_record(
+            db,
+            organization_id=org.id,
+            source_id=source.id,
+            batch_id=None,
+            schema=STREAM_TYPES[etype],
+            record_key=key,
+            filename="stream",
+            row_number=seq,
+            payload=row,
+            payload_hash=payload_hash,
+            available_at=(available_at[i] if available_at else now),
+            ingested_at=now,
+            seq=seq,
         )
         db.flush()
         stats["accepted"] += 1
         changed_shifts.add(shift.id)
     if changed_shifts:
         # Одна версия на принятую пачку каждой смены. Откат фактов откатывает и сигнал для графика.
-        db.execute(
-            update(Shift).where(Shift.id.in_(changed_shifts)).values(telemetry_revision=Shift.telemetry_revision + 1)
-        )
+        shifts_crud.increment_telemetry_revision(db, changed_shifts)
     return stats

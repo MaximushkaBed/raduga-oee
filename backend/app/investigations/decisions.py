@@ -11,11 +11,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.db.models.investigations import CauseAssessment, MasterDecision
+from app.db.crud import investigations as investigations_crud
+from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.investigations.assessments import latest_assessment
 from app.investigations.decision_queries import current_decision, decision_response
@@ -50,9 +50,7 @@ def save_decision(
 ) -> dict:
     """Сериализует команды одной остановки и возвращает ревизию команды и текущую сводку смены."""
     ctx.require("decisions.confirm", event.shift.machine.external_id)
-    locked_id = db.scalar(
-        select(StopEvent.id).where(StopEvent.id == event.id, StopEvent.organization_id == ctx.org.id).with_for_update()
-    )
+    locked_id = investigations_crud.lock_scoped_stop(db, event.id, ctx.org.id)
     if locked_id is None:
         raise DecisionError("not_found", "Событие не найдено.")
     # Пока второй мастер ждал первого, его сессия или назначение могли измениться.
@@ -73,13 +71,7 @@ def _find_replay(
     """Возвращает применённую команду автора. Повторное использование ключа с иным вводом даёт конфликт."""
     if idempotency_key is None:
         return None
-    previous = db.scalar(
-        select(MasterDecision).where(
-            MasterDecision.event_id == event.id,
-            MasterDecision.author_user_id == author_id,
-            MasterDecision.idempotency_key == idempotency_key,
-        )
-    )
+    previous = investigations_crud.decision_by_request(db, event.id, author_id, idempotency_key)
     if previous is not None:
         # Каждая принятая команда продвигала версию ровно на единицу, в том числе до этого обновления.
         reference_changed = (
@@ -103,13 +95,7 @@ def _assessment_reference(db: Session, event: StopEvent, command: ConfirmDecisio
         return latest.id if latest and latest.status not in {"running", "error"} else None
     if reference is None:
         return None
-    assessment_id = db.scalar(
-        select(CauseAssessment.id).where(
-            CauseAssessment.event_id == event.id,
-            CauseAssessment.id == reference,
-            CauseAssessment.status.in_(("proposed", "needs_clarification", "insufficient_evidence")),
-        )
-    )
+    assessment_id = investigations_crud.completed_assessment_id(db, event.id, reference)
     if assessment_id is None:
         raise DecisionError("invalid_assessment", "Выберите завершённую оценку этой остановки.")
     return assessment_id
@@ -125,7 +111,8 @@ def _append_decision(
     version = current.revision if current else 0
     if command.expected_version != version:
         raise DecisionError("version_conflict", "Запись изменилась. Обновите данные.", current_version=version)
-    applied = MasterDecision(
+    applied = investigations_crud.create_master_decision(
+        db,
         event_id=event.id,
         revision=version + 1,
         category=command.category,
@@ -135,6 +122,5 @@ def _append_decision(
         author_user_id=author_id,
         idempotency_key=idempotency_key,
     )
-    db.add(applied)
     db.flush()
     return applied

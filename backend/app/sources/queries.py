@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.errors import not_found
-from app.db.models.simulation import SimulationRun
+from app.db.crud import simulation as simulation_crud
+from app.db.crud import sources as sources_crud
 from app.db.models.sources import DataSource
 from app.db.models.sources import payload_identifier as payload_identifier
 
@@ -23,8 +23,7 @@ def get_source(db: Session, ctx: OrgContext, slug: str, *, for_update: bool = Fa
 
     Сам источник — метаданные: доступ к содержимому проверяется дальше по станку каждой смены или записи.
     """
-    query = select(DataSource).where(DataSource.organization_id == ctx.org.id, DataSource.slug == slug)
-    src = db.scalar(query.with_for_update() if for_update else query)
+    src = sources_crud.find_source(db, ctx.org.id, slug, for_update=for_update)
     if src is None:
         raise not_found("Источник не найден.")
     return src
@@ -36,5 +35,5 @@ def source_clock(db: Session, source_id: str) -> datetime | None:
     Для источника прогона эмулятора — его виртуальные часы (всё позже ещё «не произошло», ADR-0009);
     для импортированного источника границы нет — None.
     """
-    run = db.scalar(select(SimulationRun).where(SimulationRun.source_id == source_id))
+    run = simulation_crud.by_source(db, source_id)
     return run.virtual_now if run else None

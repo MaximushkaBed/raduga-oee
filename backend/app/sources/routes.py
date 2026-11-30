@@ -9,7 +9,6 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -17,7 +16,7 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core import errors
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
-from app.db.models.sources import DataSource, RawRecord
+from app.db.crud import sources as sources_crud
 from app.db.session import get_db
 from app.observability import log_event
 from app.sources import catalog, ingestion
@@ -37,7 +36,7 @@ def sources(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db
     if not ctx.can_any("sources.metadata.read"):
         raise forbidden("Нет доступа к источникам.")
     out = []
-    for src in db.scalars(select(DataSource).where(DataSource.organization_id == ctx.org.id)):
+    for src in sources_crud.sources_for_org(db, ctx.org.id):
         out.append(
             {
                 "slug": src.slug,
@@ -65,31 +64,22 @@ def raw_records(
 ):
     """Исходные строки источника как пришли («Открыть в источнике»). Право sources.raw.read на станок строки."""
     src = source_queries.get_source(db, ctx, source)
-    query = select(RawRecord).where(
-        RawRecord.organization_id == ctx.org.id, RawRecord.source_id == src.id, RawRecord.schema == schema
+    records = sources_crud.record_page(
+        db,
+        ctx.org.id,
+        src.id,
+        schema,
+        ctx.machines_with("sources.raw.read"),
+        limit=limit,
+        cursor=cursor,
+        batch_id=batch_id,
+        filename=filename,
+        record_key=record_key,
+        record_id=record_id,
+        shift=shift,
     )
-    if record_key:
-        query = query.where(RawRecord.record_key == record_key)
-    # Область и фильтры применяем до ограничения страницы, иначе чужие записи вытесняют доступные.
-    query = query.where(source_queries.payload_identifier("machine_id").in_(ctx.machines_with("sources.raw.read")))
-    if shift:
-        query = query.where(source_queries.payload_identifier("shift_id") == shift.strip())
-    if record_id:
-        query = query.where(source_queries.payload_identifier("record_id") == record_id.strip())
-    if batch_id is not None:
-        query = query.where(RawRecord.batch_id == batch_id)
-    if filename is not None:
-        query = query.where(RawRecord.filename == filename)
-    if cursor is not None:
-        # Номера строк в разных CSV повторяются. Курсор обозначает последнюю видимую строку
-        # в порядке (номер, id). После отзыва прав эта граница тоже становится недоступна.
-        anchor = db.execute(
-            query.with_only_columns(RawRecord.row_number, RawRecord.id).where(RawRecord.id == cursor)
-        ).one_or_none()
-        if anchor is None:
-            raise errors.not_found("Исходная запись не найдена.")
-        query = query.where(tuple_(RawRecord.row_number, RawRecord.id) > (anchor.row_number, anchor.id))
-    records = db.scalars(query.order_by(RawRecord.row_number, RawRecord.id).limit(limit + 1)).all()
+    if records is None:
+        raise errors.not_found("Исходная запись не найдена.")
     rows = []
     for rec in records[:limit]:
         rows.append(

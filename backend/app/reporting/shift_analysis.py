@@ -9,18 +9,19 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.config import get_settings
 from app.core.errors import not_found
 from app.core.timezone import iso, local_date
+from app.db.crud import shifts as shifts_crud
+from app.db.crud import sources as sources_crud
 from app.db.models.shifts import Cycle, Shift
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.investigations.decision_queries import pending_count
-from app.investigations.events import event_permissions, event_row
+from app.investigations.events import event_permissions, event_rows
 from app.investigations.evidence import interval_evidence, interval_evidence_ids
 from app.shifts import metrics
 from app.shifts.intervals import cycle_window_error
@@ -67,20 +68,10 @@ def list_shifts(
     Смены станков вне области молча пропускаются: список не раскрывает их существование.
     """
     allowed = ctx.machines_with("production.read")
-    query = (
-        select(Shift)
-        .where(Shift.organization_id == ctx.org.id, Shift.source_id == source.id)
-        .order_by(Shift.start, Shift.external_id)
-    )
-    if until is not None:
-        query = query.where(Shift.end <= until)
-    out = []
-    for shift in db.scalars(query):
-        machine_ext = shift.machine.external_id
-        if machine_ext not in allowed or (machine and machine_ext != machine):
-            continue
-        out.append(shift_summary(db, shift, source))
-    return out
+    if machine:
+        allowed &= {machine}
+    shifts = shifts_crud.visible_shifts(db, ctx.org.id, source.id, allowed, until)
+    return [shift_summary(db, shift, source) for shift in shifts]
 
 
 def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
@@ -94,8 +85,8 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
     inp = shift_input(db, shift)
     calc = metrics.compute(inp)
     episodes = metrics.slowdown_episodes(inp)
-    source = db.get(DataSource, shift.source_id)
-    events = [event_row(db, ev) for ev in shift_events(db, shift)]
+    source = sources_crud.get_data_source(db, shift.source_id)
+    events = event_rows(db, shift_events(db, shift))
     by_category = metrics.downtime_by_category_seconds(
         inp, {row["record_id"]: row["decision"]["category"] for row in events if row["decision"]}
     )
@@ -209,7 +200,7 @@ def episode_detail(db: Session, ctx: OrgContext, shift: Shift, index: int) -> di
     if ep is None:
         raise not_found("Эпизод замедления не найден.")
     cycles = [c for c in inp.cycles if ep["first_cycle_no"] <= c.cycle_no <= ep["last_cycle_no"]]
-    source = db.get(DataSource, shift.source_id)
+    source = sources_crud.get_data_source(db, shift.source_id)
     machine_ext = shift.machine.external_id
     window_start = max(ep["start"] - EPISODE_WINDOW_PAD, shift.start)
     window_end = min(ep["end"] + EPISODE_WINDOW_PAD, inp.horizon)

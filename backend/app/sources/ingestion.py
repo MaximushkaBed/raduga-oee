@@ -23,23 +23,15 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db.crud import equipment as equipment_crud
+from app.db.crud import investigations as investigations_crud
+from app.db.crud import shifts as shifts_crud
+from app.db.crud import sources as sources_crud
 from app.db.models.accounts import Organization
-from app.db.models.equipment import Machine
-from app.db.models.investigations import MasterNote
-from app.db.models.shifts import (
-    ControllerMessage,
-    Cycle,
-    PlannedBreak,
-    QualitySummary,
-    Shift,
-    StateObservation,
-    StopEvent,
-)
-from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
+from app.db.models.sources import DataSource, ImportBatch, SourceFile
 from app.db.types import utcnow
 from app.sources import parser
 from app.sources.parser import Analysis, Row, add_error, machine_ids, parse_files, sha256, sha256_bytes
@@ -105,25 +97,16 @@ def _existing_hashes(db: Session, org: Organization, source: DataSource, rows: l
     for schema, keys in keys_by_schema.items():
         ordered = sorted(keys)
         for start in range(0, len(ordered), KEY_LOOKUP_CHUNK):
-            query = select(RawRecord.record_key, RawRecord.payload_hash).where(
-                RawRecord.organization_id == org.id,
-                RawRecord.source_id == source.id,
-                RawRecord.schema == schema,
-                RawRecord.record_key.in_(ordered[start : start + KEY_LOOKUP_CHUNK]),
-            )
-            for record_key, payload_hash in db.execute(query):
+            for record_key, payload_hash in sources_crud.hashes_for_keys(
+                db, org.id, source.id, schema, ordered[start : start + KEY_LOOKUP_CHUNK]
+            ):
                 found[(schema, record_key)] = payload_hash
     return found
 
 
 def _source_shifts(db: Session, org: Organization, source: DataSource) -> dict[tuple[str, str], str]:
     """Принятые смены источника: (станок, смена) → id; одним запросом, без ленивой загрузки станка на смену."""
-    query = (
-        select(Machine.external_id, Shift.external_id, Shift.id)
-        .join(Machine, Shift.machine_id == Machine.id)
-        .where(Shift.organization_id == org.id, Shift.source_id == source.id)
-    )
-    return {(machine_ext, shift_ext): shift_id for machine_ext, shift_ext, shift_id in db.execute(query)}
+    return shifts_crud.shift_ids_for_source(db, org.id, source.id)
 
 
 def analyze(db: Session, org: Organization, source: DataSource, files: list[tuple[str, bytes]]) -> Analysis:
@@ -136,7 +119,7 @@ def analyze(db: Session, org: Organization, source: DataSource, files: list[tupl
     an = Analysis()
     parse_files(files, an)
 
-    machines = {mc.external_id: mc for mc in db.scalars(select(Machine).where(Machine.organization_id == org.id))}
+    machines = {mc.external_id: mc for mc in equipment_crud.machines_for_org(db, org.id)}
     existing = _existing_hashes(db, org, source, an.rows)
     existing_shifts = set(_source_shifts(db, org, source))
 
@@ -272,7 +255,8 @@ def create_preview(
         add_error(an, None, None, "machine_id", "machine_outside_scope")
     else:
         an = analyze(db, org, source, files)
-    batch = ImportBatch(
+    batch = sources_crud.create_import_batch(
+        db,
         organization_id=org.id,
         source_id=source.id,
         status="preview",
@@ -280,19 +264,17 @@ def create_preview(
         created_by=user_id,
         report=an.report(),
     )
-    db.add(batch)
     db.flush()
     # Сопоставление по позиции, а не по имени: в пакете могут быть одноимённые файлы.
     for position, ((filename, data), entry) in enumerate(zip(files, an.files, strict=True)):
-        db.add(
-            SourceFile(
-                batch_id=batch.id,
-                position=position,
-                filename=filename,
-                schema=entry["schema"],
-                sha256=entry["sha256"],
-                content_bytes=data,
-            )
+        sources_crud.create_source_file(
+            db,
+            batch_id=batch.id,
+            position=position,
+            filename=filename,
+            schema=entry["schema"],
+            sha256=entry["sha256"],
+            content_bytes=data,
         )
     db.commit()
     return batch
@@ -308,23 +290,11 @@ def _lock_source_and_batch(db: Session, org: Organization, batch_id: str) -> tup
     быть загружены этой сессией раньше (до захвата) и остаться в identity map с прежним статусом.
     """
     # Идентификатор источника читается колонкой, а не объектом: identity map здесь не участвует.
-    source_id = db.scalar(
-        select(ImportBatch.source_id).where(ImportBatch.id == batch_id, ImportBatch.organization_id == org.id)
-    )
+    source_id = sources_crud.batch_source_id(db, batch_id, org.id)
     if source_id is None:
         raise BatchNotFound(batch_id)
-    source = db.scalar(
-        select(DataSource)
-        .where(DataSource.id == source_id, DataSource.organization_id == org.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    batch = db.scalar(
-        select(ImportBatch)
-        .where(ImportBatch.id == batch_id, ImportBatch.organization_id == org.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    source = sources_crud.lock_source(db, source_id, org.id)
+    batch = sources_crud.lock_batch(db, batch_id, org.id)
     if source is None or batch is None or batch.source_id != source.id:
         raise BatchNotFound(batch_id)
     return source, batch
@@ -428,27 +398,27 @@ def _insert_new_rows(db: Session, org: Organization, source: DataSource, batch: 
 
     Вызывается под блокировкой источника; фиксацию делает commit_import, весь пакет — одна транзакция.
     """
-    machines = {mc.external_id: mc for mc in db.scalars(select(Machine).where(Machine.organization_id == org.id))}
+    machines = {mc.external_id: mc for mc in equipment_crud.machines_for_org(db, org.id)}
     shift_ids = _source_shifts(db, org, source)
     for schema in ORDER:
         for r in (x for x in an.new_rows if x.schema == schema):
             p = r.parsed
-            db.add(
-                RawRecord(
-                    organization_id=org.id,
-                    source_id=source.id,
-                    batch_id=batch.id,
-                    schema=schema,
-                    record_key=r.key,
-                    filename=r.filename,
-                    row_number=r.row_number,
-                    payload=r.payload,
-                    payload_hash=r.payload_hash,
-                )
+            sources_crud.create_raw_record(
+                db,
+                organization_id=org.id,
+                source_id=source.id,
+                batch_id=batch.id,
+                schema=schema,
+                record_key=r.key,
+                filename=r.filename,
+                row_number=r.row_number,
+                payload=r.payload,
+                payload_hash=r.payload_hash,
             )
             shift_key = (p["machine_id"], p["shift_id"])
             if schema == "shifts":
-                sh = Shift(
+                sh = shifts_crud.create_shift(
+                    db,
                     organization_id=org.id,
                     source_id=source.id,
                     machine_id=machines[p["machine_id"]].id,
@@ -461,52 +431,50 @@ def _insert_new_rows(db: Session, org: Organization, source: DataSource, batch: 
                     active_cavities=p["active_cavities"],
                     target_good=p["target_good"],
                 )
-                db.add(sh)
                 db.flush()  # id смены нужен зависимым записям ниже
                 shift_ids[shift_key] = sh.id
                 continue
             sid = shift_ids[shift_key]
             if schema == "states":
-                db.add(
-                    StateObservation(
-                        shift_id=sid, record_id=p["record_id"], start=p["start"], end=p["end"], state=p["state"]
-                    )
+                shifts_crud.create_state_observation(
+                    db, shift_id=sid, record_id=p["record_id"], start=p["start"], end=p["end"], state=p["state"]
                 )
                 if p["state"] == "STOP":
-                    db.add(
-                        StopEvent(
-                            organization_id=org.id,
-                            source_id=source.id,
-                            shift_id=sid,
-                            state_record_id=p["record_id"],
-                            start=p["start"],
-                            end=p["end"],
-                        )
-                    )
-            elif schema == "cycles":
-                db.add(
-                    Cycle(
+                    shifts_crud.create_stop_event(
+                        db,
+                        organization_id=org.id,
+                        source_id=source.id,
                         shift_id=sid,
-                        cycle_no=p["cycle_no"],
-                        end=p["end"],
-                        duration_s=p["duration_s"],
-                        produced=p["produced"],
-                    )
-                )
-            elif schema == "messages":
-                db.add(ControllerMessage(shift_id=sid, record_id=p["record_id"], time=p["time"], message=p["message"]))
-            elif schema == "notes":
-                db.add(
-                    MasterNote(
-                        shift_id=sid,
-                        record_id=p["record_id"],
+                        state_record_id=p["record_id"],
                         start=p["start"],
                         end=p["end"],
-                        comment=p["comment"],
-                        origin="import",
                     )
+            elif schema == "cycles":
+                shifts_crud.create_cycle(
+                    db,
+                    shift_id=sid,
+                    cycle_no=p["cycle_no"],
+                    end=p["end"],
+                    duration_s=p["duration_s"],
+                    produced=p["produced"],
+                )
+            elif schema == "messages":
+                shifts_crud.create_controller_message(
+                    db, shift_id=sid, record_id=p["record_id"], time=p["time"], message=p["message"]
+                )
+            elif schema == "notes":
+                investigations_crud.create_master_note(
+                    db,
+                    shift_id=sid,
+                    record_id=p["record_id"],
+                    start=p["start"],
+                    end=p["end"],
+                    comment=p["comment"],
+                    origin="import",
                 )
             elif schema == "quality":
-                db.add(QualitySummary(shift_id=sid, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]))
+                shifts_crud.create_quality_summary(
+                    db, shift_id=sid, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]
+                )
             elif schema == "planned_breaks":
-                db.add(PlannedBreak(shift_id=sid, start=p["start"], end=p["end"]))
+                shifts_crud.create_planned_break(db, shift_id=sid, start=p["start"], end=p["end"])

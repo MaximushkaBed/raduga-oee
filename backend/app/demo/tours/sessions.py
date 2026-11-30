@@ -6,7 +6,6 @@ import secrets
 from datetime import timedelta
 
 from fastapi import HTTPException, Request
-from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import COOKIE, token_digest
@@ -14,6 +13,7 @@ from app.accounts.demo_accounts import is_role_switch_account
 from app.accounts.dependencies import current_user, org_context
 from app.core.errors import forbidden, not_found
 from app.db.base import new_id
+from app.db.crud import demo as demo_crud
 from app.db.models.accounts import User
 from app.db.models.demo import DemoSession
 from app.db.types import utcnow
@@ -82,22 +82,14 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | N
     guest = request.cookies.get(GUEST_COOKIE, "")
     owner = _owner(request, user, body.organization, guest)
     # Один владелец может одновременно открыть две вкладки до появления первой строки сессии.
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:owner, 0))"), {"owner": owner})
+    demo_crud.lock_owner(db, owner)
     if user is not None:
         db.expire_all()
         user = current_user(request, db)
         ctx = _origin(db, user, body.organization)
         if body.return_shift_id:
             get_shift(db, ctx, body.return_shift_id)
-    active = db.scalar(
-        select(DemoSession)
-        .where(
-            DemoSession.owner_hash == owner,
-            DemoSession.dataset_version == dataset.version,
-            DemoSession.expires_at > utcnow(),
-        )
-        .with_for_update()
-    )
+    active = demo_crud.active_tour_for_update(db, owner, dataset.version)
     if active and (body.restart_from is None or active.replaces_id == body.restart_from):
         return view(db, active), None, False
     if body.restart_from and (active is None or active.id != body.restart_from):
@@ -107,12 +99,8 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | N
     if user is None:
         # Публичная команда импортирует полную учебную смену. Ограничиваем число одновременно живущих
         # гостевых копий независимо от числа браузеров и процессов API.
-        db.execute(text("SELECT pg_advisory_xact_lock(514702, 1)"))
-        guest_count = db.scalar(
-            select(func.count())
-            .select_from(DemoSession)
-            .where(DemoSession.origin_slug.is_(None), DemoSession.expires_at > utcnow())
-        )
+        demo_crud.lock_guest_capacity(db)
+        guest_count = demo_crud.active_guest_count(db)
         if guest_count >= MAX_GUEST_SESSIONS:
             raise HTTPException(429, {"code": "demo_capacity", "message": "Все гостевые учебные места заняты."})
     # Забираем не больше одной просроченной копии за создание новой. При отсутствии трафика
@@ -122,14 +110,7 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | N
     if user is None:
         # Два тура одного браузера используют выданный сервером секрет. Произвольная cookie
         # без действующей копии не становится ключом новой сессии.
-        known_guest = active is not None or (
-            guest
-            and db.scalar(
-                select(DemoSession.id)
-                .where(DemoSession.owner_hash == owner, DemoSession.expires_at > utcnow())
-                .limit(1)
-            )
-        )
+        known_guest = active is not None or (guest and demo_crud.active_session_id(db, owner))
         issued = guest if known_guest else secrets.token_urlsafe(32)
         owner = _owner(request, None, None, issued)
     sid = new_id()
@@ -142,8 +123,14 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | N
         raise HTTPException(
             503, {"code": "demo_dataset_unavailable", "message": "Учебный набор временно недоступен."}
         ) from exc
-    tour = DemoSession(
-        id=sid,
+    if user is not None:
+        # Импорт занимает время. Отзыв роли или завершение рабочей сессии до выдачи копии
+        # должен откатить всю подготовку.
+        db.expire_all()
+        _origin(db, current_user(request, db), body.organization)
+    tour = demo_crud.create_tour(
+        db,
+        session_id=sid,
         owner_hash=owner,
         origin_slug=body.organization,
         return_shift_id=body.return_shift_id,
@@ -154,12 +141,6 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | N
         expires_at=utcnow() + TTL,
         replaces_id=body.restart_from,
     )
-    if user is not None:
-        # Импорт занимает время. Отзыв роли или завершение рабочей сессии до выдачи копии
-        # должен откатить всю подготовку.
-        db.expire_all()
-        _origin(db, current_user(request, db), body.organization)
-    db.add(tour)
     # Проверяем наличие целевой остановки до публикации всей копии.
     result = view(db, tour)
     db.commit()
@@ -171,10 +152,7 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | N
 
 def owned(db: Session, request: Request, sid: str, *, check_origin: bool = True) -> DemoSession:
     """При записи проверяет владельца и TTL после блокировки, в том числе при конкурирующем перезапуске."""
-    stmt = select(DemoSession).where(DemoSession.id == sid)
-    if request.method != "GET":
-        stmt = stmt.with_for_update()
-    tour = db.scalar(stmt.execution_options(populate_existing=True))
+    tour = demo_crud.get_tour(db, sid, for_update=request.method != "GET")
     db.expire_all()
     user = _user(request, db)
     if tour is None or tour.expires_at <= utcnow() or bool(tour.origin_slug) != bool(user):

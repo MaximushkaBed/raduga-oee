@@ -9,12 +9,11 @@ from __future__ import annotations
 from collections import Counter
 
 from fastapi import HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.timezone import iso, local_date
-from app.db.models.shifts import Shift
+from app.db.crud import shifts as shifts_crud
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.investigations.decision_queries import latest_decisions, needs_review
@@ -33,13 +32,7 @@ def overview_summary(db: Session, ctx: OrgContext, source: DataSource, day: str 
     Дата без смен — 404 no_shifts_for_date со списком доступных дат.
     """
     allowed = ctx.machines_with("production.read")
-    all_shifts = [
-        shift
-        for shift in db.scalars(
-            select(Shift).where(Shift.organization_id == ctx.org.id, Shift.source_id == source.id).order_by(Shift.start)
-        )
-        if shift.machine.external_id in allowed
-    ]
+    all_shifts = shifts_crud.visible_shifts(db, ctx.org.id, source.id, allowed)
     dates = sorted({local_date(shift.start) for shift in all_shifts})
     if day is None:
         day = dates[-1] if dates else None

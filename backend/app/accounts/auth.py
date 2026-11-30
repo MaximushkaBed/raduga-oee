@@ -29,11 +29,11 @@ from datetime import timedelta
 from functools import lru_cache
 
 from fastapi import HTTPException, Response
-from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.core.config import CONTRACTS_DIR, get_settings
-from app.db.models.accounts import AuthSession, Organization, User
+from app.db.crud import accounts as accounts_crud
+from app.db.models.accounts import Organization, User
 from app.db.types import utcnow
 
 COOKIE = "raduga_session"
@@ -104,14 +104,13 @@ def create_session(db: Session, user: User, *, replace_token: str | None = None)
     """Создаёт сессию на SESSION_DAYS дней и возвращает токен для cookie (в БД сохраняется только хеш)."""
     if replace_token:
         # При смене роли прежняя сессия закрывается в той же транзакции, что и выдача новой.
-        db.execute(delete(AuthSession).where(AuthSession.token_hash == token_digest(replace_token)))
+        accounts_crud.delete_session(db, token_digest(replace_token))
     token = secrets.token_urlsafe(SESSION_TOKEN_BYTES)
-    db.add(
-        AuthSession(
-            token_hash=token_digest(token),
-            user_id=user.id,
-            expires_at=utcnow() + timedelta(days=get_settings().session_days),
-        )
+    accounts_crud.create_auth_session(
+        db,
+        token_hash=token_digest(token),
+        user_id=user.id,
+        expires_at=utcnow() + timedelta(days=get_settings().session_days),
     )
     db.commit()
     return token
@@ -121,10 +120,8 @@ def drop_session(db: Session, token: str | None) -> None:
     """Удаляет сессию по токену из cookie; отсутствующий или неизвестный токен — не ошибка."""
     if not token:
         return
-    session = db.get(AuthSession, token_digest(token))
-    if session:
-        db.delete(session)
-        db.commit()
+    accounts_crud.delete_session(db, token_digest(token))
+    db.commit()
 
 
 @dataclass

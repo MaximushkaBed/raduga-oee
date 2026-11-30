@@ -23,10 +23,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models.accounts import AccessAudit, Membership, Organization, RoleAssignment, User
+from app.db.crud import accounts as accounts_crud
+from app.db.models.accounts import Membership, Organization, RoleAssignment, User
 
 # Постоянный ID отличает созданный seed учебный стенд от организации с таким же адресом.
 ROLE_SWITCH_ORG_ID = "6aa6cf8a-8749-4509-a77a-4e5063784c02"
@@ -95,11 +95,11 @@ def session_access_matches(db: Session, user: User) -> bool:
     account = next((entry for entry in ROLE_SWITCH_ACCOUNTS.values() if entry.username == user.username), None)
     if account is None:
         return False
-    memberships = db.scalars(select(Membership).where(Membership.user_id == user.id)).all()
+    memberships = accounts_crud.memberships_for_user(db, user.id)
     if len(memberships) != 1:
         return False
     ms = memberships[0]
-    org = db.get(Organization, ms.organization_id)
+    org = accounts_crud.get_organization(db, ms.organization_id)
     return bool(
         org
         and org.id == ROLE_SWITCH_ORG_ID
@@ -116,7 +116,7 @@ def check_isolated_org(db: Session, org: Organization) -> None:
     """
     if org.id != ROLE_SWITCH_ORG_ID:
         raise RoleSwitchUnavailable("demo_unavailable", "Адрес учебной организации уже занят.")
-    for ms in db.scalars(select(Membership).where(Membership.organization_id == org.id)):
+    for ms in accounts_crud.memberships_for_org(db, org.id):
         if any(a.role == "owner" for a in ms.assignments):
             raise RoleSwitchUnavailable("demo_unavailable", "Учебная организация занята: переключатель отключён.")
 
@@ -130,15 +130,12 @@ def enforce_fixed_access(db: Session, org: Organization, user: User, account: Fi
     """
     if not is_role_switch_account(user) or not user.is_active:
         raise RoleSwitchUnavailable("demo_unavailable", "Учебная учётка недоступна.")
-    foreign = db.scalar(
-        select(Membership.id).where(Membership.user_id == user.id, Membership.organization_id != org.id)
-    )
+    foreign = accounts_crud.other_membership_id(db, user.id, org.id)
     if foreign is not None:
         raise RoleSwitchUnavailable("demo_unavailable", "Учебная учётка недоступна.")
-    ms = db.scalar(select(Membership).where(Membership.user_id == user.id, Membership.organization_id == org.id))
+    ms = accounts_crud.membership_for_user(db, user.id, org.id)
     if ms is None:
-        ms = Membership(user_id=user.id, organization_id=org.id, status="active", revision=0)
-        db.add(ms)
+        ms = accounts_crud.create_membership(db, user_id=user.id, organization_id=org.id, status="active", revision=0)
         db.flush()
     before = {"status": ms.status, "assignments": _snapshot(ms)}
     expected = account.assignments()
@@ -151,15 +148,14 @@ def enforce_fixed_access(db: Session, org: Organization, user: User, account: Fi
     )
     ms.status = "active"
     ms.revision += 1
-    db.add(
-        AccessAudit(
-            organization_id=org.id,
-            actor_user_id=None,  # системное восстановление эталона, а не действие участника
-            membership_id=ms.id,
-            action="assignments_changed",
-            before=before,
-            after={"status": "active", "assignments": expected},
-        )
+    accounts_crud.create_access_audit(
+        db,
+        organization_id=org.id,
+        actor_user_id=None,  # системное восстановление эталона, а не действие участника
+        membership_id=ms.id,
+        action="assignments_changed",
+        before=before,
+        after={"status": "active", "assignments": expected},
     )
     db.flush()
     return ms
@@ -171,8 +167,8 @@ def resolve_account(db: Session, role: str) -> User:
     Не создаёт ни организацию, ни учётки: их заводит только seed-команда (app.demo.seed).
     """
     account = ROLE_SWITCH_ACCOUNTS[role]
-    org = db.scalar(select(Organization).where(Organization.slug == ROLE_SWITCH_ORG).with_for_update(key_share=True))
-    user = db.scalar(select(User).where(User.username == account.username))
+    org = accounts_crud.lock_organization_by_slug(db, ROLE_SWITCH_ORG)
+    user = accounts_crud.user_by_name(db, account.username)
     if org is None or user is None:
         raise RoleSwitchUnavailable(
             "demo_not_ready", "Учебные роли не подготовлены: выполните seed-команду демо при DEMO_MODE=on."

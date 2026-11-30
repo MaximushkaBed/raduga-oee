@@ -3,13 +3,12 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request, Response
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import API_PREFIX, get_settings
 from app.core.errors import forbidden, not_found
+from app.db.crud import investigations as investigations_crud
 from app.db.models.demo import DemoSession
-from app.db.models.investigations import MasterDecision
 from app.db.session import get_db
 from app.demo.tours import datasets, sessions, workspace
 from app.demo.tours.schemas import CompleteStep, Id, ReturnContext, SessionView, StartTour, TourOverview
@@ -147,12 +146,8 @@ def decide(
     if tour.completed_steps != 2:
         # После перехода к результату потерянный HTTP-ответ можно получить по старому ключу.
         # Блокировка демосессии удерживается до commit решения; новый ключ после шага 3 запрещён.
-        replay = idempotency_key is not None and db.scalar(
-            select(MasterDecision.id).where(
-                MasterDecision.event_id == event.id,
-                MasterDecision.author_user_id == ctx.user.id,
-                MasterDecision.idempotency_key == idempotency_key,
-            )
+        replay = idempotency_key is not None and investigations_crud.decision_id_by_request(
+            db, event.id, ctx.user.id, idempotency_key
         )
         if not replay:
             raise HTTPException(

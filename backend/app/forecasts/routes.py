@@ -9,7 +9,7 @@ from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
-from app.db.models.simulation import SimulationRun
+from app.db.crud import simulation as simulation_crud
 from app.db.session import get_db
 from app.forecasts import explanation
 from app.forecasts import queries as forecast_queries
@@ -41,7 +41,7 @@ def forecasts_list(ctx: OrgContext = Depends(org_context), db: Session = Depends
 def forecast_get(forecast_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Прогноз с его прогоном и экраном прогноза. Право scenarios.read на станок прогона."""
     forecast = forecast_queries.get_forecast(db, ctx, forecast_id)
-    run = db.get(SimulationRun, forecast.run_id)
+    run = simulation_crud.get_simulation_run(db, forecast.run_id)
     view = forecast_queries.forecast_view(db, run)
     return {
         "forecast": next(item for item in view["forecasts"] if item["id"] == forecast.id),
@@ -54,7 +54,7 @@ def forecast_get(forecast_id: str, ctx: OrgContext = Depends(org_context), db: S
 def explain_forecast(forecast_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Пояснить уже выпущенный прогноз. Для вызова модели требуется ai.ask на станок прогона."""
     forecast = forecast_queries.get_forecast(db, ctx, forecast_id)
-    run = db.get(SimulationRun, forecast.run_id)
+    run = simulation_crud.get_simulation_run(db, forecast.run_id)
     ctx.require("ai.ask", run_queries.run_machine(db, run))
     snapshot = explanation.forecast_snapshot(forecast)
     db.close()  # освобождаем соединение с PostgreSQL до сетевого запроса к модели

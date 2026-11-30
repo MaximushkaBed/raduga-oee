@@ -25,15 +25,15 @@ from datetime import timedelta
 from functools import lru_cache
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext, create_session, hash_password, permission_matrix, role_titles, token_digest
 from app.accounts.demo_accounts import is_role_switch_account
 from app.core.config import CONTRACTS_DIR
 from app.core.timezone import iso
-from app.db.models.accounts import AccessAudit, Invitation, Membership, Organization, RoleAssignment, User
-from app.db.models.equipment import Area, Machine
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import equipment as equipment_crud
+from app.db.models.accounts import Invitation, Membership, RoleAssignment, User
 from app.db.types import utcnow
 
 INVITATION_DAYS = 7
@@ -108,8 +108,8 @@ def _err(status: int, code: str, message: str, details: dict | None = None):
 
 def _catalog(db: Session, org_id: str) -> tuple[dict[str, str], dict[str, str]]:
     """Участки (slug → название) и станки (external_id → название) организации."""
-    areas = {a.slug: a.title for a in db.scalars(select(Area).where(Area.organization_id == org_id))}
-    machines = {mc.external_id: mc.title for mc in db.scalars(select(Machine).where(Machine.organization_id == org_id))}
+    areas = {a.slug: a.title for a in equipment_crud.areas_for_org(db, org_id)}
+    machines = {mc.external_id: mc.title for mc in equipment_crud.machines_for_org(db, org_id)}
     return areas, machines
 
 
@@ -178,7 +178,7 @@ def check_assignment_rights(ctx: OrgContext, before: list[dict], after: list[dic
 def _active_owner_count(db: Session, org_id: str, exclude_membership: str | None = None) -> int:
     """Число активных владельцев организации, не считая exclude_membership (того, кого меняем)."""
     owners = 0
-    for ms in db.scalars(select(Membership).where(Membership.organization_id == org_id, Membership.status == "active")):
+    for ms in accounts_crud.active_org_memberships(db, org_id):
         if ms.id == exclude_membership:
             continue
         if any(a.role == "owner" for a in ms.assignments):
@@ -204,16 +204,15 @@ def _audit(
     after=None,
 ):
     """Добавляет запись в access_audit в текущей транзакции (коммитит вызывающая функция вместе с изменением)."""
-    db.add(
-        AccessAudit(
-            organization_id=ctx.org.id,
-            actor_user_id=ctx.user.id,
-            membership_id=membership_id,
-            invitation_id=invitation_id,
-            action=action,
-            before=before,
-            after=after,
-        )
+    accounts_crud.create_access_audit(
+        db,
+        organization_id=ctx.org.id,
+        actor_user_id=ctx.user.id,
+        membership_id=membership_id,
+        invitation_id=invitation_id,
+        action=action,
+        before=before,
+        after=after,
     )
 
 
@@ -231,7 +230,7 @@ def scope_text(a: dict, areas: dict[str, str]) -> str:
 
 def _get_membership(db: Session, ctx: OrgContext, membership_id: str) -> Membership:
     """Членство в организации контекста; чужое или отсутствующее — 404."""
-    ms = db.get(Membership, membership_id)
+    ms = accounts_crud.get_membership(db, membership_id)
     if ms is None or ms.organization_id != ctx.org.id:
         raise _err(404, "not_found", "Участник не найден.")
     return ms
@@ -259,8 +258,8 @@ def list_members(db: Session, ctx: OrgContext) -> dict:
     catalog_rank = {r["role"]: i for i, r in enumerate(role_catalog())}
     display_rank = {role: i for i, role in enumerate(MEMBER_DISPLAY_ORDER)}
     rows = []
-    for ms in db.scalars(select(Membership).where(Membership.organization_id == ctx.org.id)):
-        user = db.get(User, ms.user_id)
+    for ms in accounts_crud.memberships_for_org(db, ctx.org.id):
+        user = accounts_crud.get_user(db, ms.user_id)
         assigns = _assignments(ms)
         assigns.sort(key=lambda a: catalog_rank[a["role"]])
         rows.append(
@@ -283,12 +282,12 @@ def list_members(db: Session, ctx: OrgContext) -> dict:
         )
     )
     area_rows = []
-    for a in db.scalars(select(Area).where(Area.organization_id == ctx.org.id)):
+    for a in equipment_crud.areas_for_org(db, ctx.org.id):
         area_rows.append(
             {
                 "slug": a.slug,
                 "title": a.title,
-                "machines": sorted(mc.external_id for mc in db.scalars(select(Machine).where(Machine.area_id == a.id))),
+                "machines": sorted(mc.external_id for mc in equipment_crud.machines_for_area(db, a.id)),
             }
         )
     return {
@@ -311,10 +310,8 @@ def member_audit(db: Session, ctx: OrgContext, membership_id: str) -> list[dict]
     _require(ctx, "org.members.read")
     ms = _get_membership(db, ctx, membership_id)
     out = []
-    for entry in db.scalars(
-        select(AccessAudit).where(AccessAudit.membership_id == ms.id).order_by(AccessAudit.created_at.desc())
-    ):
-        actor = db.get(User, entry.actor_user_id) if entry.actor_user_id else None
+    for entry in accounts_crud.audit_for_member(db, ms.id):
+        actor = accounts_crud.get_user(db, entry.actor_user_id) if entry.actor_user_id else None
         out.append(
             {
                 "action": entry.action,
@@ -421,7 +418,8 @@ def create_invitation(db: Session, ctx: OrgContext, items: list[dict], label: st
         raise _err(422, "no_roles", "Укажите хотя бы одну роль.")
     check_assignment_rights(ctx, [], after)
     token = secrets.token_urlsafe(INVITATION_TOKEN_BYTES)
-    inv = Invitation(
+    inv = accounts_crud.create_invitation(
+        db,
         organization_id=ctx.org.id,
         token_hash=token_digest(token),
         label=(label or "").strip() or None,
@@ -429,7 +427,6 @@ def create_invitation(db: Session, ctx: OrgContext, items: list[dict], label: st
         created_by=ctx.user.id,
         expires_at=utcnow() + timedelta(days=INVITATION_DAYS),
     )
-    db.add(inv)
     db.flush()  # нужен inv.id для записи аудита
     _audit(db, ctx, "invitation_created", invitation_id=inv.id, after={"label": inv.label, "assignments": after})
     db.commit()
@@ -453,11 +450,9 @@ def list_invitations(db: Session, ctx: OrgContext) -> list[dict]:
     areas, _ = _catalog(db, ctx.org.id)
     titles = role_titles()
     out = []
-    for inv in db.scalars(
-        select(Invitation).where(Invitation.organization_id == ctx.org.id).order_by(Invitation.created_at.desc())
-    ):
-        author = db.get(User, inv.created_by)
-        accepted = db.get(User, inv.accepted_by) if inv.accepted_by else None
+    for inv in accounts_crud.invitations_for_org(db, ctx.org.id):
+        author = accounts_crud.get_user(db, inv.created_by)
+        accepted = accounts_crud.get_user(db, inv.accepted_by) if inv.accepted_by else None
         out.append(
             {
                 "id": inv.id,
@@ -478,11 +473,7 @@ def list_invitations(db: Session, ctx: OrgContext) -> list[dict]:
 def revoke_invitation(db: Session, ctx: OrgContext, invitation_id: str) -> None:
     """Отзывает действующее приглашение. Требует org.members.invite; чужое — 404; уже закрытое — 409."""
     _require(ctx, "org.members.invite")
-    inv = db.scalar(
-        select(Invitation)
-        .where(Invitation.id == invitation_id, Invitation.organization_id == ctx.org.id)
-        .with_for_update()
-    )
+    inv = accounts_crud.lock_invitation(db, invitation_id, ctx.org.id)
     if inv is None or inv.organization_id != ctx.org.id:
         raise _err(404, "not_found", "Приглашение не найдено.")
     if invitation_status(inv) != "pending":
@@ -494,8 +485,7 @@ def revoke_invitation(db: Session, ctx: OrgContext, invitation_id: str) -> None:
 
 def _open_invitation(db: Session, token: str, *, for_update: bool = False) -> Invitation:
     """Действующее приглашение по токену; неизвестный токен — 404, закрытое — 410 с причиной в коде."""
-    query = select(Invitation).where(Invitation.token_hash == token_digest(token))
-    inv = db.scalar(query.with_for_update() if for_update else query)
+    inv = accounts_crud.invitation_by_token(db, token_digest(token), for_update=for_update)
     if inv is None:
         raise _err(404, "invitation_not_found", "Приглашение не найдено.")
     status = invitation_status(inv)
@@ -515,7 +505,7 @@ def _open_invitation(db: Session, token: str, *, for_update: bool = False) -> In
 def lookup_invitation(db: Session, token: str) -> dict:
     """Что даёт приглашение — организация, подпись, срок, роли и области словами; без внутренних id."""
     inv = _open_invitation(db, token)
-    org = db.get(Organization, inv.organization_id)
+    org = accounts_crud.get_organization(db, inv.organization_id)
     areas, _ = _catalog(db, org.id)
     titles = role_titles()
     return {
@@ -533,36 +523,30 @@ def _accept(db: Session, inv: Invitation, user: User) -> Membership:
     Приглашение занимается одним условным UPDATE: из двух одновременных запросов выигрывает один,
     второй получает 410 (review.md, п. 6).
     """
-    existing = db.scalar(
-        select(Membership).where(Membership.user_id == user.id, Membership.organization_id == inv.organization_id)
-    )
+    existing = accounts_crud.membership_for_user(db, user.id, inv.organization_id)
     if existing is not None:
         raise _err(409, "already_member", "Вы уже участник этой организации: роли меняет владелец или администратор.")
     now = utcnow()
     if inv.expires_at <= now:
         raise _err(410, "invitation_expired", "Срок приглашения истёк.")
-    claimed = db.execute(
-        update(Invitation)
-        .where(Invitation.id == inv.id, Invitation.accepted_at.is_(None), Invitation.revoked_at.is_(None))
-        .values(accepted_at=now, accepted_by=user.id)
-    )
-    if claimed.rowcount != 1:  # ссылку уже принял кто-то другой в ту же секунду
+    claimed = accounts_crud.claim_invitation(db, inv.id, now, user.id)
+    if not claimed:  # ссылку уже принял кто-то другой в ту же секунду
         db.rollback()
         raise _err(410, "invitation_accepted", "Приглашение уже использовано.")
-    ms = Membership(user_id=user.id, organization_id=inv.organization_id, status="active", revision=1)
-    db.add(ms)
+    ms = accounts_crud.create_membership(
+        db, user_id=user.id, organization_id=inv.organization_id, status="active", revision=1
+    )
     db.flush()
     for a in inv.assignments:
         ms.assignments.append(RoleAssignment(role=a["role"], scope_type=a["scope_type"], scope_ids=a["scope_ids"]))
-    db.add(
-        AccessAudit(
-            organization_id=inv.organization_id,
-            actor_user_id=user.id,
-            membership_id=ms.id,
-            invitation_id=inv.id,
-            action="invitation_accepted",
-            after=inv.assignments,
-        )
+    accounts_crud.create_access_audit(
+        db,
+        organization_id=inv.organization_id,
+        actor_user_id=user.id,
+        membership_id=ms.id,
+        invitation_id=inv.id,
+        action="invitation_accepted",
+        after=inv.assignments,
     )
     return ms
 
@@ -596,11 +580,9 @@ def accept_new_account(db: Session, token: str, username: str, display_name: str
         raise _err(422, "weak_password", "Пароль должен быть не короче 8 символов.")
     if not display_name.strip():
         raise _err(422, "required", "Укажите имя.")
-    if db.scalar(select(User).where(User.username == username)):
+    user = accounts_crud.register_user(db, username, display_name.strip(), hash_password(password))
+    if user is None:
         raise _err(409, "username_taken", "Такой логин уже занят. Если это вы — войдите и примите приглашение.")
-    user = User(username=username, display_name=display_name.strip(), password_hash=hash_password(password))
-    db.add(user)
-    db.flush()
     _accept(db, inv, user)
     db.commit()
     return user, create_session(db, user)

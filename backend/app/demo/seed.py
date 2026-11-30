@@ -21,12 +21,14 @@ import json
 import os
 import sys
 
-from sqlalchemy import select
-
 from app.accounts import demo_accounts
 from app.accounts.auth import hash_password
 from app.core.config import CONTRACTS_DIR, PARTICIPANT_DIR
-from app.db.models.accounts import Membership, Organization, RoleAssignment, User
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import demo as demo_crud
+from app.db.crud import equipment as equipment_crud
+from app.db.crud import sources as sources_crud
+from app.db.models.accounts import Membership, Organization
 from app.db.models.equipment import Area, Machine
 from app.db.models.sources import DataSource
 from app.db.session import session_factory
@@ -36,36 +38,28 @@ from app.sources import ingestion
 FIXTURES = PARTICIPANT_DIR
 
 
-def _get_or_create(db, model, defaults=None, **where):
-    """Находит объект по where или создаёт его с defaults; на этом держится повторяемость seed."""
-    obj = db.scalar(select(model).filter_by(**where))
-    if obj is None:
-        obj = model(**where, **(defaults or {}))
-        db.add(obj)
-        db.flush()
-    return obj
-
-
 def _demo_spec() -> dict:
     return json.loads((CONTRACTS_DIR / "demo_accounts.example.json").read_text(encoding="utf-8"))
 
 
 def _ensure_org_catalog(db, slug: str, title: str, spec: dict) -> Organization:
     """Организация с участком, станками и источниками из demo_accounts.example.json; без commit."""
-    org = _get_or_create(db, Organization, slug=slug, defaults={"title": title})
-    area = _get_or_create(
+    org = demo_crud.get_or_create_seed_record(db, Organization, slug=slug, defaults={"title": title})
+    area = demo_crud.get_or_create_seed_record(
         db, Area, organization_id=org.id, slug=spec["area"]["id"], defaults={"title": spec["area"]["title"]}
     )
     for mx in spec["area"]["machines"]:
-        _get_or_create(db, Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx})
-    _get_or_create(
+        demo_crud.get_or_create_seed_record(
+            db, Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx}
+        )
+    demo_crud.get_or_create_seed_record(
         db,
         DataSource,
         organization_id=org.id,
         slug="training-01",
         defaults={"title": "Учебный набор", "kind": "import"},
     )
-    _get_or_create(
+    demo_crud.get_or_create_seed_record(
         db,
         DataSource,
         organization_id=org.id,
@@ -85,23 +79,23 @@ def seed_demo(password: str) -> Organization:
     try:
         org = _ensure_org_catalog(db, spec["organization"]["id"], spec["organization"]["title"], spec)
         for acc in spec["accounts"]:
-            user = db.scalar(select(User).where(User.username == acc["username"]))
+            user = accounts_crud.user_by_name(db, acc["username"])
             if user is None:
-                user = User(
+                user = accounts_crud.create_user(
+                    db,
                     username=acc["username"],
                     display_name=acc["display_name"],
                     email=acc["email"],
                     password_hash=hash_password(password),
                 )
-                db.add(user)
                 db.flush()
-            ms = _get_or_create(db, Membership, user_id=user.id, organization_id=org.id, defaults={"status": "active"})
+            ms = demo_crud.get_or_create_seed_record(
+                db, Membership, user_id=user.id, organization_id=org.id, defaults={"status": "active"}
+            )
             if not ms.assignments:  # роли — только при первом запуске, ручные правки не затираются
                 for a in acc["assignments"]:
-                    db.add(
-                        RoleAssignment(
-                            membership_id=ms.id, role=a["role"], scope_type=a["scope_type"], scope_ids=a["scope_ids"]
-                        )
+                    accounts_crud.create_role_assignment(
+                        db, membership_id=ms.id, role=a["role"], scope_type=a["scope_type"], scope_ids=a["scope_ids"]
                     )
         db.commit()
         return org
@@ -121,7 +115,7 @@ def seed_role_switch() -> Organization:
         raise RuntimeError("DEMO_MODE выключен: учебные роли не создаются.")
     db = session_factory()()
     try:
-        org = _get_or_create(
+        org = demo_crud.get_or_create_seed_record(
             db,
             Organization,
             slug=demo_accounts.ROLE_SWITCH_ORG,
@@ -130,15 +124,15 @@ def seed_role_switch() -> Organization:
         demo_accounts.check_isolated_org(db, org)
         _ensure_org_catalog(db, org.slug, org.title, _demo_spec())
         for account in demo_accounts.ROLE_SWITCH_ACCOUNTS.values():
-            user = db.scalar(select(User).where(User.username == account.username))
+            user = accounts_crud.user_by_name(db, account.username)
             if user is None:
-                user = User(
+                user = accounts_crud.create_user(
+                    db,
                     username=account.username,
                     display_name=account.display_name,
                     email=None,
                     password_hash=demo_accounts.NO_PASSWORD_HASH,
                 )
-                db.add(user)
                 db.flush()
             demo_accounts.enforce_fixed_access(db, org, user, account)
         db.commit()
@@ -159,8 +153,8 @@ def import_fixtures(org_slug: str = "raduga-demo", source_slug: str = "training-
     db = session_factory()()
     results = []
     try:
-        org = db.scalar(select(Organization).where(Organization.slug == org_slug))
-        src = db.scalar(select(DataSource).where(DataSource.organization_id == org.id, DataSource.slug == source_slug))
+        org = accounts_crud.org_by_slug(db, org_slug)
+        src = sources_crud.find_source(db, org.id, source_slug)
         for folder in (FIXTURES / "basic" / "S01", FIXTURES / "advanced"):
             files = [(p.name, p.read_bytes()) for p in sorted(folder.glob("*.csv"))]
             batch = ingestion.create_preview(db, org, src, files, None)
@@ -184,15 +178,15 @@ def seed_floor(org_slug: str) -> dict:
     spec = _demo_spec()
     db = session_factory()()
     try:
-        org = db.scalar(select(Organization).where(Organization.slug == org_slug))
+        org = accounts_crud.org_by_slug(db, org_slug)
         if org is None:
             raise SystemExit(f"Организации {org_slug} нет: сначала выполните python -m app.demo.seed demo.")
-        area = db.scalar(select(Area).where(Area.organization_id == org.id, Area.slug == spec["area"]["id"]))
+        area = equipment_crud.area_by_slug(db, org.id, spec["area"]["id"])
         for mx in floor.MACHINES:
-            _get_or_create(
+            demo_crud.get_or_create_seed_record(
                 db, Machine, organization_id=org.id, external_id=mx, defaults={"area_id": area.id, "title": mx}
             )
-        src = _get_or_create(
+        src = demo_crud.get_or_create_seed_record(
             db,
             DataSource,
             organization_id=org.id,

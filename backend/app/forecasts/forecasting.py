@@ -22,12 +22,12 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from sqlalchemy import SQLColumnExpression, func, or_, select
-from sqlalchemy.orm import Session, aliased
-from sqlalchemy.sql.selectable import ScalarSelect
+from sqlalchemy.orm import Session
 
-from app.db.models.forecasts import Forecast, ForecastEvaluation
-from app.db.models.shifts import Cycle, Shift
+from app.db.crud import forecasts as forecasts_crud
+from app.db.crud import shifts as shifts_crud
+from app.db.crud.forecasts import target_shift_id_at as target_shift_id_at
+from app.db.models.forecasts import Forecast
 from app.forecasts.baseline import MODEL_VERSION, ShiftPlan, predict
 from app.observability import log_event
 from app.shifts import metrics
@@ -49,9 +49,7 @@ def history(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
     пропускает, но разрыв на оси сохраняется; экран показывает их как исключённые.
     """
     out = []
-    shifts = db.scalars(
-        select(Shift).where(Shift.source_id == source_id, Shift.end <= cutoff).order_by(Shift.start, Shift.id)
-    )
+    shifts = shifts_crud.closed_before(db, source_id, cutoff)
     for sh in shifts:
         calc = metrics.compute(shift_input(db, sh, with_cycles=False))
         out.append(
@@ -70,53 +68,9 @@ def history(db: Session, source_id: str, cutoff: datetime) -> list[dict]:
     return out
 
 
-def target_shift_id_at(source_id: str, at: datetime | SQLColumnExpression[datetime]) -> ScalarSelect[str]:
-    """SQL-подзапрос для текущей строки Forecast: какая фактическая смена была доступна на момент проверки.
-
-    Внешнее имя может повториться на другом станке. Исполнитель и карточка используют одинаковое
-    окно и одинаковый порядок выбора, чтобы ссылка вела именно к проверенному факту.
-    """
-    return (
-        select(Shift.id)
-        .where(
-            Shift.source_id == source_id,
-            Shift.external_id == Forecast.target_shift,
-            Shift.start < Forecast.target_end,
-            Shift.end > Forecast.target_start,
-            Shift.end <= at,
-        )
-        .order_by(Shift.start, Shift.id)
-        .limit(1)
-        .correlate_except(Shift)
-        .scalar_subquery()
-    )
-
-
 def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> int:
     """Добавить проверку при изменении целевого факта. Вызывающая транзакция держит блокировку прогона."""
-    previous = aliased(ForecastEvaluation)
-    latest = (
-        select(ForecastEvaluation.id)
-        .where(ForecastEvaluation.forecast_id == Forecast.id)
-        .order_by(ForecastEvaluation.revision.desc())
-        .limit(1)
-        .correlate(Forecast)
-        .scalar_subquery()
-    )
-    target = target_shift_id_at(source_id, func.coalesce(previous.evaluated_at, at))
-    rows = db.execute(
-        select(Forecast, Shift, previous)
-        .select_from(Forecast)
-        .outerjoin(previous, previous.id == latest)
-        .join(Shift, Shift.id == func.coalesce(previous.actual_shift_id, target))
-        .where(
-            Forecast.run_id == run_id,
-            Forecast.target_end <= at,
-            Shift.source_id == source_id,
-            Shift.end <= at,
-            or_(previous.id.is_(None), previous.actual_revision.is_distinct_from(Shift.telemetry_revision)),
-        )
-    ).all()
+    rows = forecasts_crud.due_evaluations(db, run_id, source_id, at)
     added = []
     for forecast, shift, last in rows:
         calc = metrics.compute(shift_input(db, shift, with_cycles=False))
@@ -126,7 +80,8 @@ def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> int:
         # и приписывать ему сегодняшнюю ревизию нельзя.
         if last and last.actual_revision is None and (last.actual_good, last.reason) == (good, reason):
             continue
-        evaluation = ForecastEvaluation(
+        evaluation = forecasts_crud.create_forecast_evaluation(
+            db,
             forecast_id=forecast.id,
             revision=last.revision + 1 if last else 1,
             actual_shift_id=shift.id,
@@ -138,7 +93,6 @@ def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> int:
             abs_error=abs(good - forecast.predicted_good) if good is not None else None,
             in_range=forecast.range_low <= good <= forecast.range_high if good is not None else None,
         )
-        db.add(evaluation)
         added.append(evaluation)
     db.flush()
     for ev in added:
@@ -155,7 +109,7 @@ def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> int:
 
 def _issued(db: Session, run_id: str, plan: ShiftPlan) -> Forecast | None:
     """Уже выпущенный прогноз прогона на эту смену (уникальность в БД — run_id + target_shift)."""
-    return db.scalar(select(Forecast).where(Forecast.run_id == run_id, Forecast.target_shift == plan.external_id))
+    return forecasts_crud.by_target(db, run_id, plan.external_id)
 
 
 def issue_next(
@@ -179,19 +133,18 @@ def issue_next(
     p = predict(hist, plan, cutoff)
     if p is None:
         return None  # мало истории: прогноз не выпускается
-    fc = Forecast(
-        organization_id=organization_id,
-        run_id=run_id,
-        issued_at=cutoff,
-        cutoff=cutoff,
+    fc = forecasts_crud.create_forecast(
+        db,
+        organization_id,
+        run_id,
+        cutoff,
         target_shift=plan.external_id,
         target_start=plan.start,
         target_end=plan.end,
         target_good=plan.target_good,
         model_version=MODEL_VERSION,
-        **p,
+        prediction=p,
     )
-    db.add(fc)
     db.flush()
     return fc
 
@@ -225,13 +178,7 @@ def factors(db: Session, hist: list[dict]) -> list[dict]:
     out = []
     if len(complete_hist) >= FACTORS_MIN_HISTORY:
         ids = [h["shift_id"] for h in complete_hist]
-        avg_cycle = dict(
-            db.execute(
-                select(Cycle.shift_id, func.avg(Cycle.duration_s))
-                .where(Cycle.shift_id.in_(ids))
-                .group_by(Cycle.shift_id)
-            ).all()
-        )
+        avg_cycle = dict(shifts_crud.average_cycle_durations(db, ids))
         edge = min(FACTORS_EDGE_SHIFTS, len(complete_hist) // 2)
         head, tail = complete_hist[:edge], complete_hist[-edge:]
         first = [avg_cycle[h["shift_id"]] for h in head if h["shift_id"] in avg_cycle]

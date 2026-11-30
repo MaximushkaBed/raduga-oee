@@ -7,16 +7,18 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso
-from app.db.models.accounts import User
-from app.db.models.shifts import Shift, StopEvent
-from app.db.models.simulation import ScenarioVersion, SimulationRun
-from app.db.models.sources import DataSource, RawRecord
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import shifts as shifts_crud
+from app.db.crud import simulation as simulation_crud
+from app.db.crud import sources as sources_crud
+from app.db.models.shifts import Shift
+from app.db.models.simulation import SimulationRun
+from app.db.models.sources import RawRecord
 from app.shifts import metrics
 from app.shifts.queries import shift_input
 from app.simulation import generator
@@ -77,7 +79,7 @@ def get_run(db: Session, ctx: OrgContext, run_id: str) -> SimulationRun:
 
     Чужой, отсутствующий и недоступный по области прогон дают одинаковый 404 (ADR-0007).
     """
-    run = db.get(SimulationRun, run_id)
+    run = simulation_crud.get_simulation_run(db, run_id)
     if run is None or run.organization_id != ctx.org.id:
         raise not_found("Прогон не найден.")
     if not ctx.can("scenarios.read", run_machine(db, run)):
@@ -88,8 +90,8 @@ def get_run(db: Session, ctx: OrgContext, run_id: str) -> SimulationRun:
 def run_machine(db: Session, run: SimulationRun) -> str:
     """external_id станка прогона: из условий сценария или из смены-шаблона воспроизведения."""
     if run.kind == "scenario":
-        return db.get(ScenarioVersion, run.scenario_version_id).spec["machine_id"]
-    return db.get(Shift, run.template_shift_id).machine.external_id
+        return simulation_crud.get_scenario_version(db, run.scenario_version_id).spec["machine_id"]
+    return shifts_crud.get_shift(db, run.template_shift_id).machine.external_id
 
 
 def _replay_comparison(db: Session, replay: Shift, template: Shift) -> dict:
@@ -99,11 +101,7 @@ def _replay_comparison(db: Session, replay: Shift, template: Shift) -> dict:
     keys = {k: {"replay": replay_calc[k], "template": template_calc[k]} for k in REPLAY_COMPARISON_KEYS}
 
     stops = {replay.id: {}, template.id: {}}
-    rows = db.execute(
-        select(StopEvent.shift_id, StopEvent.state_record_id, StopEvent.start, StopEvent.end).where(
-            StopEvent.shift_id.in_(stops)
-        )
-    )
+    rows = shifts_crud.stop_windows(db, stops)
     for shift_id, record_id, start, end in rows:
         stops[shift_id][record_id] = (start, end)
 
@@ -130,9 +128,9 @@ def run_dict(db: Session, ctx: OrgContext, run: SimulationRun, with_feed: bool =
     для завершённого воспроизведения, сверку итогов с исходной сменой (identical=True — совпали все показатели).
     can_control — управлять прогоном может только его владелец с правом runs.control_own.
     """
-    tpl = db.get(Shift, run.template_shift_id) if run.template_shift_id else None
-    src = db.get(DataSource, run.source_id)
-    replay_shift = db.scalar(select(Shift).where(Shift.source_id == src.id).order_by(Shift.start.desc()).limit(1))
+    tpl = shifts_crud.get_shift(db, run.template_shift_id) if run.template_shift_id else None
+    src = sources_crud.get_data_source(db, run.source_id)
+    replay_shift = shifts_crud.latest_for_source(db, src.id)
     total_seconds = (run.virtual_end - run.virtual_start).total_seconds()
     elapsed_seconds = (run.virtual_now - run.virtual_start).total_seconds()
     machine = run_machine(db, run)
@@ -155,37 +153,23 @@ def run_dict(db: Session, ctx: OrgContext, run: SimulationRun, with_feed: bool =
             "shift_id": tpl.id,
             "shift": tpl.external_id,
             "machine": tpl.machine.external_id,
-            "source": db.get(DataSource, tpl.source_id).slug,
+            "source": sources_crud.get_data_source(db, tpl.source_id).slug,
         }
         if tpl
         else None,
         "scenario": _scenario_info(db, run) if run.kind == "scenario" else None,
         "replay_shift_id": replay_shift.id if replay_shift else None,
-        "owner": db.get(User, run.created_by).display_name,
+        "owner": accounts_crud.get_user(db, run.created_by).display_name,
         "can_control": run.created_by == ctx.user.id and ctx.can("runs.control_own", machine),
         "created_at": iso(run.created_at),
         "finished_at": iso(run.finished_at),
         "error": run.error,
     }
     if with_feed:
-        counts = dict(
-            db.execute(
-                select(RawRecord.schema, func.count()).where(RawRecord.source_id == src.id).group_by(RawRecord.schema)
-            ).all()
-        )
+        counts = dict(sources_crud.schema_counts(db, src.id))
         # Циклов тысячи — в ленте они заслонили бы редкие события; последний цикл отдаётся отдельно.
-        rows = db.scalars(
-            select(RawRecord)
-            .where(RawRecord.source_id == src.id, RawRecord.schema != "cycles")
-            .order_by(RawRecord.seq.desc())
-            .limit(FEED_LIMIT)
-        ).all()
-        last_cycle = db.scalar(
-            select(RawRecord)
-            .where(RawRecord.source_id == src.id, RawRecord.schema == "cycles")
-            .order_by(RawRecord.seq.desc())
-            .limit(1)
-        )
+        rows = sources_crud.recent_non_cycles(db, src.id, FEED_LIMIT)
+        last_cycle = sources_crud.last_cycle(db, src.id)
         out["counts"] = counts
         out["feed"] = [
             {
@@ -218,7 +202,7 @@ def _scenario_info(db: Session, run: SimulationRun) -> dict:
 
     Расписание пересчитывается генератором из тех же условий и даты начала — оно детерминировано (ADR-0010).
     """
-    ver = db.get(ScenarioVersion, run.scenario_version_id)
+    ver = simulation_crud.get_scenario_version(db, run.scenario_version_id)
     plans = generator.schedule(ver.spec, run.start_date)
     done = sum(1 for p in plans if p.end <= run.virtual_now)
     current = next((p for p in plans if p.end > run.virtual_now), None)

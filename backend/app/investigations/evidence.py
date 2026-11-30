@@ -10,13 +10,12 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
-from app.db.models.accounts import User
-from app.db.models.investigations import MasterNote
-from app.db.models.shifts import ControllerMessage, Shift, StopEvent
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import investigations as investigations_crud
+from app.db.models.shifts import Shift, StopEvent
 from app.investigations import ai
 
 
@@ -30,24 +29,8 @@ def interval_evidence(
     что относится к делу, и тот же набор уходит модели (ADR-0005).
     editor_id — пользователь с правом править свои заметки на этом станке; у читателя значение None.
     """
-    messages = db.scalars(
-        select(ControllerMessage)
-        .where(ControllerMessage.shift_id == shift_id, ControllerMessage.time >= start, ControllerMessage.time < end)
-        .order_by(ControllerMessage.time, ControllerMessage.record_id)
-    ).all()
-    # Заметка версионируется (ADR-0006): в свидетельства идёт только её последняя версия.
-    latest_rev = (
-        select(MasterNote.record_id, func.max(MasterNote.revision).label("rev"))
-        .where(MasterNote.shift_id == shift_id)
-        .group_by(MasterNote.record_id)
-        .subquery()
-    )
-    notes = db.scalars(
-        select(MasterNote)
-        .join(latest_rev, (MasterNote.record_id == latest_rev.c.record_id) & (MasterNote.revision == latest_rev.c.rev))
-        .where(MasterNote.shift_id == shift_id, MasterNote.start < end, MasterNote.end > start)
-        .order_by(MasterNote.start, MasterNote.record_id)
-    ).all()
+    messages = investigations_crud.messages_in_interval(db, shift_id, start, end)
+    notes = investigations_crud.notes_in_interval(db, shift_id, start, end)
     out = [
         {
             "record_id": msg.record_id,
@@ -60,7 +43,7 @@ def interval_evidence(
         for msg in messages
     ]
     for note in notes:
-        author = db.get(User, note.author_user_id) if note.author_user_id else None
+        author = accounts_crud.get_user(db, note.author_user_id) if note.author_user_id else None
         out.append(
             {
                 "record_id": note.record_id,

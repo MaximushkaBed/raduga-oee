@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
-
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.timezone import iso
-from app.db.models.investigations import HumanProposal, MasterDecision
+from app.db.crud.investigations import current_decision as current_decision
+from app.db.crud.investigations import latest_decisions as latest_decisions
+from app.db.crud.proposals import has_active_at_revision
+from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.investigations.evidence import evidence_hash
 from app.investigations.policy import CATEGORY_TITLES
@@ -20,52 +20,12 @@ from app.shifts import metrics
 from app.shifts.queries import shift_input
 
 
-def latest_decisions(db: Session, shift_ids: Collection[str]) -> list[tuple[StopEvent, MasterDecision | None]]:
-    """Все остановки указанных смен с действующим решением (наибольший revision) или None, если решения нет.
-
-    Один SELECT к stop_events и master_decisions на весь набор, порядок — по смене и началу остановки.
-    Пустой набор смен не обращается к БД.
-    """
-    if not shift_ids:
-        return []
-    latest_id = (
-        select(MasterDecision.id)
-        .where(MasterDecision.event_id == StopEvent.id)
-        .order_by(MasterDecision.revision.desc())
-        .limit(1)
-        .correlate(StopEvent)
-        .scalar_subquery()
-    )
-    rows = db.execute(
-        select(StopEvent, MasterDecision)
-        .outerjoin(MasterDecision, MasterDecision.id == latest_id)
-        .where(StopEvent.shift_id.in_(list(shift_ids)))
-        .order_by(StopEvent.shift_id, StopEvent.start)
-    )
-    return [(stop, decision) for stop, decision in rows]
-
-
 def needs_review(db: Session, event: StopEvent, decision: MasterDecision | None) -> bool:
     """Новые свидетельства или действующее предложение после текущего вердикта возвращают остановку мастеру."""
     if decision is None:
         return True
-    late_proposal = select(HumanProposal.id).where(
-        HumanProposal.event_id == event.id,
-        HumanProposal.decision_revision == decision.revision,
-        HumanProposal.withdrawn_at.is_(None),
-    )
-    return bool(db.scalar(select(late_proposal.exists()))) or (
+    return has_active_at_revision(db, event.id, decision.revision) or (
         decision.evidence_hash is not None and decision.evidence_hash != evidence_hash(db, event)
-    )
-
-
-def current_decision(db: Session, event: StopEvent) -> MasterDecision | None:
-    """Действующее решение мастера — версия с наибольшим revision; None — решения нет."""
-    return db.scalar(
-        select(MasterDecision)
-        .where(MasterDecision.event_id == event.id)
-        .order_by(MasterDecision.revision.desc())
-        .limit(1)
     )
 
 

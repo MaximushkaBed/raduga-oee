@@ -8,10 +8,9 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
-from app.db.models.shifts import StopEvent
+from app.db.crud.proposals import queue_proposal_revision
 from app.investigations.assessments import finished_assessment_count
 from app.investigations.events import get_event, visible_queue_events
-from app.investigations.proposals import queue_proposal_revision
 from app.reporting.schemas import StreamTarget
 from app.shifts.queries import get_shift
 from app.simulation.runs import get_run
@@ -41,7 +40,7 @@ def read_snapshot(db: Session, ctx: OrgContext, target: StreamTarget) -> Snapsho
         if target.queue_date:
             params["date"] = target.queue_date.isoformat()
         events = visible_queue_events(ctx, source, target.queue_shift, target.queue_date)
-        revision = queue_proposal_revision(db, events.with_only_columns(StopEvent.id))
+        revision = queue_proposal_revision(db, events)
         return Snapshot(revision, "proposals.changed", f"{base}/events?{urlencode(params)}")
     if target.shift_id is not None:
         shift = get_shift(db, ctx, target.shift_id)

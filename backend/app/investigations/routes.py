@@ -175,7 +175,12 @@ def create_note(body: NoteIn, ctx: OrgContext = Depends(org_context), db: Sessio
     return notes.create_note(db, ctx, shift, body.start, body.end, body.comment)
 
 
-@router.post("/organizations/{org_slug}/notes/{note_id}/revisions", status_code=201, response_model=NoteResult)
+@router.post(
+    "/organizations/{org_slug}/notes/{note_id}/revisions",
+    status_code=201,
+    response_model=NoteResult,
+    responses={409: {"description": "Версия заметки устарела (version_conflict)."}},
+)
 def revise_note(
     note_id: str, body: NoteRevisionIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
 ):

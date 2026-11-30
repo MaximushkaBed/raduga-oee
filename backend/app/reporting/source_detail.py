@@ -1,11 +1,9 @@
 """Состав источника и предупреждения о потере связи для экрана 08."""
 
-from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.db.models.equipment import Machine
-from app.db.models.shifts import Shift, StateObservation
+from app.db.crud import shifts as shifts_crud
 from app.db.models.sources import DataSource
 from app.shifts import metrics
 from app.shifts.queries import shift_input, state_rows
@@ -16,19 +14,9 @@ def production_status(db: Session, ctx: OrgContext, source: DataSource) -> dict 
     """Подробности смен доступны в производственной области, исходные циклы для покрытия не нужны."""
     if not ctx.can_any("production.read"):
         return None
-    shifts = (
-        select(Shift)
-        .join(Shift.machine)
-        .where(Shift.source_id == source.id, Machine.external_id.in_(ctx.machines_with("production.read")))
-    )
-    totals = db.execute(shifts.with_only_columns(func.count(Shift.id), func.count(distinct(Shift.machine_id)))).one()
-    has_gap = (
-        select(StateObservation.id)
-        .where(StateObservation.shift_id == Shift.id, StateObservation.state == "NO_SIGNAL")
-        .exists()
-    )
+    totals, gap_shifts = shifts_crud.source_signal_gaps(db, source.id, ctx.machines_with("production.read"))
     warnings = []
-    for shift in db.scalars(shifts.where(has_gap).order_by(Shift.start, Shift.id)):
+    for shift in gap_shifts:
         history = shift_input(db, shift, with_cycles=False)
         result = metrics.compute(history)
         gaps = [s for s in history.states if s.state == "NO_SIGNAL" and s.start <= history.horizon]

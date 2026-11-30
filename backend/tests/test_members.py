@@ -1,10 +1,12 @@
 """Экран 17: участники, назначения, блокировка, приглашения (R10, R11, R12, R16)."""
 
 import itertools
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.db import session as dbmod
 from app.db.models.accounts import Invitation, User
@@ -75,6 +77,40 @@ def test_invitation_new_account_and_one_time_use(app_, as_user):
     assert again.status_code == 410 and again.json()["error"]["code"] == "invitation_accepted"
     lst = admin.get(f"{ORG}/invitations").json()["data"]
     assert next(i for i in lst if i["id"] == inv["id"])["status"] == "accepted"
+
+
+def test_concurrent_registration_preserves_unused_invitation(app_, as_user):
+    owner = as_user("sergey")
+    invites = [_invite(owner, OPERATOR_TPA01) for _ in range(2)]
+    ready = Barrier(2)
+
+    def before_insert(_conn, _cursor, statement, _params, _context, _many):
+        if statement.startswith("INSERT INTO users "):
+            ready.wait(timeout=10)
+
+    def register(invite):
+        with TestClient(app_) as client:
+            return client.post(
+                "/api/v1/invitations/accept-new",
+                json={
+                    "token": invite["token"],
+                    "username": "same_login",
+                    "display_name": "Оператор",
+                    "password": "secret-pass-1",
+                },
+            )
+
+    engine = dbmod.engine()
+    event.listen(engine, "before_cursor_execute", before_insert)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(pool.map(register, invites))
+    finally:
+        event.remove(engine, "before_cursor_execute", before_insert)
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    index = next(i for i, response in enumerate(responses) if response.status_code == 409)
+    assert responses[index].json()["error"]["code"] == "username_taken"
+    _join(app_, invites[index]["token"], username="still_invited")
 
 
 def test_expired_and_revoked_invitations(app_, as_user):

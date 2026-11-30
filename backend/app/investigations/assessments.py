@@ -17,13 +17,15 @@ from dataclasses import dataclass
 from datetime import timedelta
 from time import monotonic
 
-from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.config import get_settings
 from app.core.timezone import iso
 from app.db.base import new_id
+from app.db.crud import investigations as investigations_crud
+from app.db.crud.investigations import finished_assessment_count as finished_assessment_count
+from app.db.crud.investigations import latest_assessment as latest_assessment
 from app.db.models.investigations import CauseAssessment
 from app.db.models.shifts import StopEvent
 from app.db.session import session_factory
@@ -47,25 +49,6 @@ RETRY_DELAY = timedelta(seconds=15)
 RETRYABLE_CODES = frozenset({"connection_error", "rate_limited", "provider_error"})
 
 _EXHAUSTED = f"Анализ прерван: исполнитель не завершил его за {MAX_ATTEMPTS} попытки. Запустите повторно."
-
-
-def latest_assessment(db: Session, event: StopEvent) -> CauseAssessment | None:
-    """Последняя по времени запуска оценка ИИ (в том числе ещё идущая или с ошибкой)."""
-    return db.scalar(
-        select(CauseAssessment)
-        .where(CauseAssessment.event_id == event.id)
-        .order_by(CauseAssessment.created_at.desc(), CauseAssessment.id.desc())
-        .limit(1)
-    )
-
-
-def finished_assessment_count(db: Session, event_id: str) -> int:
-    """Версия результатов остановки: каждое завершение добавляет один итог, включая отказ модели."""
-    return db.scalar(
-        select(func.count())
-        .select_from(CauseAssessment)
-        .where(CauseAssessment.event_id == event_id, CauseAssessment.status != "running")
-    )
 
 
 def assessment_dict(a: CauseAssessment, current_input_hash: str | None) -> dict:
@@ -96,25 +79,7 @@ def assessment_dict(a: CauseAssessment, current_input_hash: str | None) -> dict:
 
 def finish_exhausted_assessments(db: Session, *, event_id: str | None = None) -> int:
     """Закрывает только оценки с истёкшей последней попыткой. Время ожидания в очереди не ограничено."""
-    now = func.now()
-    statement = update(CauseAssessment).where(
-        CauseAssessment.status == "running",
-        CauseAssessment.attempts >= MAX_ATTEMPTS,
-        CauseAssessment.lease_until <= now,
-    )
-    if event_id is not None:
-        statement = statement.where(CauseAssessment.event_id == event_id)
-    changed = db.execute(
-        statement.values(
-            status="error",
-            error_code="interrupted",
-            error_message=_EXHAUSTED,
-            finished_at=now,
-            lease_token=None,
-            lease_until=None,
-        )
-    ).rowcount
-    return changed
+    return investigations_crud.expire_assessments(db, event_id, MAX_ATTEMPTS, _EXHAUSTED)
 
 
 def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> CauseAssessment:
@@ -127,16 +92,15 @@ def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> CauseAss
     finish_exhausted_assessments(db, event_id=event.id)
     # Сериализуем проверку и вставку даже при первом анализе, когда строки оценки ещё нет.
     db.refresh(event, with_for_update={"of": StopEvent})
-    running = db.scalar(
-        select(CauseAssessment).where(CauseAssessment.event_id == event.id, CauseAssessment.status == "running")
-    )
+    running = investigations_crud.running_assessment(db, event.id)
     if running is not None:
         # request_id подставляет форматтер: так ответ 202 связывается с уже существующим заданием
         log_event(log, logging.INFO, "assessment.reused", assessment_id=running.id)
         return running
     inp = assessment_input(event, evidence_for(db, event))
     settings = get_settings()
-    assessment = CauseAssessment(
+    assessment = investigations_crud.create_cause_assessment(
+        db,
         event_id=event.id,
         status="running",
         provider=settings.ai_provider,
@@ -147,7 +111,6 @@ def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> CauseAss
         input_record_ids=[rec["record_id"] for rec in inp.records],
         created_by=ctx.user.id,
     )
-    db.add(assessment)
     db.commit()
     # Только после COMMIT: в журнале нет id задания, которого нет в очереди.
     log_event(log, logging.INFO, "assessment.queued", assessment_id=assessment.id)
@@ -173,18 +136,8 @@ def claim_assessment(db: Session) -> AssessmentClaim | None:
     после падения, пока не исчерпан MAX_ATTEMPTS. Снимок свидетельств сохранён при запросе оценки,
     вызов модели — уже после COMMIT. None — готовых заданий нет.
     """
-    now = db.scalar(select(func.now()))  # Все исполнители сверяют срок аренды по часам PostgreSQL.
-    assessment = db.scalar(
-        select(CauseAssessment)
-        .where(
-            CauseAssessment.status == "running",
-            CauseAssessment.attempts < MAX_ATTEMPTS,
-            or_(CauseAssessment.lease_until.is_(None), CauseAssessment.lease_until <= now),
-        )
-        .order_by(CauseAssessment.created_at)
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    )
+    now = investigations_crud.database_time(db)  # Все исполнители сверяют срок аренды по часам PostgreSQL.
+    assessment = investigations_crud.claimable_assessment(db, MAX_ATTEMPTS, now)
     if assessment is None:
         db.commit()  # В этой транзакции также закрывались исчерпанные попытки.
         return None
@@ -209,25 +162,11 @@ def execute_claim(claim: AssessmentClaim) -> str:
     """
     started = monotonic()
     values = _model_outcome(claim)
-    now = func.now()
-    mine = (
-        CauseAssessment.id == claim.assessment_id,
-        CauseAssessment.status == "running",
-        CauseAssessment.lease_token == claim.token,
-        CauseAssessment.lease_until > now,
-    )
     retry = values.get("error_code") in RETRYABLE_CODES and claim.attempt < MAX_ATTEMPTS
     with session_factory().begin() as db:
-        if retry:
-            statement = update(CauseAssessment).values(lease_token=None, lease_until=now + RETRY_DELAY * claim.attempt)
-        else:
-            statement = update(CauseAssessment).values(
-                **values,
-                finished_at=now,
-                lease_token=None,
-                lease_until=None,
-            )
-        changed = db.execute(statement.where(*mine)).rowcount
+        changed = investigations_crud.finish_claim(
+            db, claim.assessment_id, claim.token, values, RETRY_DELAY * claim.attempt if retry else None
+        )
     outcome = ("retry" if retry else "done") if changed else "lost"
     level = logging.WARNING
     if outcome == "done":

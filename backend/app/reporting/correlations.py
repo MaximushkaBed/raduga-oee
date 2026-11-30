@@ -9,11 +9,10 @@ from __future__ import annotations
 import logging
 from collections import Counter
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.db.models.shifts import Shift
+from app.db.crud import shifts as shifts_crud
 from app.db.models.sources import DataSource
 from app.observability import log_event
 from app.shifts import correlation
@@ -29,13 +28,7 @@ def correlation_report(db: Session, ctx: OrgContext, source: DataSource, machine
     Неполные смены не входят в матрицу и подсчитываются по кодам причин (одна смена может дать несколько).
     """
     allowed = ctx.machines_with("production.read")
-    shifts = [
-        shift
-        for shift in db.scalars(
-            select(Shift).where(Shift.organization_id == ctx.org.id, Shift.source_id == source.id).order_by(Shift.start)
-        )
-        if shift.machine.external_id in allowed
-    ]
+    shifts = shifts_crud.visible_shifts(db, ctx.org.id, source.id, allowed)
     # Список станков — до фильтра: интерфейс строит по нему выбор станка.
     machines = sorted({shift.machine.external_id for shift in shifts})
     if machine:

@@ -21,10 +21,9 @@ import socket
 import threading
 from datetime import datetime
 
-from sqlalchemy import select
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.db.models.simulation import SimulationRun
+from app.db.crud import simulation as simulation_crud
 from app.db.session import session_factory
 from app.db.types import utcnow
 from app.observability import configure_logging, log_event
@@ -43,9 +42,7 @@ class SimulationRunner:
     def step(self, wall_now: datetime | None = None) -> int:
         """Один проход по прогонам в статусе running; вернуть, сколько прогонов продвинуто."""
         with session_factory()() as db:
-            running = db.scalars(
-                select(SimulationRun.id).where(SimulationRun.status == "running").order_by(SimulationRun.created_at)
-            ).all()
+            running = simulation_crud.running_ids(db)
         # После возобновления план можно восстановить из версии сценария и seed.
         emulator.forget_events(set(running))
         return sum(self.tick_run(run_id, wall_now) for run_id in running)

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts import members
@@ -23,8 +22,9 @@ from app.accounts.dependencies import access_management_context, current_user, o
 from app.accounts.schemas import AcceptIn, AcceptNewIn, AssignmentsIn, InvitationIn, LoginIn
 from app.core import timezone
 from app.core.config import API_PREFIX
-from app.db.models.accounts import Membership, Organization, User
-from app.db.models.sources import DataSource
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import sources as sources_crud
+from app.db.models.accounts import User
 from app.db.session import get_db
 
 router = APIRouter(prefix=API_PREFIX)
@@ -63,7 +63,7 @@ SOURCE_KIND_OTHER = 9
 @router.post("/auth/login")
 def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
     """Вход по логину и паролю; ставит cookie сессии. Доступно без входа; ошибка — 401 invalid_credentials."""
-    user = db.scalar(select(User).where(User.username == body.username.strip().lower()))
+    user = accounts_crud.user_by_name(db, body.username.strip().lower())
     # один ответ для неизвестного логина, неверного пароля и отключённой учётки — не подсказываем, что из них
     if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, {"code": "invalid_credentials", "message": "Неверный логин или пароль."})
@@ -85,8 +85,8 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Текущий пользователь и его активные организации с назначениями ролей. Требуется вход."""
     titles = role_titles()
     orgs = []
-    for ms in db.scalars(select(Membership).where(Membership.user_id == user.id, Membership.status == "active")):
-        org = db.get(Organization, ms.organization_id)
+    for ms in accounts_crud.active_memberships_for_user(db, user.id):
+        org = accounts_crud.get_organization(db, ms.organization_id)
         orgs.append(
             {
                 "slug": org.slug,
@@ -109,7 +109,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
 def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     """Роли, разрешения по станкам и источники — только для отображения интерфейса. Требуется членство."""
     sources = sorted(
-        db.scalars(select(DataSource).where(DataSource.organization_id == ctx.org.id)).all(),
+        sources_crud.sources_for_org(db, ctx.org.id),
         key=lambda s: (SOURCE_KIND_ORDER.get(s.kind, SOURCE_KIND_OTHER), s.slug),
     )
     return {
@@ -212,12 +212,15 @@ def invitation_lookup(token: str, db: Session = Depends(get_db)):
 def invitation_accept(body: AcceptIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Принятие приглашения существующим пользователем. Требуется вход."""
     ms = members.accept_as_user(db, body.token, user)
-    return {"organization": db.get(Organization, ms.organization_id).slug}
+    return {"organization": accounts_crud.get_organization(db, ms.organization_id).slug}
 
 
-@router.post("/invitations/accept-new")
+@router.post(
+    "/invitations/accept-new",
+    responses={409: {"description": "Логин уже занят (username_taken). Приглашение остаётся действующим."}},
+)
 def invitation_accept_new(body: AcceptNewIn, response: Response, db: Session = Depends(get_db)):
-    """Создание учётной записи по приглашению и вход. Доступно без входа, только с действующим токеном."""
+    """Создание учётной записи и вход по действующему приглашению. Занятый логин даёт 409 username_taken, в том числе при одновременной регистрации. Приглашение остаётся доступным."""
     user, token = members.accept_new_account(db, body.token, body.username, body.display_name, body.password)
     set_session_cookie(response, token)
     return {"username": user.username}

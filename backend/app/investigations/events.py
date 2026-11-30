@@ -7,24 +7,27 @@ assessments и decisions. Доступ проверяется по станку 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 
-from sqlalchemy import Date, func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.config import get_settings
 from app.core.errors import not_found
 from app.core.timezone import iso
-from app.db.models.equipment import Machine
-from app.db.models.investigations import CauseAssessment, HumanProposal, MasterDecision
-from app.db.models.shifts import Shift, StopEvent
+from app.db.crud import investigations as investigations_crud
+from app.db.crud import shifts as shifts_crud
+from app.db.crud import sources as sources_crud
+from app.db.crud.proposals import active_counts, list_for_event
+from app.db.models.investigations import MasterDecision
+from app.db.models.shifts import StopEvent
 from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict, latest_assessment
 from app.investigations.decision_queries import current_decision, decision_dict, needs_review
 from app.investigations.evidence import assessment_input, evidence_for
 from app.investigations.policy import review_status
-from app.investigations.proposals import list_proposals
+from app.investigations.proposals import proposal_dict
 from app.shifts.queries import shift_input, state_rows
 
 
@@ -41,7 +44,13 @@ def event_permissions(ctx: OrgContext, machine_ext: str) -> dict:
     }
 
 
-def event_row(db: Session, e: StopEvent) -> dict:
+def event_rows(db: Session, events: Sequence[StopEvent]) -> list[dict]:
+    """Строки очереди или разбора смены с общим запросом счётчиков предложений."""
+    counts = active_counts(db, [e.id for e in events])
+    return [_event_row(db, e, counts.get(e.id, 0)) for e in events]
+
+
+def _event_row(db: Session, e: StopEvent, active_count: int) -> dict:
     """Строка события остановки: интервал, длительность (секунды), статус разбора, оценка ИИ и решение.
 
     Интервал передаётся в формате ISO 8601 для очереди, карточки и сводки смены.
@@ -53,10 +62,12 @@ def event_row(db: Session, e: StopEvent) -> dict:
         if latest.status not in {"running", "error"}:
             current_hash = assessment_input(e, evidence_for(db, e)).input_hash()
         assessment = assessment_dict(latest, current_hash)
-    return _event_summary(db, e, current_decision(db, e), assessment)
+    return _event_summary(db, e, current_decision(db, e), assessment, active_count)
 
 
-def _event_summary(db: Session, e: StopEvent, decision: MasterDecision | None, assessment: dict | None) -> dict:
+def _event_summary(
+    db: Session, e: StopEvent, decision: MasterDecision | None, assessment: dict | None, active_count: int
+) -> dict:
     """Данные строки по конкретным версиям решения и оценки, прочитанным вызывающей операцией."""
     # отпечаток свидетельств нужен только для сравнения с решением, без решения его не считаем
     changed = decision is not None and needs_review(db, e, decision)
@@ -69,11 +80,7 @@ def _event_summary(db: Session, e: StopEvent, decision: MasterDecision | None, a
         "start": iso(e.start),
         "end": iso(e.end),
         "duration_seconds": (e.end - e.start).total_seconds(),
-        "active_proposal_count": db.scalar(
-            select(func.count())
-            .select_from(HumanProposal)
-            .where(HumanProposal.event_id == e.id, HumanProposal.withdrawn_at.is_(None))
-        ),
+        "active_proposal_count": active_count,
         "review_status": review_status(decision is not None, changed, assessment["status"] if assessment else None),
         "assessment": assessment,
         "decision": decision_dict(decision),
@@ -87,7 +94,7 @@ def get_event(db: Session, ctx: OrgContext, event_id: str, permission: str = "ev
     Маршруты действий запрашивают production.read, а право на само действие проверяет сервисная
     функция: так «видно, но нельзя» даёт 403, а «не видно» — 404.
     """
-    event = db.get(StopEvent, event_id)
+    event = shifts_crud.get_stop_event(db, event_id)
     if event is None or event.organization_id != ctx.org.id or not ctx.can(permission, event.shift.machine.external_id):
         raise not_found("Событие не найдено.")
     return event
@@ -96,21 +103,7 @@ def get_event(db: Session, ctx: OrgContext, event_id: str, permission: str = "ev
 def visible_queue_events(ctx: OrgContext, source: DataSource, shift_id: str | None, day: date | None):
     """Общая область REST-очереди и её SSE, включая местную дату начала ночной смены."""
     allowed = ctx.machines_with("production.read")
-    query = (
-        select(StopEvent)
-        .join(StopEvent.shift)
-        .join(Shift.machine)
-        .where(
-            StopEvent.organization_id == ctx.org.id, StopEvent.source_id == source.id, Machine.external_id.in_(allowed)
-        )
-    )
-    if day is not None:
-        # Ночная смена целиком относится к дню её начала, как в сводке руководителя.
-        shift_day = func.timezone(get_settings().display_tz, Shift.start).cast(Date)
-        query = query.where(shift_day == day)
-    if shift_id:
-        query = query.where(StopEvent.shift_id == shift_id)
-    return query
+    return investigations_crud.queue_query(ctx.org.id, source.id, allowed, shift_id, day, get_settings().display_tz)
 
 
 def list_events(
@@ -123,8 +116,7 @@ def list_events(
     """
     query = visible_queue_events(ctx, source, shift_id, day)
     out = []
-    for event in db.scalars(query.order_by(StopEvent.start)):
-        row = event_row(db, event)
+    for row in event_rows(db, investigations_crud.queue_stops(db, query)):
         row_status = row["review_status"]
         if status and status != "all":
             matches = row_status == status or (status == "pending" and row_status == "needs_review")
@@ -140,14 +132,8 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
     version — текущая версия решения (0 — решения нет); её клиент присылает как expected_version
     при сохранении (ADR-0006). Состояния показываются только до границы известного источника.
     """
-    history = db.scalars(
-        select(MasterDecision).where(MasterDecision.event_id == e.id).order_by(MasterDecision.revision)
-    ).all()
-    assessments = db.scalars(
-        select(CauseAssessment)
-        .where(CauseAssessment.event_id == e.id)
-        .order_by(CauseAssessment.created_at, CauseAssessment.id)
-    ).all()
+    history = investigations_crud.decision_history(db, e.id)
+    assessments = investigations_crud.assessment_history(db, e.id)
     # Другой мастер может принять решение между SELECT. Номер версии и вердикт должны
     # происходить из одной прочитанной истории, иначе клиент подтвердит невидимую ему правку.
     current = history[-1] if history else None
@@ -155,17 +141,23 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
     evidence = evidence_for(db, e, editor_id)
     current_hash = assessment_input(e, evidence).input_hash() if assessments else None
     assessment_history = [assessment_dict(a, current_hash) for a in assessments]
-    row = _event_summary(db, e, current, assessment_history[-1] if assessment_history else None)
+    proposal_editor = ctx.user.id if ctx.can("decisions.propose", e.shift.machine.external_id) else None
+    proposals = list_for_event(db, e.id)
+    row = _event_summary(
+        db,
+        e,
+        current,
+        assessment_history[-1] if assessment_history else None,
+        sum(p.withdrawn_at is None for p in proposals),
+    )
     shift = shift_input(db, e.shift, with_cycles=False)
     return {
         **row,
-        "source": db.get(DataSource, e.source_id).slug,
+        "source": sources_crud.get_data_source(db, e.source_id).slug,
         "product": e.shift.product,
         "evidence": evidence,
         "states": state_rows(shift.states, shift.horizon),
-        "proposals": list_proposals(
-            db, e.id, ctx.user.id if ctx.can("decisions.propose", e.shift.machine.external_id) else None
-        ),
+        "proposals": [proposal_dict(p, proposal_editor) for p in proposals],
         "decision_history": [decision_dict(d) for d in history],
         "assessment_history": assessment_history,
         "version": current.revision if current else 0,

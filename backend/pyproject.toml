@@ -31,11 +31,26 @@ extend-exclude = ["migrations/versions"]  # миграции сгенериро�
 [tool.ruff.lint]
 # E/W — стиль PEP 8, F — ошибки (неиспользуемые имена и т. п.), I — порядок импортов,
 # B — частые ловушки (изменяемые аргументы по умолчанию и т. п.), UP — современный синтаксис.
-select = ["E", "W", "F", "I", "B", "UP"]
+select = ["E", "W", "F", "I", "B", "UP", "TID251"]
 ignore = [
     "E501",  # длину строки выравнивает форматтер; длинные строки-тексты для пользователя не рвём
     "B008",  # Depends(...) в аргументах — штатный приём FastAPI
 ]
+
+# Сценарии приложения вызывают предметные функции CRUD. Модели используют SQL для индексов,
+# а миграции, проверочные утилиты и тесты напрямую работают с PostgreSQL.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sqlalchemy.select".msg = "Стройте запрос в app/db/crud/."
+"sqlalchemy.insert".msg = "Записывайте данные через app/db/crud/."
+"sqlalchemy.update".msg = "Обновляйте данные через app/db/crud/."
+"sqlalchemy.delete".msg = "Удаляйте данные через app/db/crud/."
+"sqlalchemy.text".msg = "Храните SQL приложения в app/db/crud/."
+
+[tool.ruff.lint.per-file-ignores]
+"app/db/**" = ["TID251"]
+"migrations/**" = ["TID251"]
+"tools/**" = ["TID251"]
+"tests/**" = ["TID251"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -71,3 +86,9 @@ type = "forbidden"
 source_modules = ["app.forecasts.forecasting"]
 forbidden_modules = ["app.simulation", "app.db.models.simulation"]
 allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "CRUD работает с моделями БД и принимает сессию от предметных модулей"
+type = "forbidden"
+source_modules = ["app.db.crud"]
+forbidden_modules = ["app.accounts", "app.demo", "app.forecasts", "app.investigations", "app.reporting", "app.shifts", "app.simulation", "app.sources", "fastapi"]

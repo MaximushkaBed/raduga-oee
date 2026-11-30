@@ -11,6 +11,29 @@ def event_path(client, machine="TPA-01"):
     return f"{ORG}/events/" + next(e["id"] for e in events if e["machine"] == machine)
 
 
+def test_queue_counts_active_proposals_in_one_query(as_user):
+    from sqlalchemy import event
+
+    from app.db.session import engine
+
+    master = as_user("sergey")
+    counts = []
+
+    def record_count(_conn, _cursor, statement, _params, _context, _many):
+        sql = statement.lower()
+        if "count(" in sql and "from human_proposals" in sql:
+            counts.append(statement)
+
+    event.listen(engine(), "before_cursor_execute", record_count)
+    try:
+        response = master.get(f"{ORG}/events", params={"source": "training-01", "status": "all"})
+        response.raise_for_status()
+        assert len(response.json()["data"]) > 1
+        assert len(counts) == 1
+    finally:
+        event.remove(engine(), "before_cursor_execute", record_count)
+
+
 def test_operator_proposal_is_visible_once_and_does_not_confirm_stop(as_user):
     master = as_user("sergey")
     operators = [as_user("dmitry"), as_user("dmitry")]

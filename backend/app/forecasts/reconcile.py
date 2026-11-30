@@ -2,11 +2,9 @@
 
 import logging
 
-from sqlalchemy import exists, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import aliased
 
-from app.db.models.forecasts import Forecast, ForecastEvaluation
+from app.db.crud import forecasts as forecasts_crud
 from app.db.session import session_factory
 from app.forecasts.forecasting import evaluate_due
 from app.observability import configure_logging, log_event
@@ -16,19 +14,8 @@ from app.simulation.emulator import lock_run
 def reconcile_legacy() -> int:
     """Дополняет историю на опубликованных часах прогона, включая уже завершённые прогоны."""
     sessions = session_factory()
-    newer = aliased(ForecastEvaluation)
     with sessions() as db:
-        run_ids = db.scalars(
-            select(Forecast.run_id)
-            .join(ForecastEvaluation, ForecastEvaluation.forecast_id == Forecast.id)
-            .where(
-                ForecastEvaluation.actual_revision.is_(None),
-                ForecastEvaluation.status == "deferred",
-                ~exists().where(newer.forecast_id == Forecast.id, newer.revision > ForecastEvaluation.revision),
-            )
-            .distinct()
-            .order_by(Forecast.run_id)
-        ).all()
+        run_ids = forecasts_crud.legacy_run_ids(db)
     added = 0
     for run_id in run_ids:
         with sessions.begin() as db:

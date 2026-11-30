@@ -7,12 +7,13 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso, local_date
+from app.db.crud import forecasts as forecasts_crud
+from app.db.crud import simulation as simulation_crud
 from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.simulation import SimulationRun
 from app.forecasts import baseline, forecasting
@@ -35,17 +36,7 @@ def _evaluation_dict(ev: ForecastEvaluation) -> dict:
 
 def _issued_forecasts(db: Session, run: SimulationRun) -> list[dict]:
     """Один запрос на прогон со всеми оценками. До проверки ссылка на целевую смену остаётся пустой."""
-    target_shift_id = func.coalesce(
-        ForecastEvaluation.actual_shift_id,
-        forecasting.target_shift_id_at(run.source_id, ForecastEvaluation.evaluated_at),
-    )
-    rows = db.execute(
-        select(Forecast, ForecastEvaluation, target_shift_id)
-        .select_from(Forecast)
-        .outerjoin(ForecastEvaluation, ForecastEvaluation.forecast_id == Forecast.id)
-        .where(Forecast.run_id == run.id)
-        .order_by(Forecast.target_start, ForecastEvaluation.revision)
-    )
+    rows = forecasts_crud.issued_with_history(db, run.id, run.source_id)
     issued = {}
     for forecast, evaluation, shift_id in rows:
         if forecast.id not in issued:
@@ -128,7 +119,7 @@ def forecast_view(db: Session, run: SimulationRun) -> dict:
 
 def get_forecast(db: Session, ctx: OrgContext, forecast_id: str) -> Forecast:
     """Прогноз по id; доступ — как у его прогона (scenarios.read на станок), иначе одинаковый 404."""
-    f = db.get(Forecast, forecast_id)
+    f = forecasts_crud.get_forecast(db, forecast_id)
     if f is None or f.organization_id != ctx.org.id:
         raise not_found("Прогноз не найден.")
     get_run(db, ctx, f.run_id)  # та же проверка области, что у прогона
@@ -138,11 +129,7 @@ def get_forecast(db: Session, ctx: OrgContext, forecast_id: str) -> Forecast:
 def list_forecasts(db: Session, ctx: OrgContext) -> list[dict]:
     """Прогоны по сценарию с их прогнозами, новые сверху; прогоны станков вне области пропускаются."""
     out = []
-    for run in db.scalars(
-        select(SimulationRun)
-        .where(SimulationRun.organization_id == ctx.org.id, SimulationRun.kind == "scenario")
-        .order_by(SimulationRun.created_at.desc())
-    ):
+    for run in simulation_crud.scenario_runs_for_org(db, ctx.org.id):
         if not ctx.can("scenarios.read", run_machine(db, run)):
             continue
         out.append({"run": run_dict(db, ctx, run, with_feed=False), "forecasts": _issued_forecasts(db, run)})

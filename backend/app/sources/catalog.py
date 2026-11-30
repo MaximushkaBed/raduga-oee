@@ -2,29 +2,13 @@
 
 from collections import defaultdict
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.timezone import iso
-from app.db.models.sources import DataSource, ImportBatch, RawRecord
-from app.sources.queries import payload_identifier
-
-
-def visible_file_counts(db: Session, source: DataSource, machines: set[str]):
-    """Сгруппировать первые принятые оригиналы, сохранив происхождение и область станков."""
-    columns = (RawRecord.batch_id, RawRecord.schema, RawRecord.filename)
-    return db.execute(
-        select(*columns, func.count().label("records"))
-        .where(
-            RawRecord.organization_id == source.organization_id,
-            RawRecord.source_id == source.id,
-            RawRecord.batch_id.is_not(None),
-            payload_identifier("machine_id").in_(machines),
-        )
-        .group_by(*columns)
-        .order_by(*columns)
-    ).all()
+from app.db.crud import sources as sources_crud
+from app.db.crud.sources import visible_file_counts as visible_file_counts
+from app.db.models.sources import DataSource
 
 
 def _batch_entries(db: Session, ctx: OrgContext, source: DataSource, visible_rows, *, committed_only: bool):
@@ -34,10 +18,7 @@ def _batch_entries(db: Session, ctx: OrgContext, source: DataSource, visible_row
         scoped[row.batch_id].append(row)
     scope = ctx.machines_with("sources.metadata.read")
     org_wide = ctx.can("sources.metadata.read")
-    query = select(ImportBatch).where(ImportBatch.source_id == source.id)
-    if committed_only:
-        query = query.where(ImportBatch.status == "committed")
-    for batch in db.scalars(query.order_by(ImportBatch.created_at.desc(), ImportBatch.id)):
+    for batch in sources_crud.source_batches(db, source.id, committed_only=committed_only):
         report = batch.report
         machines = report.get("machines")
         # В старых отчётах область всех строк неизвестна. Тогда применяем тот же

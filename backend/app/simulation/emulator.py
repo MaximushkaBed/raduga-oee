@@ -23,15 +23,17 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from psycopg.errors import LockNotAvailable
-from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import shifts as shifts_crud
+from app.db.crud import simulation as simulation_crud
+from app.db.crud import sources as sources_crud
+from app.db.crud.simulation import lock_run as lock_run
 from app.db.models.accounts import Organization
-from app.db.models.equipment import Machine
 from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioVersion, SimulationRun
-from app.db.models.sources import DataSource, RawRecord, payload_identifier
 from app.db.types import utcnow
 from app.forecasts import forecasting
 from app.forecasts.baseline import ShiftPlan
@@ -113,23 +115,9 @@ def template_events(db: Session, shift: Shift, *, engine_version: str = ENGINE_V
     """Строит поток событий из исходных строк CSV смены-шаблона (RawRecord), без изменения значений."""
     # Только CSV хранит замкнутые интервалы шаблона. В потоке исходные строки — переходы,
     # передача их в publish_rows потеряла бы состояния и дала ложную сверку результатов.
-    query = select(RawRecord.schema, RawRecord.payload).where(RawRecord.source_id == shift.source_id)
-    if engine_version == LEGACY_ENGINE_VERSION:
-        # Сохранённые прогоны v1 сопоставляли исходные ячейки буквально и допускали строки потока.
-        query = query.where(
-            RawRecord.payload["machine_id"].as_string() == shift.machine.external_id,
-            RawRecord.payload["shift_id"].as_string() == shift.external_id,
-        )
-    else:
-        query = query.where(
-            RawRecord.batch_id.is_not(None),
-            payload_identifier("machine_id") == shift.machine.external_id,
-            payload_identifier("shift_id") == shift.external_id,
-        )
-    # При одинаковом времени события одного типа сохраняют порядок строк исходного файла.
-    query = query.order_by(RawRecord.filename, RawRecord.row_number, RawRecord.id)
+    records = sources_crud.template_records(db, shift, legacy=engine_version == LEGACY_ENGINE_VERSION)
     by_schema: dict[str, list[dict]] = {}
-    for schema, payload in db.execute(query):
+    for schema, payload in records:
         by_schema.setdefault(schema, []).append(payload)
     if not by_schema.get("shifts"):
         raise HTTPException(
@@ -144,27 +132,10 @@ def template_events(db: Session, shift: Shift, *, engine_version: str = ENGINE_V
 
 def scenario_product(db: Session, run: SimulationRun, machine_ext: str) -> str:
     """Восстановить изделие из принятых смен этой версии; при первом запуске взять из импорта."""
-    saved = db.scalar(
-        select(Shift.product)
-        .join(SimulationRun, SimulationRun.source_id == Shift.source_id)
-        .where(SimulationRun.scenario_version_id == run.scenario_version_id)
-        .order_by((Shift.source_id == run.source_id).desc(), SimulationRun.created_at, Shift.start, Shift.id)
-        .limit(1)
-    )
+    saved = simulation_crud.previous_product(db, run.scenario_version_id, run.source_id)
     if saved is not None:
         return saved
-    product = db.scalar(
-        select(Shift.product)
-        .join(Machine, Machine.id == Shift.machine_id)
-        .join(DataSource, DataSource.id == Shift.source_id)
-        .where(
-            Machine.organization_id == run.organization_id,
-            Machine.external_id == machine_ext,
-            DataSource.kind == "import",
-        )
-        .order_by(Shift.start.desc(), Shift.id)
-        .limit(1)
-    )
+    product = simulation_crud.imported_product(db, run.organization_id, machine_ext)
     return product or "Изделие"
 
 
@@ -179,7 +150,7 @@ def scenario_events(db: Session, run: SimulationRun) -> list[TimedEvent]:
     """Все события сценарного прогона: дни по расписанию, строки — от генератора, публикация — общая."""
     from app.simulation import generator
 
-    version = db.get(ScenarioVersion, run.scenario_version_id)
+    version = simulation_crud.get_scenario_version(db, run.scenario_version_id)
     spec = version.spec
     schedule = spec["schedule"]
     planned_seconds = (schedule["duration_minutes"] - schedule["break_minutes"]) * 60
@@ -207,9 +178,7 @@ def _remember_events(db: Session, run_id: str, events: list[TimedEvent]) -> None
     with _lock:
         cached = set(_cache)
     if cached:
-        running = set(
-            db.scalars(select(SimulationRun.id).where(SimulationRun.id.in_(cached), SimulationRun.status == "running"))
-        )
+        running = set(simulation_crud.running_cached_ids(db, cached))
         with _lock:
             for old_id in cached - running:
                 _cache.pop(old_id, None)
@@ -225,7 +194,9 @@ def events_for(db: Session, run: SimulationRun) -> list[TimedEvent]:
         events = (
             scenario_events(db, run)
             if run.kind == "scenario"
-            else template_events(db, db.get(Shift, run.template_shift_id), engine_version=run.engine_version)
+            else template_events(
+                db, shifts_crud.get_shift(db, run.template_shift_id), engine_version=run.engine_version
+            )
         )
         _remember_events(db, run.id, events)
     return events
@@ -247,8 +218,8 @@ def _check_speed(speed: float | None) -> None:
 def _next_run_no(db: Session, org_id: str) -> int:
     """Порядковый номер нового прогона в организации — для slug и названия его источника."""
     # Нумерация общая для сценариев и воспроизведений одной организации.
-    db.execute(select(Organization.id).where(Organization.id == org_id).with_for_update(key_share=True))
-    count = db.scalar(select(func.count()).select_from(SimulationRun).where(SimulationRun.organization_id == org_id))
+    accounts_crud.lock_organization(db, org_id)
+    count = simulation_crud.count_for_org(db, org_id)
     return (count or 0) + 1
 
 
@@ -256,32 +227,29 @@ def create_run(db: Session, org: Organization, template: Shift, speed: float, us
     """Запускает воспроизведение смены-шаблона в новом источнике (старые прогоны не перетираются)."""
     _check_speed(speed)
     run_no = _next_run_no(db, org.id)
-    src = DataSource(
+    src = sources_crud.create_data_source(
+        db,
         organization_id=org.id,
         slug=f"replay-{run_no:03d}",
         title=f"Эмулятор {template.external_id} · прогон {run_no}",
         kind="replay",
     )
-    db.add(src)
     db.flush()
     evs = template_events(db, template)
-    run = SimulationRun(
+    run = simulation_crud.create_simulation_run(
+        db,
         organization_id=org.id,
         source_id=src.id,
         template_shift_id=template.id,
         kind="replay",
         engine_version=ENGINE_VERSION,
-        status="running",
         speed=speed,
         virtual_start=evs[0].available_at,
         virtual_end=evs[-1].available_at,
-        virtual_now=evs[0].available_at,
-        cursor=0,
         events_total=len(evs),
         last_wall=utcnow(),
         created_by=user_id,
     )
-    db.add(run)
     db.flush()
     _remember_events(db, run.id, evs)
     advance(db, run, evs[0].available_at)  # задание смены известно сразу при запуске
@@ -296,17 +264,18 @@ def create_scenario_run(
     _check_speed(speed)
     run_no = _next_run_no(db, org.id)
     suffix = f" · прогон {run_no}"
-    src = DataSource(
+    src = sources_crud.create_data_source(
+        db,
         organization_id=org.id,
         slug=f"sim-{run_no:03d}",
         title=version.spec["name"][: 128 - len(suffix)] + suffix,
         kind="simulation",
     )
-    db.add(src)
     db.flush()
     # Границы часов и число событий — временные значения для обязательных колонок;
     # настоящие выставляются ниже, когда события построены по параметрам прогона.
-    run = SimulationRun(
+    run = simulation_crud.create_simulation_run(
+        db,
         organization_id=org.id,
         source_id=src.id,
         scenario_version_id=version.id,
@@ -314,17 +283,13 @@ def create_scenario_run(
         start_date=start_date,
         kind="scenario",
         engine_version=ENGINE_VERSION,
-        status="running",
         speed=speed,
         virtual_start=utcnow(),
         virtual_end=utcnow(),
-        virtual_now=utcnow(),
-        cursor=0,
         events_total=0,
         last_wall=utcnow(),
         created_by=user_id,
     )
-    db.add(run)
     db.flush()
     evs = scenario_events(db, run)
     run.virtual_start = run.virtual_now = evs[0].available_at
@@ -340,7 +305,7 @@ def next_shift_plan(db: Session, run: SimulationRun, at: datetime) -> ShiftPlan 
     """Из расписания версии берём только окно и задание. Фактический выпуск остаётся неизвестным."""
     from app.simulation import generator
 
-    version = db.get(ScenarioVersion, run.scenario_version_id)
+    version = simulation_crud.get_scenario_version(db, run.scenario_version_id)
     for planned in generator.schedule(version.spec, run.start_date):
         if planned.start >= at:
             return ShiftPlan(planned.shift_id, planned.start, planned.end, version.spec["baseline"]["target_good"])
@@ -351,8 +316,8 @@ def _ingest(db: Session, run: SimulationRun, batch: list[TimedEvent]) -> None:
     """Отдаёт пачку в общий приём потока от имени источника прогона, с виртуальным available_at."""
     if not batch:
         return
-    org = db.get(Organization, run.organization_id)
-    src = db.get(DataSource, run.source_id)
+    org = accounts_crud.get_organization(db, run.organization_id)
+    src = sources_crud.get_data_source(db, run.source_id)
     streaming.ingest_events(
         db, org, src, [{"type": e.type, "row": e.row} for e in batch], [e.available_at for e in batch]
     )
@@ -443,22 +408,6 @@ def tick(db: Session, run: SimulationRun, wall_now: datetime | None = None) -> i
     return delivered
 
 
-def lock_run(db: Session, run_id: str, *, skip_locked: bool = False) -> SimulationRun | None:
-    """Строка прогона под FOR UPDATE со свежими значениями из БД (ADR-0015).
-
-    Шаг часов исполнителя и команда пользователя меняют прогон строго по очереди: исполнитель берёт
-    строку со skip_locked (занятый командой прогон пропускает до следующего шага), команда ждёт
-    окончания текущего шага. populate_existing обновляет уже загруженный объект, иначе устаревшая
-    revision дала бы ложный конфликт оптимистической блокировки.
-    """
-    return db.scalar(
-        select(SimulationRun)
-        .where(SimulationRun.id == run_id)
-        .with_for_update(skip_locked=skip_locked)
-        .execution_options(populate_existing=True)
-    )
-
-
 def command(db: Session, run: SimulationRun, action: str, speed: float | None = None) -> SimulationRun:
     """Команды владельца прогона: pause, resume, speed, next_shift, finish. Завершённый прогон — 409.
 
@@ -466,7 +415,7 @@ def command(db: Session, run: SimulationRun, action: str, speed: float | None = 
     дожидается (не дольше COMMAND_LOCK_TIMEOUT, иначе 409), поэтому не проигрывает ему гонку.
     """
     try:
-        db.execute(text(f"SET LOCAL lock_timeout = '{COMMAND_LOCK_TIMEOUT}'"))
+        simulation_crud.set_command_lock_timeout(db, COMMAND_LOCK_TIMEOUT)
         run = lock_run(db, run.id)
     except OperationalError as exc:
         if not isinstance(exc.orig, LockNotAvailable):

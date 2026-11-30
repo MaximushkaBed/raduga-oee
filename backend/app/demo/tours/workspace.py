@@ -1,44 +1,21 @@
 """Учебная организация с недоступной для входа учёткой мастера и исходными файлами выбранной смены."""
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context
-from app.db.models.accounts import Membership, Organization, RoleAssignment, User
+from app.db.crud import accounts as accounts_crud
+from app.db.crud import demo as demo_crud
 from app.db.models.demo import DemoSession
-from app.db.models.equipment import Area, Machine
 from app.db.models.shifts import StopEvent
-from app.db.models.sources import DataSource, RawRecord
+from app.db.models.sources import RawRecord
 from app.demo.tours import datasets
 from app.sources import ingestion
 
 
 def provision(db: Session, session_id: str, author: str, dataset: datasets.Dataset) -> tuple[str, str, str]:
     """Подготовить копию в транзакции вызывающего кода, включая оба шага штатного импорта."""
-    org = Organization(slug=f"tour-{session_id}", title=f"Учебная копия {dataset.tour.upper()}")
-    actor = User(username=f"tour-{session_id}", display_name=author, password_hash="tour-local", is_active=False)
-    db.add_all([org, actor])
-    db.flush()
-    area = Area(organization_id=org.id, slug="plastics", title="Пластмассы")
-    member = Membership(organization_id=org.id, user_id=actor.id)
-    source = DataSource(
-        organization_id=org.id, slug=dataset.tour, title=f"Учебная копия {dataset.tour.upper()}", kind="import"
-    )
-    db.add_all([area, member, source])
-    db.flush()
-    db.add_all(
-        [
-            Machine(
-                organization_id=org.id,
-                area_id=area.id,
-                external_id=dataset.machine,
-                title=dataset.machine.replace("TPA", "ТПА"),
-            ),
-            RoleAssignment(membership_id=member.id, role="master", scope_type="machine", scope_ids=[dataset.machine]),
-        ]
-    )
-    db.flush()
+    org, actor, member, source = demo_crud.create_workspace(db, session_id, author, dataset.tour, dataset.machine)
     files = datasets.files(dataset)
     # Внешняя транзакция владеет всей копией. Штатные commit предпросмотра и приёма завершают
     # только savepoint на том же соединении, поэтому сбой не оставляет бесхозного tenant.
@@ -54,29 +31,18 @@ def provision(db: Session, session_id: str, author: str, dataset: datasets.Datas
 
 def local_context(db: Session, tour: DemoSession) -> OrgContext:
     """Внутреннее членство используется только после проверки владельца демосессии."""
-    org = db.get(Organization, tour.workspace_id)
-    member = db.get(Membership, tour.membership_id)
-    return org_context(org.slug, db.get(User, member.user_id), db)
+    org = accounts_crud.get_organization(db, tour.workspace_id)
+    member = accounts_crud.get_membership(db, tour.membership_id)
+    return org_context(org.slug, accounts_crud.get_user(db, member.user_id), db)
 
 
 def target(db: Session, tour: DemoSession) -> StopEvent:
     """Карточка показывает целевую остановку версии сценария в личной копии."""
-    return db.scalars(
-        select(StopEvent).where(
-            StopEvent.organization_id == tour.workspace_id,
-            StopEvent.source_id == tour.source_id,
-            StopEvent.state_record_id == datasets.BY_VERSION[tour.dataset_version].event_record,
-        )
-    ).one()
+    return demo_crud.training_stop(
+        db, tour.workspace_id, tour.source_id, datasets.BY_VERSION[tour.dataset_version].event_record
+    )
 
 
 def signal_gap(db: Session, tour: DemoSession) -> RawRecord:
     """Единственная исходная строка потери связи в личной копии версии advanced/S10-v1."""
-    return db.scalars(
-        select(RawRecord).where(
-            RawRecord.organization_id == tour.workspace_id,
-            RawRecord.source_id == tour.source_id,
-            RawRecord.schema == "states",
-            RawRecord.record_key == "TPA-02|S10|S10-G",
-        )
-    ).one()
+    return demo_crud.gap_record(db, tour.workspace_id, tour.source_id)
