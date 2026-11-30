@@ -76,6 +76,46 @@ def test_operator_proposal_is_visible_once_and_does_not_confirm_stop(as_user):
     assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "idempotency_conflict"
 
 
+def test_proposal_key_and_withdrawal_are_scoped_to_event(as_user):
+    from sqlalchemy import delete
+
+    from app.db.models.investigations import HumanProposal
+    from app.db.session import session_factory
+
+    operator = as_user("dmitry")
+    queue = operator.get(f"{ORG}/events", params={"source": "training-01", "status": "all"})
+    queue.raise_for_status()
+    stop_ids = [row["id"] for row in queue.json()["data"] if row["machine"] == "TPA-01"]
+    assert len(stop_ids) >= 2, "Для проверки нужны две доступные остановки станка TPA-01"
+    first, second = stop_ids[:2]
+    key = "same-request-on-two-stops"
+    headers = {"Idempotency-Key": key}
+    body = {"category": "other"}
+    saved = {}
+    try:
+        for event_id in (first, second):
+            response = operator.post(f"{ORG}/events/{event_id}/proposals", headers=headers, json=body)
+            assert response.status_code == 201
+            saved[event_id] = response.json()
+        assert saved[first]["id"] != saved[second]["id"]
+        wrong_path = f"{ORG}/events/{second}/proposals/{saved[first]['id']}/withdraw"
+        assert operator.post(wrong_path).status_code == 404
+        for event_id, other_id in ((first, second), (second, first)):
+            path = f"{ORG}/events/{event_id}"
+            repeat = operator.post(path + "/proposals", headers=headers, json=body)
+            assert repeat.status_code == 200 and repeat.json() == saved[event_id]
+            history = operator.get(path).json()["proposals"]
+            assert saved[event_id] in history
+            assert saved[other_id]["id"] not in {p["id"] for p in history}
+    finally:
+        with session_factory().begin() as db:
+            db.execute(
+                delete(HumanProposal).where(
+                    HumanProposal.event_id.in_([first, second]), HumanProposal.idempotency_key == key
+                )
+            )
+
+
 def test_proposal_scope_and_evidence_validation(as_user):
     master = as_user("sergey")
     operator = as_user("dmitry")

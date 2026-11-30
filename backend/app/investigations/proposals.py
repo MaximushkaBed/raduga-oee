@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext, role_titles
 from app.core.errors import forbidden, not_found
 from app.core.timezone import iso
-from app.db.crud import proposals as proposal_crud
+from app.db.crud.investigations import lock_scoped_stop
+from app.db.crud.proposals import EventProposals
 from app.db.models.investigations import HumanProposal
 from app.db.models.shifts import StopEvent
 from app.investigations.evidence import evidence_for
@@ -26,7 +27,7 @@ def proposal_dict(proposal: HumanProposal, editor_id: str | None) -> dict:
         "comment": proposal.comment,
         "evidence": proposal.evidence,
         "author": proposal.author.display_name,
-        "can_withdraw": proposal.withdrawn_at is None and proposal.author_user_id == editor_id,
+        "can_withdraw": proposal.is_active and proposal.author_user_id == editor_id,
         "withdrawn_at": iso(proposal.withdrawn_at),
         "author_roles": [role_titles().get(r, r) for r in proposal.author_roles]
         if proposal.author_roles is not None
@@ -40,14 +41,16 @@ def _reference_key(record: dict) -> tuple[str, str, int]:
     return record["kind"], record["record_id"], record.get("revision", 0)
 
 
-def _lock_for_proposal(db: Session, event: StopEvent, refresh_context: Callable[[], OrgContext]) -> OrgContext:
+def _authorized_proposals(
+    db: Session, event: StopEvent, refresh_context: Callable[[], OrgContext]
+) -> tuple[EventProposals, OrgContext]:
     """Сериализует запись с командой мастера и перепроверяет доступ после ожидания."""
-    locked = proposal_crud.lock_event(db, event.id)
+    locked_id = lock_scoped_stop(db, event.id, event.organization_id)
     ctx = refresh_context()
-    if locked is None or not ctx.can("production.read", event.shift.machine.external_id):
+    if locked_id is None or not ctx.can("production.read", event.shift.machine.external_id):
         raise not_found("Событие не найдено.")
     ctx.require("decisions.propose", event.shift.machine.external_id)
-    return ctx
+    return EventProposals(db, locked_id), ctx
 
 
 def submit_proposal(
@@ -61,14 +64,14 @@ def submit_proposal(
     key: str | None,
 ) -> tuple[dict, bool]:
     """Записать предложение один раз для ключа автора. Повтор возвращает первоначальные основания."""
-    ctx = _lock_for_proposal(db, event, refresh_context)
+    proposals, ctx = _authorized_proposals(db, event, refresh_context)
     # Порядок ссылок не меняет содержание команды. Вид и ревизия различают одноимённые исходные записи.
     refs = sorted(evidence, key=_reference_key)
     keys = [_reference_key(ref) for ref in refs]
     if refs:
         ctx.require("evidence.read", event.shift.machine.external_id)
     if key is not None:
-        previous = proposal_crud.proposal_by_request(db, event.id, ctx.user.id, key)
+        previous = proposals.by_request(ctx.user.id, key)
         if previous is not None:
             if (category, comment, keys) != (
                 previous.category,
@@ -85,9 +88,7 @@ def submit_proposal(
             raise DecisionError("invalid_evidence", "Выберите действующие свидетельства этой остановки без повторов.")
         # Карточка содержит текст, который видел автор, даже если заметку потом исправили.
         snapshot = [{**ref, "text": available[_reference_key(ref)]} for ref in refs]
-    proposal = proposal_crud.create(
-        db,
-        event_id=event.id,
+    proposal = proposals.create(
         author=ctx.user,
         roles=ctx.roles_for("decisions.propose", event.shift.machine.external_id),
         category=category,
@@ -104,13 +105,13 @@ def withdraw_proposal(
     db: Session, event: StopEvent, proposal_id: str, refresh_context: Callable[[], OrgContext]
 ) -> dict:
     """Отозвать своё предложение под блокировкой остановки, сохраняя историю и время первого отзыва."""
-    ctx = _lock_for_proposal(db, event, refresh_context)
-    row = proposal_crud.proposal_for_event(db, event.id, proposal_id)
+    proposals, ctx = _authorized_proposals(db, event, refresh_context)
+    row = proposals.get(proposal_id)
     if row is None:
         raise not_found("Предложение не найдено.")
     if row.author_user_id != ctx.user.id:
         raise forbidden("Отозвать предложение может только его автор.")
-    if proposal_crud.withdraw(row):
+    if row.withdraw():
         db.commit()
         log_event(log, logging.INFO, "proposal.withdrawn", proposal_id=row.id, event_id=event.id)
     return proposal_dict(row, ctx.user.id)

@@ -19,7 +19,7 @@ from app.core.timezone import iso
 from app.db.crud import investigations as investigations_crud
 from app.db.crud import shifts as shifts_crud
 from app.db.crud import sources as sources_crud
-from app.db.crud.proposals import active_counts, list_for_event
+from app.db.crud.proposals import EventProposals, active_counts
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.db.models.sources import DataSource
@@ -142,13 +142,13 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
     current_hash = assessment_input(e, evidence).input_hash() if assessments else None
     assessment_history = [assessment_dict(a, current_hash) for a in assessments]
     proposal_editor = ctx.user.id if ctx.can("decisions.propose", e.shift.machine.external_id) else None
-    proposals = list_for_event(db, e.id)
+    proposals = EventProposals(db, e.id).history()
     row = _event_summary(
         db,
         e,
         current,
         assessment_history[-1] if assessment_history else None,
-        sum(p.withdrawn_at is None for p in proposals),
+        sum(p.is_active for p in proposals),
     )
     shift = shift_input(db, e.shift, with_cycles=False)
     return {

@@ -9,6 +9,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -20,6 +21,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, new_id
@@ -182,3 +184,20 @@ class HumanProposal(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     author: Mapped[User] = relationship(lazy="joined")
+
+    @hybrid_property
+    def is_active(self) -> bool:
+        """Действующее предложение учитывается в счётчиках и может быть отозвано автором."""
+        return self.withdrawn_at is None
+
+    @is_active.inplace.expression
+    @classmethod
+    def _active_expression(cls) -> ColumnElement[bool]:
+        return cls.withdrawn_at.is_(None)
+
+    def withdraw(self) -> bool:
+        """Сохраняет время первого отзыва. Блокировку остановки берёт вызывающая команда."""
+        if not self.is_active:
+            return False
+        self.withdrawn_at = utcnow()
+        return True

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.timezone import iso
 from app.db.crud.investigations import current_decision as current_decision
 from app.db.crud.investigations import latest_decisions as latest_decisions
-from app.db.crud.proposals import has_active_at_revision
+from app.db.crud.proposals import EventProposals
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
 from app.investigations.evidence import evidence_hash
@@ -24,7 +24,7 @@ def needs_review(db: Session, event: StopEvent, decision: MasterDecision | None)
     """Новые свидетельства или действующее предложение после текущего вердикта возвращают остановку мастеру."""
     if decision is None:
         return True
-    return has_active_at_revision(db, event.id, decision.revision) or (
+    return EventProposals(db, event.id).has_active_at_revision(decision.revision) or (
         decision.evidence_hash is not None and decision.evidence_hash != evidence_hash(db, event)
     )
 

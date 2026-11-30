@@ -51,7 +51,7 @@ def claimable_assessment(db: Session, max_attempts: int, now: datetime) -> Cause
 
 
 def lock_scoped_stop(db: Session, event_id: str, org_id: str) -> str | None:
-    """Блокирует остановку в указанной организации до фиксации решения мастера."""
+    """Блокирует остановку в организации до конца транзакции решения мастера или предложения сотрудника."""
     return db.scalar(
         select(StopEvent.id).where(StopEvent.id == event_id, StopEvent.organization_id == org_id).with_for_update()
     )
