@@ -24,9 +24,10 @@ export function ShiftsPage() {
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const until = search.get('until')
+  const machine = search.get('machine')
   const { data, error } = useAsync(
-    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source, until })}`)),
-    [org, source, until],
+    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source, machine, until })}`)),
+    [org, source, machine, until],
   )
   const rows = data?.data ?? []
   const machines = new Set(rows.map((r) => r.machine))
@@ -54,7 +55,7 @@ export function ShiftsPage() {
         <div>
           <h1>Смены</h1>
           <div className="subtitle">
-            Производственные смены и их результаты
+            Производственные смены и их результаты{machine && ` · ${machine}`}
             {/* ДД.ММ ЧЧ:ММ прямо из ISO: сервер отдаёт отсечку уже в местном смещении +05:00 */}
             {until ? ` · история с отсечкой ${until.slice(8, 10)}.${until.slice(5, 7)} ${until.slice(11, 16)}` : ''}
           </div>

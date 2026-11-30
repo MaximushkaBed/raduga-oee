@@ -18,6 +18,7 @@ from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
 from app.reporting import overview as shift_overview
+from app.reporting import search as production_search
 from app.reporting import shift_analysis
 from app.reporting.correlations import correlation_report
 from app.reporting.schemas import (
@@ -25,6 +26,8 @@ from app.reporting.schemas import (
     CyclePage,
     CyclePageQuery,
     EpisodeList,
+    SearchQuery,
+    SearchResponse,
     SourceDetail,
     StreamTarget,
     TimeWindow,
@@ -36,6 +39,14 @@ from app.sources import queries as source_queries
 
 router = APIRouter(prefix=API_PREFIX)
 REVISION_CHECK_SECONDS = 2
+
+
+@router.get("/organizations/{org_slug}/search", response_model=SearchResponse)
+def search(
+    query: Annotated[SearchQuery, Query()], ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)
+):
+    """Найти доступные станки, смены, остановки и опубликованные сценарии в текущей организации."""
+    return production_search.search(db, ctx, query)
 
 
 @router.get("/organizations/{org_slug}/sources/{source}", response_model=SourceDetail)

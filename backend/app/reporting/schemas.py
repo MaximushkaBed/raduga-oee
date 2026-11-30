@@ -176,3 +176,49 @@ class CorrelationReport(BaseModel):
     excluded_reasons: dict[str, int] = Field(description="Код причины неполноты → число смен с этой причиной.")
     metrics: list[CorrelationMetric]
     cells: list[list[CorrelationCell]]
+
+
+SearchKind = Literal["machine", "shift", "event", "scenario"]
+
+
+class SearchQuery(BaseModel):
+    """Фильтры поиска страницы. Курсор указывает на ранее видимый результат того же запроса."""
+
+    q: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00]+$")
+    source: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00]+$")
+    kind: SearchKind | None = None
+    machine: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00]+$")
+    cursor: str | None = Field(default=None, pattern=r"^(machine|shift|event|scenario)\.[A-Za-z0-9-]{1,36}$")
+    limit: int = Field(default=20, ge=1, le=100)
+
+    @field_validator("q")
+    @classmethod
+    def strip_query(cls, value: str) -> str:
+        """Пробельный запрос не должен открывать перечень всех объектов."""
+        if not value.strip():
+            raise ValueError("Введите поисковый запрос.")
+        return value.strip()
+
+
+class SearchItem(BaseModel):
+    """Ссылка на конкретный доступный объект и поле, по которому он попал в выдачу."""
+
+    kind: SearchKind
+    id: str
+    title: str
+    machine: str
+    source: str | None
+    matched_field: str
+    snippet: str
+    link: str
+
+
+class SearchData(BaseModel):
+    items: list[SearchItem]
+    counts: dict[SearchKind, int]
+    total: int
+    next_cursor: str | None
+
+
+class SearchResponse(BaseModel):
+    data: SearchData

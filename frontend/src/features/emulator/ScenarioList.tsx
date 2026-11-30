@@ -4,7 +4,7 @@
  * запуск всё равно проверяет сервер (ADR-0007).
  */
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useSession } from '../../app/session'
 import { api, errorText, orgUrl } from '../../shared/api'
 import type { RunInfo } from '../../shared/types'
@@ -18,6 +18,9 @@ export function ScenarioList() {
   const { org, caps } = useSession()
   const navigate = useNavigate()
   const list = useAsync(() => api.get<{ data: ScenarioRow[] }>(orgUrl(org!, '/scenarios')), [org])
+  const [search] = useSearchParams()
+  const version = search.get('version')
+  const scenarios = list.data?.data.filter((row) => !version || row.id === version)
   const canCreate = caps?.permissions['scenarios.create']?.any
   const canRun = caps?.permissions['runs.control_own']?.any
   const [err, setErr] = useState<string | null>(null)
@@ -47,10 +50,12 @@ export function ScenarioList() {
         факту.
       </p>
       {err && <div className="alert alert-error">{err}</div>}
-      {list.data && list.data.data.length === 0 && (
-        <p className="muted">{canCreate ? 'Создайте первый сценарий.' : 'Сценариев пока нет.'}</p>
+      {scenarios && scenarios.length === 0 && (
+        <p className="muted">
+          {version ? 'Версия сценария недоступна.' : canCreate ? 'Создайте первый сценарий.' : 'Сценариев пока нет.'}
+        </p>
       )}
-      {list.data && list.data.data.length > 0 && (
+      {scenarios && scenarios.length > 0 && (
         <table className="table">
           <thead>
             <tr>
@@ -64,7 +69,7 @@ export function ScenarioList() {
             </tr>
           </thead>
           <tbody>
-            {list.data.data.map((x) => (
+            {scenarios.map((x) => (
               <tr key={x.id}>
                 <td>
                   <b>{x.name}</b>{' '}
