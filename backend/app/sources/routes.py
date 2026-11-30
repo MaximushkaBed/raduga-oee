@@ -21,6 +21,7 @@ from app.db.session import get_db
 from app.observability import log_event
 from app.sources import catalog, ingestion
 from app.sources import queries as source_queries
+from app.sources.schemas import SourceRecordPage
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix=API_PREFIX)
@@ -48,7 +49,7 @@ def sources(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db
     return {"data": out}
 
 
-@router.get("/organizations/{org_slug}/sources/{source}/records")
+@router.get("/organizations/{org_slug}/sources/{source}/records", response_model=SourceRecordPage)
 def raw_records(
     source: str,
     schema: str,
@@ -58,18 +59,22 @@ def raw_records(
     filename: str | None = None,
     record_key: str | None = None,
     record_id: str | None = None,
+    machine: str | None = None,
     shift: str | None = None,
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
     """Исходные строки источника как пришли («Открыть в источнике»). Право sources.raw.read на станок строки."""
     src = source_queries.get_source(db, ctx, source)
+    machines = ctx.machines_with("sources.raw.read")
+    if machine is not None:
+        machines = machines.intersection({machine.strip()})
     records = sources_crud.record_page(
         db,
         ctx.org.id,
         src.id,
         schema,
-        ctx.machines_with("sources.raw.read"),
+        machines,
         limit=limit,
         cursor=cursor,
         batch_id=batch_id,
@@ -80,18 +85,7 @@ def raw_records(
     )
     if records is None:
         raise errors.not_found("Исходная запись не найдена.")
-    rows = []
-    for rec in records[:limit]:
-        rows.append(
-            {
-                "schema": rec.schema,
-                "record_key": rec.record_key,
-                "filename": rec.filename,
-                "row": rec.row_number,
-                "payload": rec.payload,
-                "batch_id": rec.batch_id,
-            }
-        )
+    rows = records[:limit]
     # Конкретная запись вне области неотличима от несуществующей — тот же 404.
     if cursor is None and (record_id or record_key) and not rows:
         raise errors.not_found("Исходная запись не найдена.")

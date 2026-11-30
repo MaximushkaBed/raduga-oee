@@ -1,6 +1,7 @@
 """Приём от двух внешних отправителей и восстановление потока после перерыва связи."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from threading import Barrier
 from uuid import uuid4
 
@@ -99,6 +100,45 @@ def test_late_delivery_and_batch_rollback(as_user):
     assert [r["payload"]["end"] for r in records.json()["data"]] == [cycle["row"]["end"]]
     refused = client.post(STREAM, json={"events": [late_state]})
     assert refused.status_code == 422 and refused.json()["error"]["details"]["code"] == "shift_closed"
+
+
+def test_cycle_restart_keeps_replay_identity_and_receipt_times(as_user):
+    shift = uuid4().hex
+    client = as_user("sergey")
+    first = event(shift, "cycle", cycle_no=1, end="2026-11-10T08:01:00+05:00", duration_s=24, produced=4)
+    second = event(shift, "cycle", cycle_no=2, end="2026-11-10T08:05:00+05:00", duration_s=24, produced=4)
+    # Шлюз присвоил номер по смене до отправки. Аппаратный счётчик в обоих сообщениях равен 1.
+    first["row"].update(device_cycle_no=1, boot_id="A")
+    second["row"].update(device_cycle_no=1, boot_id="B")
+    records_url = f"{ORG}/sources/stream-01/records"
+    params = {"schema": "cycles", "shift": shift}
+
+    def publish(*events):
+        return client.post(STREAM, json={"events": events})
+
+    def records():
+        response = client.get(records_url, params=params)
+        response.raise_for_status()
+        return response.json()["data"]
+
+    # Сообщение первого запуска осталось в буфере и пришло позже события второго запуска.
+    assert publish(start(shift), second).json() == {"accepted": 2, "duplicate": 0}
+    before = records()
+    assert publish(first, second).json() == {"accepted": 1, "duplicate": 1}
+    received = records()
+    assert received[0] == before[0]
+    assert [r["payload"]["boot_id"] for r in received] == ["B", "A"]
+    assert received[0]["seq"] < received[1]["seq"]
+    for row in received:
+        assert row["batch_id"] is None and row["available_at"] == row["ingested_at"]
+        assert datetime.fromisoformat(row["ingested_at"]).tzinfo is not None
+    assert [r["payload"]["end"] for r in received] == [second["row"]["end"], first["row"]["end"]]
+    assert publish(second, first).json() == {"accepted": 0, "duplicate": 2}
+    reused_number = {**second, "row": {**second["row"], "cycle_no": 1}}
+    bad = publish(reused_number)
+    assert bad.status_code == 422
+    assert bad.json()["error"]["details"] == {"event": 0, "code": "conflict_existing_key", "field": "cycle_no"}
+    assert records() == received
 
 
 def test_invalid_input_is_rejected_before_ack(as_user):
@@ -256,6 +296,10 @@ def test_raw_lookup_applies_machine_scope_and_normalized_ids_before_limit(as_use
     )
     response.raise_for_status()
     assert [item["payload"] for item in response.json()["data"]] == [events[-1]["row"]]
+    params = {"schema": "messages", "shift": shift, "record_id": record, "machine": "TPA-02"}
+    original = master.get(f"{ORG}/sources/stream-01/records", params=params)
+    assert [item["payload"] for item in original.json()["data"]] == [events[1]["row"]]
+    assert operator.get(f"{ORG}/sources/stream-01/records", params=params).status_code == 404
 
 
 def test_unrepresentable_norm_is_rejected_before_writing_shift(as_user):

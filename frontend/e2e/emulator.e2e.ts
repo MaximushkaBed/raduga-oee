@@ -65,6 +65,16 @@ test('прогон S01 на ×5000: живые обновления меняют
       () => false,
     )
   expect(extra).toBe(false)
+
+  await page.getByRole('link', { name: 'разобрать в «Событиях»' }).click()
+  await page
+    .getByRole('button', { name: /Открыть в источнике/ })
+    .first()
+    .click()
+  const original = page.getByRole('dialog', { name: 'Исходная запись' })
+  await expect(original).toContainText(/Потоковая запись № \d+/)
+  await expect(original).toContainText('Принято сервером')
+  await expect(original).toContainText('Доступно с')
 })
 
 // Команда владельца ждёт текущий шаг виртуальных часов и меняет скорость под блокировкой прогона.

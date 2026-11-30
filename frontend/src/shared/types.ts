@@ -303,14 +303,17 @@ export interface Analysis {
   permissions: { decide: boolean; ask_ai: boolean; raw_read: boolean }
 }
 
-/** Исходная строка CSV, из которой получена запись («Открыть в источнике»). */
+/** Оригинал из CSV или потока с временем первой доставки. */
 export interface RawRecord {
   schema: string
   record_key: string
   filename: string
   row: number
   payload: Record<string, string>
-  batch_id: string
+  batch_id: string | null
+  seq?: number | null
+  available_at?: string | null
+  ingested_at?: string | null
 }
 
 /**
