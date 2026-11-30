@@ -79,6 +79,16 @@ def stop_windows(db: Session, shift_ids: Collection[str]) -> Sequence[Row]:
     ).all()
 
 
+def recent_for_machine(db: Session, machine_id: str, source_id: str, limit: int) -> Sequence[Shift]:
+    """Последние смены одного станка в источнике. Ограничиваем выборку до загрузки измерений."""
+    return db.scalars(
+        select(Shift)
+        .where(Shift.machine_id == machine_id, Shift.source_id == source_id)
+        .order_by(Shift.start.desc(), Shift.external_id.desc())
+        .limit(limit)
+    ).all()
+
+
 def latest_for_source(db: Session, source_id: str) -> Shift | None:
     """Последняя открытая в источнике смена по времени начала."""
     return db.scalar(select(Shift).where(Shift.source_id == source_id).order_by(Shift.start.desc()).limit(1))

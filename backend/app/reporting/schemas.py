@@ -324,3 +324,39 @@ class MachineHistory(BaseModel):
     by_hour: list[HourStats]
     findings: list[HistoryFinding]
     cycle_profile: list[float | None]
+
+
+class SuggestedCheck(BaseModel, extra="forbid"):
+    """Проверка в конкретной смене. Тип проверки задаёт экран, на который ведёт ссылка."""
+
+    action: Literal["stops", "signal", "output", "timeline"]
+    shift: str
+
+
+class MachineCheckBasis(BaseModel):
+    """Показания выбранной смены на момент запроса. Из них интерфейс подписывает основание проверки."""
+
+    open: bool
+    complete: bool
+    good: int | None
+    target_good: int
+    rejected: int | None
+    stop_seconds: float
+    no_signal_seconds: float
+    pending_events: int
+
+
+class MachineCheck(SuggestedCheck):
+    """Внутренний идентификатор ссылки подставляет сервер из разрешённого снимка."""
+
+    shift_id: str
+    basis: MachineCheckBasis
+
+
+class MachineExplanation(BaseModel):
+    """Разовое пояснение к наблюдаемым сменам станка с проверенными ссылками."""
+
+    explanation: str
+    checks: list[MachineCheck]
+    shifts_considered: int
+    model: str

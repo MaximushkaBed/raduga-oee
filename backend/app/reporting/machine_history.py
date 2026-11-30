@@ -15,6 +15,7 @@ from app.core.errors import not_found
 from app.core.timezone import iso, local_date
 from app.db.crud import equipment as equipment_crud
 from app.db.crud import shifts as shifts_crud
+from app.db.models.equipment import Machine
 from app.db.models.sources import DataSource
 from app.observability import log_event
 from app.shifts import history, metrics
@@ -24,11 +25,17 @@ log = logging.getLogger(__name__)
 DEFAULT_HOURS = 8
 
 
-def machine_history(db: Session, ctx: OrgContext, source: DataSource, machine_external_id: str) -> dict:
-    """Смены станка по порядку с лентами от начала смены, разбивка по часам, находки и профиль цикла."""
+def visible_machine(db: Session, ctx: OrgContext, machine_external_id: str) -> Machine:
+    """Для истории и пояснения чужой и отсутствующий станки дают одинаковый ответ."""
     machine = equipment_crud.machine_by_external_id(db, ctx.org.id, machine_external_id)
     if machine is None or not ctx.can("production.read", machine_external_id):
         raise not_found("Станок не найден.")
+    return machine
+
+
+def machine_history(db: Session, ctx: OrgContext, source: DataSource, machine_external_id: str) -> dict:
+    """Смены станка по порядку с лентами от начала смены, разбивка по часам, находки и профиль цикла."""
+    machine = visible_machine(db, ctx, machine_external_id)
     # смены всех доступных станков источника: из них же — список станков для переключателя на экране
     visible = shifts_crud.visible_shifts(db, ctx.org.id, source.id, ctx.machines_with("production.read"))
     shifts = [s for s in visible if s.machine_id == machine.id]

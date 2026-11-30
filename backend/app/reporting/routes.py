@@ -17,16 +17,19 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
+from app.llm.port import ModelError
 from app.reporting import overview as shift_overview
 from app.reporting import search as production_search
 from app.reporting import shift_analysis
 from app.reporting.correlations import correlation_report
-from app.reporting.machine_history import machine_history
+from app.reporting.machine_explanation import MachineSnapshot
+from app.reporting.machine_history import machine_history, visible_machine
 from app.reporting.schemas import (
     CorrelationReport,
     CyclePage,
     CyclePageQuery,
     EpisodeList,
+    MachineExplanation,
     MachineHistory,
     SearchQuery,
     SearchResponse,
@@ -143,6 +146,28 @@ def machine_history_route(
     """История станка в источнике: смены внахлёст, часы смены, находки. Право production.read на станок."""
     src = source_queries.get_source(db, ctx, source)
     return machine_history(db, ctx, src, machine)
+
+
+@router.post("/organizations/{org_slug}/machines/{machine}/explanation", response_model=MachineExplanation)
+def explain_machine(
+    machine: Annotated[str, Path(min_length=1, max_length=64)],
+    source: str,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Пояснить наблюдения последних смен источника. Нужны production.read и ai.ask на выбранный станок."""
+    equipment = visible_machine(db, ctx, machine)
+    ctx.require("ai.ask", machine)
+    src = source_queries.get_source(db, ctx, source)
+    snapshot = MachineSnapshot.read(db, equipment, src.id)
+    if not snapshot.shifts:
+        raise HTTPException(409, {"code": "no_shift_history", "message": "В источнике ещё нет смен этого станка."})
+    db.close()  # Снимок собран. Соединение с БД не должно ждать сетевого ответа модели.
+    try:
+        return snapshot.explain()
+    except ModelError as exc:
+        status = 503 if exc.code in {"not_configured", "rate_limited", "connection_error"} else 502
+        raise HTTPException(status, {"code": exc.code, "message": exc.message}) from exc
 
 
 @router.get("/organizations/{org_slug}/analytics/correlations", response_model=CorrelationReport)
