@@ -486,8 +486,10 @@ def command(db: Session, run: SimulationRun, action: str, speed: float | None = 
     if action == "pause":
         run.status = "paused"
     elif action == "resume":
-        run.status = "running"
-        run.last_wall = utcnow()  # время на паузе не должно превратиться в скачок часов
+        if run.status == "paused":
+            # Отсчёт начинается при выходе из паузы. Повтор до следующего тика сохраняет прошедшее время.
+            run.status = "running"
+            run.last_wall = utcnow()
     elif action == "speed":
         _check_speed(speed)
         run.speed = speed

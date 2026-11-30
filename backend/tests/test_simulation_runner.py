@@ -57,6 +57,26 @@ def test_runner_does_not_credit_the_same_wall_time_twice(as_user):
     assert after.last_wall == current.last_wall and after.virtual_now == current.virtual_now
 
 
+def test_repeated_resume_preserves_elapsed_running_time(as_user, monkeypatch):
+    """Повтор команды после паузы сохраняет всё рабочее время до следующего шага исполнителя."""
+    c = as_user("sergey")
+    run_id = _start(c, speed=60)["id"]
+    url = f"{ORG}/runs/{run_id}/commands"
+    wall = _run(run_id).last_wall
+    monkeypatch.setattr(emulator, "utcnow", lambda: wall)
+    assert c.post(url, json={"action": "pause"}).json()["status"] == "paused"
+    paused = _run(run_id)
+
+    wall += timedelta(minutes=5)
+    resumed_at = wall
+    assert c.post(url, json={"action": "resume"}).json()["status"] == "running"
+    wall += timedelta(milliseconds=750)
+    assert c.post(url, json={"action": "resume"}).json()["status"] == "running"
+
+    assert SimulationRunner().tick_run(run_id, resumed_at + timedelta(seconds=1))
+    assert _run(run_id).virtual_now == paused.virtual_now + timedelta(seconds=60)
+
+
 def test_runner_advances_running_run_and_skips_locked_one(as_user):
     c = as_user("sergey")
     run = _start(c, speed=600)

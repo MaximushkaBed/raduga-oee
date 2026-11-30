@@ -73,7 +73,11 @@ def get_run(run_id: str, ctx: OrgContext = Depends(org_context), db: Session = D
 
 @router.post("/organizations/{org_slug}/runs/{run_id}/commands")
 def run_command(run_id: str, body: CommandIn, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Команда владельца прогона с runs.control_own. Возвращает ту же карточку и сверку, что GET runs/{run_id}."""
+    """Команда владельца прогона с runs.control_own. Возвращает ту же карточку и сверку, что GET runs/{run_id}.
+
+    resume запускает часы с момента выхода из паузы. Повтор для работающего прогона возвращает текущую
+    карточку и сохраняет время с последнего шага. Для завершённого или упавшего прогона ответ — 409 run_finished.
+    """
     run = run_queries.get_run(db, ctx, run_id)
     if run.created_by != ctx.user.id or not ctx.can("runs.control_own", run_queries.run_machine(db, run)):
         raise forbidden("Управлять прогоном может только его владелец.")
