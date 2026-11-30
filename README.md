@@ -50,6 +50,7 @@ docker compose exec api python -m app.demo.seed floor
 | `backend/tests/`, `frontend/src/` | Тесты сервера и исходники интерфейса |
 | `spec/`, `specs/backend/` | Исходное задание с CSV и макетами, проектные спецификации по модулям |
 | `docs/architecture/`, `.github/workflows/` | Архитектурные решения, каталог схемы и CI |
+| [`tools/commit-watch/`](tools/commit-watch/README.md) | Фоновый журнал веток GitHub, безопасное обновление `main` и уведомления в чат Codex |
 
 ## Что уже работает (этап 1 — обязательный путь S01)
 

@@ -2,7 +2,7 @@
 """Журнал наблюдаемых публикаций веток origin. Запускается отдельно от рабочих процессов."""
 import argparse
 import datetime as dt
-import fcntl
+import errno
 import json
 import os
 from pathlib import Path
@@ -10,6 +10,29 @@ import sqlite3
 import subprocess
 import sys
 import time
+from uuid import UUID
+
+
+def try_lock(file):
+    """Один сборщик на журнал. ОС освобождает блокировку при закрытии файла или процесса."""
+    if os.name == "nt":
+        import msvcrt
+
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise
+            return False
+    else:
+        import fcntl
+
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
 
 
 def utc():
@@ -25,7 +48,9 @@ def git(repo, *args, allowed=(0,)):
                "core.fsmonitor=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
                "-c", "credential.interactive=false", *args]
     result = subprocess.run(command, capture_output=True, timeout=180,
-                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"})
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
+                                 "GIT_OPTIONAL_LOCKS": "0"})
     if result.returncode not in allowed:
         # stderr Git иногда содержит адрес origin с учётными данными.
         raise RuntimeError(f"git {args[0]} завершился с кодом {result.returncode}")
@@ -147,6 +172,63 @@ def checkout_status(repo):
     return result
 
 
+def fast_forward_main(repo, db):
+    """Обновить открытую main до записанной головы origin/main, если Git может сохранить работу пользователя."""
+    branch = git(repo, "symbolic-ref", "-q", "HEAD", allowed=(0, 1)).stdout.strip()
+    upstream = git(repo, "for-each-ref", "--format=%(upstream)", "refs/heads/main").stdout.strip()
+    tip = db.execute("SELECT sha FROM branches WHERE name='main'").fetchone()
+    if branch != b"refs/heads/main" or upstream != b"refs/remotes/origin/main" or tip is None:
+        return "other_checkout"
+    before = decode(git(repo, "rev-parse", "HEAD").stdout).strip()
+    target = tip[0]
+    if before == target:
+        return "up_to_date"
+    ahead, behind = map(int, git(repo, "rev-list", "--left-right", "--count", f"{before}...{target}").stdout.split())
+    if ahead:
+        return "diverged" if behind else "local_ahead"
+    git_dir = Path(decode(git(repo, "rev-parse", "--absolute-git-dir").stdout).strip())
+    if any((git_dir / marker).exists() for marker in (
+        "index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply",
+        "rebase-merge", "sequencer", "BISECT_START",
+    )):
+        return "git_in_progress"
+    if git(repo, "symbolic-ref", "-q", "HEAD", allowed=(0, 1)).stdout.strip() != branch:
+        return "other_checkout"
+    # Даже игнорируемые файлы (.env и т. п.) и индекс должны пережить фоновое обновление.
+    merged = git(repo, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-squash",
+                 "--quiet", target, allowed=(0, 1, 128))
+    if merged.returncode != 0:
+        return "blocked"
+    state(db, "last_fast_forward", f"{utc()} {before}..{target}")
+    return "updated"
+
+
+def notify_codex(repo, db, thread, executable):
+    """Передать границы новых событий только указанному чату. Содержимое коммитов остаётся в журнале."""
+    cursor = int(db.execute("SELECT value FROM state WHERE key='notify_cursor'").fetchone()[0])
+    latest = db.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0]
+    if latest <= cursor:
+        return
+    pending = db.execute("SELECT min(id) FROM changes WHERE id>? AND kind!='baseline'", (cursor,)).fetchone()[0]
+    if pending is not None:
+        message = (
+            f"Автоуведомление raduga-oee. В журнале origin новые события {pending}–{latest}. "
+            f"Прочитай python3 tools/commit-watch/watch.py recent --after {pending - 1} --limit 100 --files "
+            "и status. Изучи нужный diff через show SHA --patch и кратко сообщи, что поменялось, "
+            "есть ли пересечение с текущей работой и обновилась ли main. Это запрос на обзор."
+        )
+        result = subprocess.run([executable, "queue", "--thread", thread, "--message", message,
+                                 "--resume", "-C", str(repo)], cwd=repo, capture_output=True,
+                                timeout=45, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if result.returncode != 0:
+            raise RuntimeError(f"codex queue: код {result.returncode}")
+        state(db, "last_queued", f"{utc()} #{pending}..#{latest}")
+        # CLI подтверждает очередь даже при недоступном чате. Вторую копию сообщения тогда не отправляем.
+        deferred = b"could not resume thread" in (result.stderr + result.stdout).lower()
+        state(db, "last_queue_resume", "deferred" if deferred else "requested")
+    state(db, "notify_cursor", str(latest))
+
+
 def read_changes(db, after, limit, author, include_files):
     """Фильтр автора применяется до лимита событий и повторно к коммитам смешанной публикации."""
     filters = []
@@ -185,7 +267,10 @@ def cli():
     state_dir = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
     parser.add_argument("--state-dir", type=Path, default=state_dir / "raduga-commit-watch")
     cmd = parser.add_subparsers(dest="command", required=True)
-    cmd.add_parser("sync")
+    poll = cmd.add_parser("sync")
+    poll.add_argument("--ff-only", action="store_true", help="Обновлять открытую main до origin/main")
+    poll.add_argument("--codex-thread", type=UUID, help="UUID чата для уведомлений о новых публикациях")
+    poll.add_argument("--codex-exe", default="codex", help="Путь к Codex CLI с командой queue")
     cmd.add_parser("status")
     recent = cmd.add_parser("recent")
     recent.add_argument("--limit", type=int, default=10)
@@ -210,25 +295,43 @@ def cli():
     if args.command != "sync" and not path.exists():
         raise ValueError("Журнал ещё не создан")
     db = init_db(path)
-    identity = db.execute("SELECT value FROM state WHERE key='git_dir'").fetchone()
-    if identity and identity[0] != common:
-        raise ValueError("Каталог состояния привязан к другому Git-репозиторию")
+
+    def check_identity():
+        identity = db.execute("SELECT value FROM state WHERE key='git_dir'").fetchone()
+        if identity and identity[0] != common:
+            raise ValueError("Каталог состояния привязан к другому Git-репозиторию")
+
     if args.command == "sync":
-        with (directory / "sync.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with (directory / "sync.lock").open("a+b") as lock:
+            if not try_lock(lock):
                 return
+            check_identity()
             with db:
                 state(db, "git_dir", common)
                 state(db, "last_attempt", utc())
+                if args.codex_thread:
+                    thread = str(args.codex_thread)
+                    previous = db.execute("SELECT value FROM state WHERE key='notify_thread'").fetchone()
+                    if previous is None or previous[0] != thread:
+                        state(db, "notify_thread", thread)
+                        latest = db.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0]
+                        state(db, "notify_cursor", str(latest))
+                        state(db, "last_queued", "")
+                        state(db, "last_queue_resume", "")
             try:
                 sync(repo, db)
+                if args.ff_only:
+                    with db:
+                        state(db, "last_pull_result", fast_forward_main(repo, db))
+                if args.codex_thread:
+                    with db:
+                        notify_codex(repo, db, thread, args.codex_exe)
             except Exception as exc:
                 with db:
                     state(db, "last_error", f"{utc()} {type(exc).__name__}: {exc}")
                 raise
         return
+    check_identity()
     if args.command == "status":
         out = {"state": dict(db.execute("SELECT key,value FROM state")),
                "branches": dict(db.execute("SELECT name,sha FROM branches ORDER BY name")),
@@ -275,6 +378,8 @@ def cli():
 
 
 if __name__ == "__main__":
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(encoding="utf-8")
     try:
         cli()
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as error:
