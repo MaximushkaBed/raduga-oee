@@ -6,6 +6,7 @@
  * коэффициент по малому числу смен сервер не выдаёт; пары, связанные формулой, помечены, чтобы
  * ожидаемая связь не выглядела находкой. Корреляция — не причина, это написано под картой.
  */
+import { useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
@@ -15,6 +16,7 @@ import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { PageState } from './common'
 import { CorrelationLegend, CorrelationMatrix } from './analytics/CorrelationMatrix'
+import { ShiftSample } from './analytics/ShiftSample'
 import { formatR, strongPairs, STRONG, type CorrelationReport } from './analytics/correlations'
 
 export function AnalyticsPage() {
@@ -23,7 +25,10 @@ export function AnalyticsPage() {
   const source = useSourceParam(search)
   const machine = search.get('machine')
   const report = useAsync(
-    () => api.get<CorrelationReport>(orgUrl(org!, `/analytics/correlations${qs({ source, machine })}`)),
+    () =>
+      api.get<CorrelationReport>(
+        orgUrl(org!, `/analytics/correlations${qs({ source, machine, include_shifts: 'true' })}`),
+      ),
     [org, source, machine],
   )
   const sourceTitle = caps?.sources.find((s) => s.slug === source)?.title ?? source
@@ -41,7 +46,7 @@ export function AnalyticsPage() {
       <div className="page-head">
         <div>
           <h1>Аналитика</h1>
-          <div className="subtitle">Какие показатели смен меняются вместе · коэффициент Пирсона</div>
+          <div className="subtitle">Выполнение плана, простой и связь показателей по сменам</div>
         </div>
         <div className="pickers">
           <label className="select">
@@ -55,22 +60,67 @@ export function AnalyticsPage() {
               ))}
             </select>
           </label>
-          <span className="source-chip" title="Источник данных">
-            <i /> {sourceTitle}
-          </span>
+          {(caps?.sources.length ?? 0) > 1 ? (
+            <label className="select">
+              <span className="sr-only">Источник данных</span>
+              <select
+                value={source}
+                onChange={(e) => {
+                  const next = new URLSearchParams(search)
+                  next.set('source', e.target.value)
+                  next.delete('machine')
+                  setSearch(next)
+                }}
+              >
+                {caps?.sources.map((item) => (
+                  <option key={item.slug} value={item.slug}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span className="source-chip" title="Источник данных">
+              <i /> {sourceTitle}
+            </span>
+          )}
         </div>
       </div>
-      {r ? <Report report={r} /> : <PageState error={report.error} onRetry={() => void report.reload()} />}
+      {!report.loading && !report.error && r && r.source === source && r.machine === machine ? (
+        <Report key={JSON.stringify([source, machine])} report={r} />
+      ) : (
+        <PageState error={report.error} onRetry={() => void report.reload()} />
+      )}
     </Shell>
   )
 }
 
 function Report({ report }: { report: CorrelationReport }) {
+  const [pair, setPair] = useState<[number, number] | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  function selectPair(a: number, b: number) {
+    setPair([a, b])
+    heading.current?.focus()
+  }
   const used = report.shifts_used
   const reasons = Object.entries(report.excluded_reasons)
   const strong = strongPairs(report)
   return (
     <>
+      {report.shifts && (
+        <section className="panel" aria-labelledby="sample-heading">
+          <h2 id="sample-heading" ref={heading} tabIndex={-1}>
+            {pair ? 'Смены для выбранной пары' : 'Выполнение плана по сменам'}
+          </h2>
+          <ShiftSample
+            key={pair?.join('-') ?? 'plan'}
+            report={report}
+            shifts={report.shifts}
+            pair={pair}
+            onReset={() => setPair(null)}
+          />
+        </section>
+      )}
       <p className="corr-basis">
         По {used} {plural(used, 'полной смене', 'полным сменам', 'полным сменам')}.
         {report.shifts_excluded > 0 && (
@@ -87,27 +137,29 @@ function Report({ report }: { report: CorrelationReport }) {
           например, прогон сценария на 21 день.
         </div>
       )}
-      <section className="panel" aria-labelledby="corr-strong">
-        <h2 id="corr-strong">Сильные связи</h2>
-        {strong.length === 0 ? (
-          <p className="muted">Связей сильнее {formatR(STRONG)} среди пар, не связанных формулой, нет.</p>
-        ) : (
-          <ul className="corr-strong">
-            {strong.map(({ a, b, cell }) => (
-              <li key={`${a.key}-${b.key}`}>
-                <b>
-                  {a.title} и {b.title}
-                </b>{' '}
-                — {cell.r > 0 ? 'растут вместе' : 'один растёт, другой падает'}: r = {formatR(cell.r)}, {cell.n}{' '}
-                {plural(cell.n, 'смена', 'смены', 'смен')}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {used >= report.min_shifts && (
+        <section className="panel" aria-labelledby="corr-strong">
+          <h2 id="corr-strong">Сильные связи</h2>
+          {strong.length === 0 ? (
+            <p className="muted">Связей сильнее {formatR(STRONG)} среди пар, не связанных формулой, нет.</p>
+          ) : (
+            <ul className="corr-strong">
+              {strong.map(({ a, b, cell }) => (
+                <li key={`${a.key}-${b.key}`}>
+                  <b>
+                    {a.title} и {b.title}
+                  </b>{' '}
+                  — {cell.r > 0 ? 'растут вместе' : 'один растёт, другой падает'}: r = {formatR(cell.r)}, {cell.n}{' '}
+                  {plural(cell.n, 'смена', 'смены', 'смен')}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       <section className="panel" aria-labelledby="corr-matrix">
         <h2 id="corr-matrix">Матрица корреляций</h2>
-        <CorrelationMatrix report={report} />
+        <CorrelationMatrix report={report} onSelect={report.shifts && report.shifts.length ? selectPair : undefined} />
         <CorrelationLegend />
         <p className="footnote">
           Корреляция показывает, что показатели меняются вместе, а не что один вызывает другой. При малом числе смен

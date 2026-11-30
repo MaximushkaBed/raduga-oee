@@ -19,7 +19,17 @@ export interface CorrelationCell {
   definitional: boolean
 }
 
+export interface CorrelationShift {
+  shift_id: string
+  shift: string
+  machine: string
+  date: string
+  values: Record<string, number | null> | null
+  excluded_reasons: string[]
+}
+
 export interface CorrelationReport {
+  shifts?: CorrelationShift[] | null
   source: string
   machine: string | null
   machines: string[]

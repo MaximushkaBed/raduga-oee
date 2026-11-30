@@ -174,6 +174,7 @@ def explain_machine(
 def correlations(
     source: str,
     machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    include_shifts: bool = False,
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
@@ -181,7 +182,7 @@ def correlations(
     if not ctx.can_any("production.read"):
         raise forbidden("Нет доступа к производственным данным.")
     src = source_queries.get_source(db, ctx, source)
-    return correlation_report(db, ctx, src, machine)
+    return correlation_report(db, ctx, src, machine, include_shifts=include_shifts)
 
 
 def visible_snapshot(request: Request, org_slug: str, target: StreamTarget) -> Snapshot:

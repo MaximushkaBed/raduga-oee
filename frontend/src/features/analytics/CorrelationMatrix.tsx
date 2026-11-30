@@ -6,7 +6,13 @@
 import type { CSSProperties } from 'react'
 import { cellTitle, formatR, type CorrelationReport } from './correlations'
 
-export function CorrelationMatrix({ report }: { report: CorrelationReport }) {
+export function CorrelationMatrix({
+  report,
+  onSelect,
+}: {
+  report: CorrelationReport
+  onSelect?: (a: number, b: number) => void
+}) {
   const { metrics, cells, min_shifts } = report
   return (
     <div className="corr-scroll">
@@ -39,7 +45,19 @@ export function CorrelationMatrix({ report }: { report: CorrelationReport }) {
                     style={style}
                     title={diagonal ? a.title : cellTitle(a, b, cell, min_shifts)}
                   >
-                    {diagonal ? '' : formatR(cell.r)}
+                    {!diagonal &&
+                      (onSelect ? (
+                        <button
+                          type="button"
+                          className="corr-open"
+                          onClick={() => onSelect(i, j)}
+                          aria-label={cellTitle(a, b, cell, min_shifts)}
+                        >
+                          {formatR(cell.r)}
+                        </button>
+                      ) : (
+                        formatR(cell.r)
+                      ))}
                   </td>
                 )
               })}

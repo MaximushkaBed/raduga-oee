@@ -95,3 +95,27 @@ def test_access_and_validation(as_user, user, params, status):
     r = as_user(user).get(URL, params=params)
     assert r.status_code == status
     assert r.json()["request_id"] == r.headers["X-Request-ID"]
+
+
+def test_shift_drilldown_matches_matrix_and_access(as_user):
+    """У каждой пары столько же исходных смен, сколько в n, а исключения объяснены на уровне смены."""
+    params = {"source": "training-01", "include_shifts": "true"}
+    manager = as_user("anna")
+    report = manager.get(URL, params=params).json()
+    rows = report["shifts"]
+    assert len(rows) == len({row["shift_id"] for row in rows}) == 10
+    excluded = next(row for row in rows if row["shift"] == "S10")
+    assert excluded["values"] is None and "no_signal" in excluded["excluded_reasons"]
+    s01 = next(row for row in rows if row["shift"] == "S01")
+    metrics = manager.get(f"{ORG}/shifts/{s01['shift_id']}/analysis").json()["metrics"]
+    assert s01["values"]["oee"] == metrics["oee"]
+    for i, a in enumerate(report["metrics"]):
+        for j, b in enumerate(report["metrics"]):
+            assert report["cells"][i][j]["n"] == sum(
+                row["values"] is not None and all(row["values"][key] is not None for key in (a["key"], b["key"]))
+                for row in rows
+            )
+    hidden = as_user("dmitry").get(URL, params={**params, "machine": "TPA-02"}).json()
+    assert hidden["shifts"] == []
+    assert manager.get(URL, params={"source": "training-01"}).json()["shifts"] is None
+    assert correlation.pearson([0.1] * 7, list(range(7))) == (None, "constant")

@@ -100,3 +100,19 @@
   vertical-align: middle;
   border-radius: 3px;
 }
+
+.corr-open {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.corr-open:hover,
+.corr-open:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -3px;
+}

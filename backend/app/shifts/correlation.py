@@ -85,6 +85,9 @@ def pearson(xs: list[float], ys: list[float]) -> tuple[float | None, str | None]
     n = len(xs)
     if n < MIN_SHIFTS:
         return None, "too_few_shifts"
+    # Среднее повторяющейся дроби может отличаться от неё из-за округления суммы.
+    if min(xs) == max(xs) or min(ys) == max(ys):
+        return None, "constant"
     mx, my = sum(xs) / n, sum(ys) / n
     dx = [x - mx for x in xs]
     dy = [y - my for y in ys]

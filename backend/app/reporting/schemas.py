@@ -195,6 +195,17 @@ class CorrelationCell(BaseModel):
     definitional: bool = Field(description="Пара связана расчётной формулой, высокая связь ожидаема.")
 
 
+class CorrelationShift(BaseModel):
+    """Исходные показатели смены для матрицы или причины её исключения."""
+
+    shift_id: str
+    shift: str
+    machine: str
+    date: str
+    values: dict[str, float | None] | None
+    excluded_reasons: list[str]
+
+
 class CorrelationReport(BaseModel):
     """Матрица корреляций показателей полных смен источника; cells[i][j] — пара metrics[i] и metrics[j]."""
 
@@ -208,6 +219,7 @@ class CorrelationReport(BaseModel):
     excluded_reasons: dict[str, int] = Field(description="Код причины неполноты → число смен с этой причиной.")
     metrics: list[CorrelationMetric]
     cells: list[list[CorrelationCell]]
+    shifts: list[CorrelationShift] | None = Field(default=None, description="Исходные смены при include_shifts=true.")
 
 
 SearchKind = Literal["machine", "shift", "event", "scenario"]
