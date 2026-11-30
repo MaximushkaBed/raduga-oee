@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from time import monotonic
@@ -21,11 +22,12 @@ from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.config import get_settings
+from app.core.errors import not_found
 from app.core.timezone import iso
 from app.db.base import new_id
-from app.db.crud import investigations as investigations_crud
-from app.db.crud.investigations import finished_assessment_count as finished_assessment_count
-from app.db.crud.investigations import latest_assessment as latest_assessment
+from app.db.crud import assessments as assessment_crud
+from app.db.crud.assessments import EventAssessments
+from app.db.crud.investigations import lock_scoped_stop
 from app.db.models.investigations import CauseAssessment
 from app.db.models.shifts import StopEvent
 from app.db.session import session_factory
@@ -79,37 +81,40 @@ def assessment_dict(a: CauseAssessment, current_input_hash: str | None) -> dict:
 
 def finish_exhausted_assessments(db: Session, *, event_id: str | None = None) -> int:
     """Закрывает только оценки с истёкшей последней попыткой. Время ожидания в очереди не ограничено."""
-    return investigations_crud.expire_assessments(db, event_id, MAX_ATTEMPTS, _EXHAUSTED)
+    return assessment_crud.expire_assessments(db, event_id, MAX_ATTEMPTS, _EXHAUSTED)
 
 
-def start_assessment(db: Session, ctx: OrgContext, event: StopEvent) -> CauseAssessment:
+def start_assessment(
+    db: Session, ctx: OrgContext, event: StopEvent, refresh_context: Callable[[], OrgContext]
+) -> CauseAssessment:
     """Поставить оценку в очередь и вернуть сохранённую запись.
 
     Повторный запрос, пока оценка остановки ещё идёт, получает ту же запись.
     Блокировка остановки и уникальный индекс исключают дубликаты задания.
     """
     ctx.require("ai.ask", event.shift.machine.external_id)
-    finish_exhausted_assessments(db, event_id=event.id)
-    # Сериализуем проверку и вставку даже при первом анализе, когда строки оценки ещё нет.
-    db.refresh(event, with_for_update={"of": StopEvent})
-    running = investigations_crud.running_assessment(db, event.id)
+    locked_id = lock_scoped_stop(db, event.id, ctx.org.id)
+    active = refresh_context()
+    if locked_id is None or not active.can("production.read", event.shift.machine.external_id):
+        raise not_found("Событие не найдено.")
+    active.require("ai.ask", event.shift.machine.external_id)
+    finish_exhausted_assessments(db, event_id=locked_id)
+    attempts = EventAssessments(db, locked_id)
+    running = attempts.running()
     if running is not None:
         # request_id подставляет форматтер: так ответ 202 связывается с уже существующим заданием
         log_event(log, logging.INFO, "assessment.reused", assessment_id=running.id)
         return running
     inp = assessment_input(event, evidence_for(db, event))
     settings = get_settings()
-    assessment = investigations_crud.create_cause_assessment(
-        db,
-        event_id=event.id,
-        status="running",
+    assessment = attempts.enqueue(
         provider=settings.ai_provider,
         model=settings.ai_model,
         prompt_version=ai.PROMPT_VERSION,
         input_snapshot={"stop": inp.stop, "records": inp.records},
         input_hash=inp.input_hash(),
         input_record_ids=[rec["record_id"] for rec in inp.records],
-        created_by=ctx.user.id,
+        created_by=active.user.id,
     )
     db.commit()
     # Только после COMMIT: в журнале нет id задания, которого нет в очереди.
@@ -124,7 +129,7 @@ class AssessmentClaim:
     assessment_id: str
     token: str
     attempt: int
-    input: ai.AssessmentInput
+    snapshot: object
     prompt_version: str
 
 
@@ -136,20 +141,20 @@ def claim_assessment(db: Session) -> AssessmentClaim | None:
     после падения, пока не исчерпан MAX_ATTEMPTS. Снимок свидетельств сохранён при запросе оценки,
     вызов модели — уже после COMMIT. None — готовых заданий нет.
     """
-    now = investigations_crud.database_time(db)  # Все исполнители сверяют срок аренды по часам PostgreSQL.
-    assessment = investigations_crud.claimable_assessment(db, MAX_ATTEMPTS, now)
+    now = assessment_crud.database_time(db)  # Все исполнители сверяют срок аренды по часам PostgreSQL.
+    assessment = assessment_crud.claimable_assessment(db, MAX_ATTEMPTS, now)
     if assessment is None:
         db.commit()  # В этой транзакции также закрывались исчерпанные попытки.
         return None
-    snapshot = assessment.input_snapshot
-    inp = ai.AssessmentInput(stop=snapshot["stop"], records=snapshot["records"])
     token = new_id()
     assessment.attempts += 1
     assessment.lease_token = token
     assessment.lease_until = now + ASSESSMENT_LEASE
     db.commit()
     log_event(log, logging.INFO, "assessment.claimed", assessment_id=assessment.id, attempt=assessment.attempts)
-    return AssessmentClaim(assessment.id, token, assessment.attempts, inp, assessment.prompt_version)
+    return AssessmentClaim(
+        assessment.id, token, assessment.attempts, assessment.input_snapshot, assessment.prompt_version
+    )
 
 
 def execute_claim(claim: AssessmentClaim) -> str:
@@ -164,7 +169,7 @@ def execute_claim(claim: AssessmentClaim) -> str:
     values = _model_outcome(claim)
     retry = values.get("error_code") in RETRYABLE_CODES and claim.attempt < MAX_ATTEMPTS
     with session_factory().begin() as db:
-        changed = investigations_crud.finish_claim(
+        changed = assessment_crud.finish_claim(
             db, claim.assessment_id, claim.token, values, RETRY_DELAY * claim.attempt if retry else None
         )
     outcome = ("retry" if retry else "done") if changed else "lost"
@@ -192,9 +197,9 @@ def process_next_assessment() -> str | None:
     """
     with session_factory()() as db:
         interrupted = finish_exhausted_assessments(db)
-        if interrupted:
-            log_event(log, logging.WARNING, "assessment.interrupted", count=interrupted)
         claim = claim_assessment(db)
+    if interrupted:
+        log_event(log, logging.WARNING, "assessment.interrupted", count=interrupted)
     if claim is None:
         return None
     return execute_claim(claim)
@@ -208,7 +213,7 @@ def _model_outcome(claim: AssessmentClaim) -> dict:
             raise ModelError(
                 "prompt_version_unavailable", "Версия инструкций оценки изменилась. Запустите новую оценку."
             )
-        result = ai.run_assessment(claim.input)
+        result = ai.run_assessment(ai.AssessmentInput.from_snapshot(claim.snapshot))
         values = {
             "status": result.status,
             "category": result.category,

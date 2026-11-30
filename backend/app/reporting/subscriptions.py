@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
+from app.db.crud.assessments import EventAssessments
 from app.db.crud.proposals import queue_proposal_revision
-from app.investigations.assessments import finished_assessment_count
 from app.investigations.events import get_event, visible_queue_events
 from app.reporting.schemas import StreamTarget
 from app.shifts.queries import get_shift
@@ -47,6 +47,8 @@ def read_snapshot(db: Session, ctx: OrgContext, target: StreamTarget) -> Snapsho
         return Snapshot(shift.telemetry_revision, "telemetry.changed", f"{base}/shifts/{shift.id}/analysis")
     if target.event_id is not None:
         event = get_event(db, ctx, target.event_id)
-        return Snapshot(finished_assessment_count(db, event.id), "assessment.finished", f"{base}/events/{event.id}")
+        return Snapshot(
+            EventAssessments(db, event.id).finished_count(), "assessment.finished", f"{base}/events/{event.id}"
+        )
     run = get_run(db, ctx, target.run_id)
     return Snapshot(run.revision, "run.changed", f"{base}/runs/{run.id}")

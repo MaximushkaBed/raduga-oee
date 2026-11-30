@@ -69,14 +69,21 @@ def event(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = D
 @router.post(
     "/organizations/{org_slug}/events/{event_id}/assessments", status_code=202, response_model=AssessmentAccepted
 )
-def assess(event_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+def assess(
+    org_slug: str,
+    event_id: str,
+    request: Request,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
     """Постановка анализа причины ИИ в очередь (202, status=running; результат — опросом события).
 
-    Право ai.ask на станок. Модель вызывает отдельный исполнитель (app.investigations.worker, ADR-0015):
-    ответ не ждёт модели, а перезапуск API не теряет поставленный анализ.
+    Право ai.ask на станок. Модель вызывает отдельный исполнитель (app.investigations.worker, ADR-0015).
+    После ожидания блокировки сервер повторно проверяет сессию, доступ к станку и право запуска.
+    Выход из аккаунта даёт 401, станок вне области — 404.
     """
     stop_event = stop_events.get_event(db, ctx, event_id, permission="production.read")
-    assessment = assessments.start_assessment(db, ctx, stop_event)
+    assessment = assessments.start_assessment(db, ctx, stop_event, lambda: refresh_org_context(request, db, org_slug))
     return {
         "assessment_id": assessment.id,
         "status": assessment.status,

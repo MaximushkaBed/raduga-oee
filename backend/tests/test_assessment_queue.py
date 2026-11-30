@@ -9,16 +9,19 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from threading import Barrier, Lock
 
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, event, select, text, update
 
+from app.accounts.dependencies import refresh_org_context
 from app.db import session as dbmod
+from app.db.base import new_id
 from app.db.models.investigations import CauseAssessment
 from app.db.types import utcnow
-from app.investigations import assessments
+from app.investigations import assessments, routes
 from app.llm.port import ModelError
 
 ORG = "/api/v1/organizations/raduga-demo"
@@ -61,6 +64,71 @@ def _proposal(category):
         "evidence_ids": [payload["records"][0]["record_id"]],
         "conflict": False,
     }
+
+
+def test_queue_reads_latest_assessments_in_one_query(as_user):
+    """При совпадении времени очередь и карточка выбирают одну и ту же попытку, включая ошибку."""
+    client = as_user("sergey")
+    first, second = _events(client, 2)
+    older_id, latest_id, other_id = sorted(new_id() for _ in range(3))
+    timestamp = utcnow()
+    common = dict(
+        created_at=timestamp, provider="test", model="test", prompt_version="1", input_hash="test", input_record_ids=[]
+    )
+    rows = [
+        CauseAssessment(
+            **common,
+            event_id=first,
+            id=latest_id,
+            status="error",
+            error_code="invalid_output",
+            error_message="Ошибка проверки",
+        ),
+        CauseAssessment(**common, event_id=first, id=older_id, status="insufficient_evidence"),
+        CauseAssessment(**common, event_id=second, id=other_id, status="needs_clarification"),
+    ]
+    with dbmod.session_factory().begin() as db:
+        db.add_all(rows)
+    try:
+        queries = []
+
+        def record_read(_conn, _cursor, statement, _params, _context, _many):
+            if "cause_assessments" in statement.lower():
+                queries.append(statement.lower())
+
+        engine = dbmod.engine()
+        event.listen(engine, "before_cursor_execute", record_read)
+        try:
+            response = client.get(f"{ORG}/events", params={"source": "training-01", "status": "all"})
+            response.raise_for_status()
+        finally:
+            event.remove(engine, "before_cursor_execute", record_read)
+        assert len(queries) == 1
+        assert "raw_output" not in queries[0] and "input_snapshot" not in queries[0]
+        by_stop = {row["id"]: row["assessment"] for row in response.json()["data"]}
+        for stop, expected in ((first, latest_id), (second, other_id)):
+            detail = client.get(f"{ORG}/events/{stop}")
+            detail.raise_for_status()
+            assert by_stop[stop] == detail.json()["assessment_history"][-1]
+            assert by_stop[stop]["id"] == expected
+    finally:
+        with dbmod.session_factory().begin() as db:
+            db.execute(delete(CauseAssessment).where(CauseAssessment.id.in_([older_id, latest_id, other_id])))
+
+
+def test_assessment_checks_refreshed_machine_access(as_user, monkeypatch):
+    """Команда использует актуальные права и при отказе сохраняет историю остановки."""
+    client = as_user("sergey")
+    event_id = _events(client, 1)[0]
+    path = f"{ORG}/events/{event_id}"
+    before = client.get(path).json()["assessment_history"]
+
+    def refreshed_rights(request, db, org_slug):
+        return replace(refresh_org_context(request, db, org_slug), grants=[])
+
+    monkeypatch.setattr(routes, "refresh_org_context", refreshed_rights)
+    assert client.post(path + "/assessments").status_code == 404
+    assert client.get(path).json()["assessment_history"] == before
 
 
 def test_parallel_workers_take_each_assessment_exactly_once(as_user, fake_model, assessment_worker):
@@ -199,8 +267,8 @@ def test_transient_provider_error_is_retried_with_delay_and_limit(as_user, fake_
 
 
 def test_final_model_error_is_not_retried(as_user, fake_model, assessment_worker):
-    """Неверный ответ модели повтор не исправит: одна попытка и итог error."""
-    c = as_user("sergey")
+    """Наблюдатель может запросить анализ. Неверный ответ модели даёт одну попытку и итог error."""
+    c = as_user("viewer")
     assessment_id = _enqueue(c, _events(c, 1)[0])
     model = fake_model(
         {"status": "proposed", "category": "failure", "explanation": "x", "evidence_ids": ["нет"], "conflict": False}
@@ -229,6 +297,26 @@ def test_worker_process_entry_point_runs_queue(as_user, assessment_worker):
     row = _row(assessment_id)
     assert (row.status, row.error_code, row.attempts) == ("error", "not_configured", 1)
     assert '"event": "assessment.attempt"' in done.stdout
+
+
+def test_incomplete_saved_snapshot_does_not_block_next_job(as_user, fake_model, assessment_worker):
+    client = as_user("sergey")
+    first, second = _events(client, 2)
+    invalid, valid = _enqueue(client, first), _enqueue(client, second)
+    with dbmod.session_factory().begin() as db:
+        db.get(CauseAssessment, invalid).input_snapshot = {"stop": {}}
+    model = fake_model(_proposal("failure"))
+
+    assert assessment_worker() == 2
+    rejected = _row(invalid)
+    assert (rejected.status, rejected.error_code, rejected.attempts, rejected.lease_token) == (
+        "error",
+        "invalid_snapshot",
+        1,
+        None,
+    )
+    assert _row(valid).status == "proposed"
+    model.generate.assert_called_once()
 
 
 def test_worker_rejects_unavailable_prompt_before_model_call(as_user, fake_model, assessment_worker, monkeypatch):

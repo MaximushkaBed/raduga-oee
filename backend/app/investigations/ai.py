@@ -68,6 +68,19 @@ class AssessmentInput:
     stop: dict
     records: list[dict]
 
+    @classmethod
+    def from_snapshot(cls, snapshot: object) -> AssessmentInput:
+        """Восстанавливает вход из сохранённого JSON до обращения к провайдеру."""
+        if isinstance(snapshot, dict):
+            stop, records = snapshot.get("stop"), snapshot.get("records")
+            if (
+                isinstance(stop, dict)
+                and isinstance(records, list)
+                and all(isinstance(row, dict) and isinstance(row.get("record_id"), str) for row in records)
+            ):
+                return cls(stop=stop, records=records)
+        raise ModelError("invalid_snapshot", "Снимок исходных данных оценки повреждён. Запустите новый анализ.")
+
     def canonical(self) -> str:
         """Каноническая JSON-строка входа (ключи отсортированы) — основа для хеша."""
         return json.dumps({"stop": self.stop, "records": self.records}, ensure_ascii=False, sort_keys=True)

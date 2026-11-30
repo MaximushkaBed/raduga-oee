@@ -16,10 +16,10 @@ from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.db.crud import investigations as investigations_crud
+from app.db.crud.assessments import EventAssessments
 from app.db.crud.decisions import EventDecisions
 from app.db.models.investigations import MasterDecision
 from app.db.models.shifts import StopEvent
-from app.investigations.assessments import latest_assessment
 from app.investigations.decision_queries import decision_response
 from app.investigations.evidence import evidence_hash
 from app.investigations.policy import CATEGORY_TITLES, DecisionError
@@ -98,12 +98,12 @@ def _find_replay(
 def _assessment_reference(db: Session, event: StopEvent, command: ConfirmDecision) -> str | None:
     """Явную ссылку проверяем в границах остановки. У старого клиента сохраняем прежний выбор сервера."""
     reference = command.based_on_assessment_id
+    assessments = EventAssessments(db, event.id)
     if reference is AssessmentDefault.FROM_EVENT:
-        latest = latest_assessment(db, event)
-        return latest.id if latest and latest.status not in {"running", "error"} else None
+        return assessments.decision_reference()
     if reference is None:
         return None
-    assessment_id = investigations_crud.completed_assessment_id(db, event.id, reference)
+    assessment_id = assessments.decision_reference(reference)
     if assessment_id is None:
         raise DecisionError("invalid_assessment", "Выберите завершённую оценку этой остановки.")
     return assessment_id

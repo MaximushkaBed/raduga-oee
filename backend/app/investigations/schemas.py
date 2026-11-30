@@ -158,7 +158,7 @@ class AssessmentAccepted(BaseModel):
 
 
 class AssessmentError(BaseModel):
-    """Сведения об ошибке исполнения, в том числе у исторических оценок."""
+    """Ошибка исполнения. Код invalid_snapshot означает, что сохранённый вход не удалось прочитать перед вызовом модели."""
 
     code: str | None
     message: str | None

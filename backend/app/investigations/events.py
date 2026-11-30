@@ -19,12 +19,13 @@ from app.core.timezone import iso
 from app.db.crud import investigations as investigations_crud
 from app.db.crud import shifts as shifts_crud
 from app.db.crud import sources as sources_crud
+from app.db.crud.assessments import EventAssessments, latest_assessments
 from app.db.crud.decisions import EventDecisions, latest_for_events
 from app.db.crud.proposals import EventProposals, active_counts
-from app.db.models.investigations import MasterDecision
+from app.db.models.investigations import CauseAssessment, MasterDecision
 from app.db.models.shifts import StopEvent
 from app.db.models.sources import DataSource
-from app.investigations.assessments import assessment_dict, latest_assessment
+from app.investigations.assessments import assessment_dict
 from app.investigations.decision_queries import decision_dict, needs_review
 from app.investigations.evidence import assessment_input, evidence_for
 from app.investigations.policy import review_status
@@ -46,19 +47,21 @@ def event_permissions(ctx: OrgContext, machine_ext: str) -> dict:
 
 
 def event_rows(db: Session, events: Sequence[StopEvent]) -> list[dict]:
-    """Решения мастера и счётчики предложений загружаются сразу для всех доступных строк."""
+    """Оценки, решения мастера и счётчики предложений загружаются сразу для всех доступных строк."""
     event_ids = [e.id for e in events]
     counts = active_counts(db, event_ids)
     decisions = latest_for_events(db, event_ids)
-    return [_event_row(db, e, decisions.get(e.id), counts.get(e.id, 0)) for e in events]
+    assessments = latest_assessments(db, event_ids)
+    return [_event_row(db, e, decisions.get(e.id), assessments.get(e.id), counts.get(e.id, 0)) for e in events]
 
 
-def _event_row(db: Session, e: StopEvent, decision: MasterDecision | None, active_count: int) -> dict:
+def _event_row(
+    db: Session, e: StopEvent, decision: MasterDecision | None, latest: CauseAssessment | None, active_count: int
+) -> dict:
     """Строка события остановки: интервал, длительность (секунды), статус разбора, оценка ИИ и решение.
 
     Интервал передаётся в формате ISO 8601 для очереди, карточки и сводки смены.
     """
-    latest = latest_assessment(db, e)
     assessment = None
     if latest:
         current_hash = None
@@ -136,7 +139,7 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
     при сохранении (ADR-0006). Состояния показываются только до границы известного источника.
     """
     history = EventDecisions(db, e.id).history()
-    assessments = investigations_crud.assessment_history(db, e.id)
+    assessments = EventAssessments(db, e.id).history()
     # Другой мастер может принять решение между SELECT. Номер версии и вердикт должны
     # происходить из одной прочитанной истории, иначе клиент подтвердит невидимую ему правку.
     current = history[-1] if history else None
