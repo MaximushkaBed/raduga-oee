@@ -22,9 +22,11 @@ from app.reporting import overview as shift_overview
 from app.reporting import search as production_search
 from app.reporting import shift_analysis
 from app.reporting.correlations import correlation_report
+from app.reporting.dashboard import analytics_dashboard
 from app.reporting.machine_explanation import MachineSnapshot
 from app.reporting.machine_history import machine_history, visible_machine
 from app.reporting.schemas import (
+    AnalyticsDashboard,
     CorrelationReport,
     CyclePage,
     CyclePageQuery,
@@ -168,6 +170,20 @@ def explain_machine(
     except ModelError as exc:
         status = 503 if exc.code in {"not_configured", "rate_limited", "connection_error"} else 502
         raise HTTPException(status, {"code": exc.code, "message": exc.message}) from exc
+
+
+@router.get("/organizations/{org_slug}/analytics/dashboard", response_model=AnalyticsDashboard)
+def dashboard(
+    source: str,
+    machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Дашборд аналитики источника. Право production.read; станки — из области, чужой станок — 404."""
+    if not ctx.can_any("production.read"):
+        raise forbidden("Нет доступа к производственным данным.")
+    src = source_queries.get_source(db, ctx, source)
+    return analytics_dashboard(db, ctx, src, machine)
 
 
 @router.get("/organizations/{org_slug}/analytics/correlations", response_model=CorrelationReport)

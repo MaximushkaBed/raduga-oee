@@ -43,6 +43,8 @@ class ShiftReview:
 
     _by_record: dict[str, MasterDecision | None] = field(default_factory=dict)
     _pending_records: set[str] = field(default_factory=set)
+    # запись STOP → остановка (StopEvent.id): по ней сводки находят предложение ИИ для неразобранных
+    _event_by_record: dict[str, str] = field(default_factory=dict)
 
     @property
     def pending_count(self) -> int:
@@ -61,6 +63,11 @@ class ShiftReview:
     def stop_count(self) -> int:
         """Число всех остановок смены, включая ещё не рассмотренные."""
         return len(self._by_record)
+
+    def unconfirmed_events(self) -> dict[str, str]:
+        """Остановки без подтверждённой категории (нет решения или оно на пересмотре): запись STOP → остановка."""
+        confirmed = self.confirmed_categories()
+        return {key: event_id for key, event_id in self._event_by_record.items() if key not in confirmed}
 
     def decision_for(self, record_id: str) -> MasterDecision | None:
         """Действующий вердикт по идентификатору исходной записи STOP в пределах этой смены."""
@@ -86,6 +93,7 @@ class ShiftReview:
         for stop, decision in rows:
             review = reviews[stop.shift_id]
             review._by_record[stop.state_record_id] = decision
+            review._event_by_record[stop.state_record_id] = stop.id
             has_late = decision is not None and decision.revision in counts.get(stop.id, {})
             if requires_review(decision, has_late, evidence.get(stop.id, [])):
                 review._pending_records.add(stop.state_record_id)

@@ -392,3 +392,73 @@ class MachineExplanation(BaseModel):
     checks: list[MachineCheck]
     shifts_considered: int
     model: str
+
+
+class DashboardTotals(BaseModel):
+    """Ряд KPI дашборда. OEE, выполнение и брак — только по полным сменам; неизвестное — null, а не 0."""
+
+    shifts: int
+    complete_shifts: int
+    oee: float | None = Field(description="OEE полных смен, взвешенный по плановому времени.")
+    fulfillment: float | None = Field(description="Сумма годных к сумме заданий полных смен.")
+    reject_share: float | None = Field(description="Брак к выпуску полных смен.")
+    stop_seconds: float = Field(description="Простой (STOP в плановое время) всех смен.")
+    unreviewed_stop_seconds: float = Field(description="Часть простоя без решения мастера и без предложения ИИ.")
+    no_signal_seconds: float = Field(description="Интервалы без связи — неизвестно, а не простой.")
+
+
+class DashboardCause(BaseModel):
+    """Строка Pareto: категория причины и откуда она — решение мастера, предложение ИИ или не разобрано."""
+
+    category: str
+    title: str
+    origin: Literal["master", "ai", "unreviewed"]
+    seconds: float
+    events: int
+    shift_ids: list[str]
+    share: float | None
+    cumulative_share: float | None
+
+
+class DashboardPareto(BaseModel):
+    total_seconds: float
+    items: list[DashboardCause]
+
+
+class DashboardShift(BaseModel):
+    """Смена для тренда и строки тепловой карты (секунды по часам смены от её начала)."""
+
+    shift_id: str
+    shift: str
+    machine: str
+    date: str
+    complete: bool
+    open: bool
+    incomplete_reasons: list[str]
+    oee: float | None
+    fulfillment: float | None
+    stop_seconds: float
+    no_signal_seconds: float
+    stop_by_hour: list[float]
+    no_signal_by_hour: list[float]
+
+
+class DashboardMachine(DashboardTotals):
+    """Карточка станка: его итоги, главные причины и закономерности по часам смены."""
+
+    machine: str
+    top_causes: list[DashboardCause]
+    findings: list[HistoryFinding]
+
+
+class AnalyticsDashboard(BaseModel):
+    """Дашборд «Аналитика» по источнику (и станку): итоги, причины, часы, тренд, станки."""
+
+    source: str
+    machine: str | None
+    machines: list[str] = Field(description="Станки источника в области пользователя — для выбора фильтра.")
+    hours: int = Field(description="Число часов смены — ширина тепловой карты.")
+    totals: DashboardTotals
+    pareto: DashboardPareto
+    shifts: list[DashboardShift]
+    machine_cards: list[DashboardMachine]

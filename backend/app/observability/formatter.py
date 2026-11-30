@@ -43,6 +43,7 @@ EVENT_FIELDS = {
     # объём выборки матрицы корреляций: сколько смен вошло и сколько исключено как неполные
     "analytics.correlations": {"source_id", "shifts_used", "shifts_excluded"},
     "analytics.machine_history": {"source_id", "shifts"},
+    "analytics.dashboard": {"source_id", "shifts"},
     "simulation.created": {"run_id", "kind"},
     "simulation.command": {"run_id", "action", "status"},
     "simulation.transaction_failed": {"run_id"},

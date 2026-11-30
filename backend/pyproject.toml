@@ -70,6 +70,7 @@ source_modules = [
     "app.shifts.comparison",
     "app.shifts.correlation",
     "app.shifts.history",
+    "app.shifts.analytics",
     "app.forecasts.baseline",
     "app.investigations.policy",
 ]
