@@ -14,6 +14,12 @@ export const RUN_STATUS: Record<RunInfo['status'], string> = {
   failed: 'Ошибка',
 }
 
+/** Вид запуска в общем списке прогонов: многодневный сценарий с прогнозом или повтор одной реальной смены. */
+export const RUN_KIND: Record<RunInfo['kind'], string> = {
+  scenario: 'Сценарий',
+  replay: 'Повтор смены',
+}
+
 /** Прогон по сценарию идёт несколько дней (экраны 06 и 07): завершается сценарий, а не одна смена. */
 export const SCENARIO_RUN_STATUS: Record<RunInfo['status'], string> = {
   ...RUN_STATUS,

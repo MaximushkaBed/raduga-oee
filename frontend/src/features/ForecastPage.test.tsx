@@ -9,6 +9,7 @@ import { renderApp } from '../test/render-app'
 import { errorReply, makeCaps, reply, type MockReply } from '../test/test-utils'
 import { deferred, evaluated, forecastFor, makeForecastDetail } from '../test/data/forecast'
 import { makeScenarioRun } from '../test/data/scenarios'
+import { makeForecastView } from '../test/fixtures'
 import type { ForecastInfo, RunInfo } from '../shared/types'
 
 const ORG = '/api/v1/organizations/demo'
@@ -173,42 +174,78 @@ describe('ForecastPage: выпущенный прогноз и его прове
   })
 })
 
-describe('ForecastsPage: прогнозы всех прогонов', () => {
-  function renderList(body: MockReply) {
-    return renderApp('/forecasts', { caps, routes: { [`GET ${ORG}/forecasts`]: body } })
+describe('ForecastsPage: прогноз последнего прогона и прогнозы всех прогонов', () => {
+  function renderList(body: MockReply, extra: Record<string, MockReply> = {}) {
+    return renderApp('/forecasts', { caps, routes: { [`GET ${ORG}/forecasts`]: body, ...extra } })
   }
 
-  it('панель на каждый прогон: прогнозы с проверкой, ссылка на симуляцию; мало истории — так и сказано', async () => {
-    const other = makeScenarioRun({ id: 'run-2', source: { slug: 'scn-run-2', title: 'Сценарий · прогон 2' } })
+  it('вверху — последний прогон: прогноз на следующую смену и счётчики проверки из summary API', async () => {
+    const run = makeScenarioRun({ status: 'completed' })
+    renderList(reply({ data: [{ run, forecasts: [fc15, fc16, fc17] }] }), {
+      [`GET ${ORG}/runs/${run.id}/forecast-view`]: reply(
+        makeForecastView({
+          forecasts: [fc15, fc16, fc17],
+          current: fc16,
+          summary: { issued: 3, evaluated: 1, in_range: 1, deferred: 0, pending: 2, mean_abs_error: 32 },
+        }),
+      ),
+    })
+    const block = (await screen.findByRole('heading', { name: 'Постепенное замедление', level: 2 })).closest('section')!
+    const kpi = (label: string) =>
+      within(block).getByText(label, { selector: '.kpi-label' }).nextElementSibling as HTMLElement
+    expect(await within(block).findByText('Прогноз на D16', { selector: '.kpi-label' })).toBeInTheDocument()
+    expect(kpi('Прогноз на D16').textContent?.replace(/\s/g, ' ')).toBe('1 320 шт')
+    expect(kpi('Проверено')).toHaveTextContent('1')
+    expect(kpi('В диапазоне')).toHaveTextContent('1')
+    expect(kpi('Ожидают')).toHaveTextContent('2')
+    expect(within(block).getByText('Сценарий завершён', { selector: '.tone-pill' })).toBeInTheDocument()
+    expect(
+      within(block).getByRole('img', { name: 'Годные изделия по сменам: наблюдения и прогноз' }),
+    ).toBeInTheDocument()
+    expect(within(block).getByRole('link', { name: /К симуляции/ })).toHaveAttribute(
+      'href',
+      `/scenarios/runs/${run.id}`,
+    )
+    // создание сценария — во вкладке «Сценарии», не здесь
+    expect(screen.queryByRole('link', { name: /Новый сценарий/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Сколько годных ожидается в следующую смену и сбылся ли прогноз')).toBeInTheDocument()
+  })
+
+  it('прогон идёт, истории мало — честно пишем, когда появится прогноз; ниже панели прогонов', async () => {
+    const running = makeScenarioRun({ id: 'run-2', source: { slug: 'scn-run-2', title: 'Сценарий · прогон 2' } })
     renderList(
       reply({
         data: [
-          { run: makeScenarioRun(), forecasts: [fc15, fc16, forecastFor(17, { evaluation: deferred() })] },
-          { run: other, forecasts: [] },
+          { run: running, forecasts: [] },
+          {
+            run: makeScenarioRun({ status: 'completed' }),
+            forecasts: [fc15, fc16, forecastFor(17, { evaluation: deferred() })],
+          },
         ],
       }),
+      { [`GET ${ORG}/runs/run-2/forecast-view`]: reply(makeForecastView({ history_needed: 2 })) },
     )
-    expect(
-      await screen.findByRole('heading', { name: 'Постепенное замедление · Сценарий · прогон s' }),
-    ).toBeInTheDocument()
+    // идущий прогон важнее завершённого с прогнозами: его прогноз меняется на глазах
+    const block = (await screen.findByRole('heading', { name: 'Постепенное замедление', level: 2 })).closest('section')!
+    expect(await within(block).findByText('Прогноз появится после трёх полных смен прогона')).toBeInTheDocument()
+    expect(within(block).getByRole('link', { name: /К симуляции/ })).toHaveAttribute('href', '/scenarios/runs/run-2')
+
     expect(tableRow('D15').at(-1)).toBe(' Проверен, в диапазоне')
     expect(tableRow('D16').at(-1)).toBe(' Ожидается')
     expect(tableRow('D17').slice(4)).toEqual(['—', '—', ' Отложен: данные неполные'])
-
     const panel2 = screen
       .getByRole('heading', { name: 'Постепенное замедление · Сценарий · прогон 2' })
       .closest('section')!
-    expect(within(panel2).getByText('Прогнозов ещё нет: мало истории.')).toBeInTheDocument()
-    expect(within(panel2).getByRole('link', { name: /К симуляции/ })).toHaveAttribute('href', '/scenarios/runs/run-2')
-    expect(screen.getByRole('link', { name: '+ Новый сценарий' })).toHaveAttribute('href', '/scenarios/new')
+    expect(within(panel2).getByText('Прогноз появится после трёх полных смен прогона.')).toBeInTheDocument()
   })
 
-  it('прогнозов нет совсем — пустое состояние с подсказкой, что делать', async () => {
+  it('прогонов нет — пустое состояние ведёт в «Сценарии», кнопки нового сценария нет', async () => {
     renderList(reply({ data: [] }))
-    expect(await screen.findByRole('heading', { name: 'Прогнозов пока нет' })).toBeInTheDocument()
     expect(
-      screen.getByText('Создайте сценарий и запустите прогон: после трёх полных смен начнут выпускаться прогнозы.'),
+      await screen.findByRole('heading', { name: 'Прогноз появится, когда сценарий отработает три смены' }),
     ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Перейти к сценариям' })).toHaveAttribute('href', '/scenarios')
+    expect(screen.queryByRole('link', { name: /Новый сценарий/ })).not.toBeInTheDocument()
   })
 
   it('ошибка загрузки — текст сервера', async () => {

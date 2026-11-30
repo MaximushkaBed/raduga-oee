@@ -63,7 +63,7 @@ describe('ScenarioRunView: прогноз и данные прогона', () =>
     renderView(reply(paused()))
     expect(await screen.findByRole('heading', { name: 'Симуляция 21 дн.', level: 1 })).toBeInTheDocument()
     expect(screen.getByText('Синтетический сценарий')).toBeInTheDocument()
-    expect(screen.getByText('TPA-01 · Постепенное замедление · версия 2 · seed 42')).toBeInTheDocument()
+    expect(screen.getByText('TPA-01 · Постепенное замедление · версия 2 · вариант 42')).toBeInTheDocument()
     expect(screen.getByText('День 14 из 21')).toBeInTheDocument()
     expect(screen.getByText('Пауза')).toBeInTheDocument()
     expect(screen.getByText('14 ноября 2026 г. · 16:00:00')).toBeInTheDocument()
@@ -74,7 +74,9 @@ describe('ScenarioRunView: прогноз и данные прогона', () =>
     expect(kpi('1 330 шт')).toHaveTextContent('Прогноз')
     expect(kpi('1 500 шт')).toHaveTextContent('Задание')
     expect(kpi('1 240–1 420 шт')).toHaveTextContent('Диапазон')
-    expect(screen.getByText('Прогноз выпущен 14 нояб., 16:00 по 7 полным сменам · модель trend-v1')).toBeInTheDocument()
+    expect(
+      screen.getByText('Прогноз выпущен 14 нояб., 16:00 по 7 полным сменам · расчёт: тренд по последним сменам'),
+    ).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Годные изделия по сменам: наблюдения и прогноз' })).toBeInTheDocument()
     expect(screen.getByLabelText('День 14 из 21')).toBeInTheDocument()
     expect(screen.getByText('закрыто смен: 13 · событий 9 000 из 15 000')).toBeInTheDocument()
@@ -106,7 +108,7 @@ describe('ScenarioRunView: прогноз и данные прогона', () =>
     )
     expect(screen.getByRole('heading', { name: 'Прогноз ещё не выпущен' })).toBeInTheDocument()
     expect(
-      screen.getByText('Модель trend-v1: тренд по последним полным сменам, прогноз — на одну смену вперёд'),
+      screen.getByText('Расчёт: тренд по последним полным сменам, прогноз — на одну смену вперёд'),
     ).toBeInTheDocument()
     expect(screen.queryByText(/ожидается/)).not.toBeInTheDocument()
     expect(screen.getByText('Сравним с результатом, когда поступят новые данные.')).toBeInTheDocument()
@@ -155,7 +157,7 @@ describe('ScenarioRunView: прогноз и данные прогона', () =>
     expect(factor('Смена D10 исключена')).toHaveTextContent('⚠Смена D10 исключена: неполные данные')
     expect(factor('Задержки сырья по понедельникам')).toHaveTextContent('→Задержки сырья по понедельникам')
     expect(
-      screen.getByText('Объяснение основано на поступивших событиях, а не на параметрах генератора.'),
+      screen.getByText('Объяснение основано на поступивших данных, а не на заданных условиях сценария.'),
     ).toBeInTheDocument()
   })
 

@@ -1,10 +1,13 @@
-/** Панель «Прогоны» в разделе «Сценарии»: все прогоны организации, строка открывает живой экран. */
+/**
+ * Панель «Прогоны» в разделе «Сценарии»: все прогоны организации, строка открывает живой экран.
+ * Сценарии и повторы смен идут одним списком, поэтому вид запуска показан плашкой словами.
+ */
 import { Link, useNavigate } from 'react-router-dom'
 import type { ApiError } from '../../shared/api'
 import { dateTime, pct, timeSec } from '../../shared/format'
 import type { RunInfo } from '../../shared/types'
 import { ErrorBox } from '../common'
-import { RUN_STATUS, runTemplateTitle } from './labels'
+import { RUN_KIND, RUN_STATUS, runTemplateTitle } from './labels'
 
 /** Таблица прогонов; `runs = null` — список ещё грузится. */
 export function RunsTable({ runs, error }: { runs: RunInfo[] | null; error: ApiError | null }) {
@@ -18,8 +21,9 @@ export function RunsTable({ runs, error }: { runs: RunInfo[] | null; error: ApiE
         <table className="table clickable">
           <thead>
             <tr>
-              <th>Прогон</th>
-              <th>Шаблон</th>
+              <th>Запуск</th>
+              <th>Вид</th>
+              <th>Что запущено</th>
               <th>Статус</th>
               <th>Время смены</th>
               <th>Скорость</th>
@@ -32,6 +36,9 @@ export function RunsTable({ runs, error }: { runs: RunInfo[] | null; error: ApiE
               <tr key={r.id} onClick={() => navigate(`/scenarios/runs/${r.id}`)}>
                 <td>
                   <Link to={`/scenarios/runs/${r.id}`}>{r.source.title}</Link>
+                </td>
+                <td>
+                  <span className={`tone-pill run-kind ${r.kind}`}>{RUN_KIND[r.kind]}</span>
                 </td>
                 <td>{runTemplateTitle(r)}</td>
                 <td>{RUN_STATUS[r.status]}</td>

@@ -5,7 +5,8 @@
  * в систему или поднимать Compose ради разработки интерфейса не нужно. Бинарники лежат в
  * node_modules, данные — в `.local/postgres/` в корне репозитория (в git не попадают).
  *
- *   npm run stand            PostgreSQL → миграции → учебные данные (один раз) → API :8000 и два
+ *   npm run stand            PostgreSQL → миграции → учебные данные, демо-участок и пример сценария
+ *                            (каждое один раз) → API :8000 и два
  *                            фоновых процесса, как в compose.yaml: разбор остановок (очередь оценок
  *                            в PostgreSQL) и виртуальные часы симуляции (ADR-0015)
  *   npm run stand -- --db    только PostgreSQL: для `uv run pytest` (TEST_DATABASE_URL печатается)
@@ -31,6 +32,8 @@ const CREDENTIALS = join(HOME, 'credentials.json')
 const SEEDED = join(HOME, '.seeded')
 // демо-участок появился позже учебного набора — свой признак, чтобы досеять уже существующий стенд
 const SEEDED_FLOOR = join(HOME, '.seeded-floor')
+// пример сценария с прогоном: без него вкладка «Прогноз» пуста — прогнозы выпускаются только в прогоне
+const SEEDED_SCENARIO = join(HOME, '.seeded-scenario')
 // 5433, а не 5432: не мешать системному PostgreSQL, если он появится
 const PG_PORT = Number(process.env.STAND_PG_PORT ?? 5433)
 const API_PORT = process.env.STAND_API_PORT ?? '8000'
@@ -151,6 +154,11 @@ async function main() {
   if (!existsSync(SEEDED_FLOOR)) {
     await run('демо-участок на пяти станках', ['-m', 'app.demo.seed', 'floor'], env)
     writeFileSync(SEEDED_FLOOR, new Date().toISOString())
+  }
+  if (!existsSync(SEEDED_SCENARIO)) {
+    // прогон двигают виртуальные часы, запущенные ниже: первые прогнозы — примерно через минуту
+    await run('пример сценария на 21 день и его прогон', ['-m', 'app.demo.seed', 'scenario'], env)
+    writeFileSync(SEEDED_SCENARIO, new Date().toISOString())
   }
   const processes = [
     ['API и сайт', ['-m', 'uvicorn', 'app.main:app', '--port', API_PORT]],

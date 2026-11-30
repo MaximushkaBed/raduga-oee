@@ -3,6 +3,7 @@
     python -m app.demo.seed demo                  # организация, участок, станки, источник, учётки
     python -m app.demo.seed demo --import-fixtures  # плюс импорт basic/S01 и advanced через обычный импорт
     python -m app.demo.seed floor                 # демо-участок: 6 ноября на пяти станках (app/demo/floor.py)
+    python -m app.demo.seed scenario              # пример сценария на 21 день и его прогон (app/demo/scenario.py)
 
 Пароль демо-учёток берётся из переменной окружения DEMO_PASSWORD (в репозитории его нет).
 Участнические CSV не импортируются незаметно в каждую новую компанию — только этой командой,
@@ -33,6 +34,7 @@ from app.db.models.equipment import Area, Machine
 from app.db.models.sources import DataSource
 from app.db.session import session_factory
 from app.demo import floor
+from app.demo import scenario as example_scenario
 from app.sources import ingestion
 
 FIXTURES = PARTICIPANT_DIR
@@ -213,7 +215,21 @@ def main(argv: list[str] | None = None) -> None:
     d = sub.add_parser("demo", help="создать демонстрационную организацию и учётки")
     d.add_argument("--import-fixtures", action="store_true")
     sub.add_parser("floor", help="демо-участок: 6 ноября на пяти станках в отдельном источнике")
+    sub.add_parser("scenario", help="пример сценария на 21 день с прогоном: прогнозы появятся сами")
     args = p.parse_args(argv)
+    if args.cmd == "scenario":
+        orgs = [_demo_spec()["organization"]["id"]]
+        if demo_accounts.demo_mode_enabled():
+            orgs.append(demo_accounts.ROLE_SWITCH_ORG)
+        for slug in orgs:
+            with session_factory()() as db:
+                r = example_scenario.seed_scenario(db, slug)
+            if "skipped" in r:
+                print(f"Пример сценария в {r['org']} не создан: {r['skipped']}")
+            else:
+                state = "запущен" if r["created"] else "уже есть"
+                print(f"Пример сценария в {r['org']} {state}, прогон {r['run_id']}")
+        return
     if args.cmd == "floor":
         orgs = [_demo_spec()["organization"]["id"]]
         if demo_accounts.demo_mode_enabled():

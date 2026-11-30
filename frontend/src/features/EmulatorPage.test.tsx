@@ -124,7 +124,7 @@ describe('ScenariosPage: сценарии на несколько дней', () 
     renderScenarios()
     const row = (await screen.findByText('Постепенное замедление')).closest('tr')!
     expect(cellsOf(row)).toEqual([
-      'Постепенное замедление v2 · с ИИ',
+      'Постепенное замедление версия 2 · с ИИ',
       'TPA-01',
       '21',
       'цикл до ×1.3, перебои сырья, пропуски связи, брак 5%',
@@ -241,23 +241,25 @@ describe('ScenariosPage: эмулятор ТПА', () => {
 })
 
 describe('ScenariosPage: прогоны', () => {
-  it('таблица прогонов: шаблон, статус, виртуальное время с прогрессом, скорость, владелец', async () => {
+  it('таблица прогонов: вид запуска словами, что запущено, статус, виртуальное время с прогрессом, скорость, владелец', async () => {
     renderScenarios({
       runs: [makeRun(), makeScenarioRun({ status: 'completed', owner: 'ivanov', progress: 1 })],
     })
     const table = (await screen.findByRole('link', { name: 'Эмулятор · прогон 1' })).closest('table')!
     const rows = within(table).getAllByRole('row').slice(1)
     const text = rows.map(cellsOf)
-    expect(text[0].slice(0, 6)).toEqual([
+    expect(text[0].slice(0, 7)).toEqual([
       'Эмулятор · прогон 1',
+      'Повтор смены',
       'S01 · TPA-01',
       'Идёт',
       '10:00:00 (25%)',
       '×600',
       'manager',
     ])
-    expect(text[1].slice(0, 6)).toEqual([
+    expect(text[1].slice(0, 7)).toEqual([
       'Сценарий · прогон s',
+      'Сценарий',
       'Постепенное замедление · TPA-01',
       'Смена завершена',
       '16:00:00 (100%)',

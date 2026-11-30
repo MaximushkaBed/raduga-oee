@@ -66,8 +66,9 @@ export function ScenarioRunView({ run, org, setRun }: { run: RunInfo; org: strin
             <h1>Симуляция {s.days_total} дн.</h1>
             <span className="chip-ro">Синтетический сценарий</span>
           </div>
-          <div className="subtitle">
-            {run.machine} · {s.name} · версия {s.version} · seed {s.seed}
+          {/* номер варианта (seed генератора) — в подсказке: для воспроизведения, а не для чтения */}
+          <div className="subtitle" title={`Вариант событий ${s.seed}: тот же вариант повторит прогон один в один`}>
+            {run.machine} · {s.name} · версия {s.version} · вариант {s.seed}
           </div>
         </div>
         <RunHead
@@ -143,8 +144,8 @@ export function ScenarioRunView({ run, org, setRun }: { run: RunInfo; org: strin
             )}
             <div className="dark-muted small">
               {cur
-                ? `Прогноз выпущен ${dateTime(cur.issued_at)} по ${cur.n_observations} полным сменам · модель ${cur.model_version}`
-                : `Модель ${v?.model_version ?? ''}: тренд по последним полным сменам, прогноз — на одну смену вперёд`}
+                ? `Прогноз выпущен ${dateTime(cur.issued_at)} по ${cur.n_observations} полным сменам · расчёт: тренд по последним сменам`
+                : 'Расчёт: тренд по последним полным сменам, прогноз — на одну смену вперёд'}
             </div>
           </div>
 
@@ -261,7 +262,7 @@ export function ScenarioRunView({ run, org, setRun }: { run: RunInfo; org: strin
           ) : (
             <p className="muted small">Пока мало наблюдений для выводов.</p>
           )}
-          <p className="muted small">Объяснение основано на поступивших событиях, а не на параметрах генератора.</p>
+          <p className="muted small">Объяснение основано на поступивших данных, а не на заданных условиях сценария.</p>
           {lastObs && (
             <Link className="link" to={`/shifts${qs({ source: run.source.slug })}`}>
               Открыть наблюдения <IconArrow />

@@ -134,3 +134,12 @@
     font-size: 42px;
   }
 }
+
+/* Вид запуска в таблице прогонов (emulator/RunsTable): сценарий выделен, повтор смены — нейтральная плашка */
+.tone-pill.run-kind {
+  margin-top: 0;
+}
+.tone-pill.run-kind.scenario {
+  background: var(--cobalt-soft);
+  color: var(--cobalt-ink);
+}

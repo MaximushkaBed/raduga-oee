@@ -46,8 +46,8 @@ export function ScenarioList() {
         )}
       </div>
       <p className="muted small">
-        Синтетические смены по проверенным условиям: виртуальные часы, прогноз на следующую смену и его проверка по
-        факту.
+        Задайте условия на N дней — система сама прогонит станок по сменам и после каждой смены спрогнозирует следующую.
+        Результат — во вкладке «Прогноз».
       </p>
       {err && <div className="alert alert-error">{err}</div>}
       {scenarios && scenarios.length === 0 && (
@@ -74,7 +74,7 @@ export function ScenarioList() {
                 <td>
                   <b>{x.name}</b>{' '}
                   <span className="muted small">
-                    v{x.version}
+                    версия {x.version}
                     {x.effects_origin === 'ai' ? ' · с ИИ' : ''}
                   </span>
                 </td>
