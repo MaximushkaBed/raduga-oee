@@ -17,6 +17,7 @@ import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
 import { Empty, ErrorBox, Loading, PageState } from './common'
 import { EventDetailView } from './events/EventDetailView'
+import { RepairQueue } from './events/RepairQueue'
 import { EventQueue } from './events/EventQueue'
 import { HowTo } from './events/HowTo'
 import { DEFAULT_FILTER } from './events/labels'
@@ -45,6 +46,21 @@ async function queueOrAll(org: string, scope: Record<string, string | null>, sta
  * фильтром очередь пуста, открывается первое событие смены с любым статусом, а не пустой экран.
  */
 export function EventsIndex() {
+  const { org, caps } = useSession()
+  const [search] = useSearchParams()
+  const source = useSourceParam(search)
+  if (
+    org &&
+    caps?.permissions['repairs.execute']?.any &&
+    !search.has('shift') &&
+    !search.has('date') &&
+    !search.has('status')
+  )
+    return <RepairQueue key={org + source} org={org} source={source} />
+  return <StopIndex />
+}
+
+function StopIndex() {
   const { org } = useSession()
   const [search] = useSearchParams()
   const source = useSourceParam(search)
@@ -87,7 +103,7 @@ const waitingCount = (events: EventRow[]) => events.filter((e) => e.review_statu
 /** Очередь остановок смены слева и разбор выбранной справа. */
 export function EventsPage() {
   const { eventId } = useParams()
-  const { org } = useSession()
+  const { org, caps } = useSession()
   const [search, setSearch] = useSearchParams()
   const source = useSourceParam(search)
   const navigate = useNavigate()
@@ -161,6 +177,11 @@ export function EventsPage() {
       <Link className="back" to={back}>
         <IconBack /> {isDay ? 'К сводке дня' : 'К обзору смены'}
       </Link>
+      {caps?.permissions['repairs.execute']?.any && (
+        <Link className="back" to={`/events${qs({ source })}`}>
+          К поручениям ремонтной службы
+        </Link>
+      )}
       <div className="page-head">
         <div>
           {/* экран называется по действию: «разбор» — мастер подтверждает причины, а не просто смотрит события */}

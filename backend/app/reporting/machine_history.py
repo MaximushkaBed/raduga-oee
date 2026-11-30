@@ -15,9 +15,11 @@ from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.core.timezone import iso, local_date
 from app.db.crud import equipment as equipment_crud
+from app.db.crud import repairs as repair_crud
 from app.db.crud import shifts as shifts_crud
 from app.db.models.equipment import Machine
 from app.db.models.sources import DataSource
+from app.investigations.repairs import order_views
 from app.investigations.review import ShiftReview
 from app.observability import log_event
 from app.reporting.schemas import StopCauseTotal
@@ -92,6 +94,7 @@ def machine_history(db: Session, ctx: OrgContext, source: DataSource, machine_ex
         "machines": machines,
         "hours": hours,
         "cycle_bin_minutes": history.CYCLE_BIN_MIN,
+        "repairs": order_views(repair_crud.shift_steps(db, reviews.keys())),
         "stop_causes": {
             "by_category": dict(causes),
             "pending_events": sum(review.pending_count for review in reviews.values()),

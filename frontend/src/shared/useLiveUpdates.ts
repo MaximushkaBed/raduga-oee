@@ -10,6 +10,7 @@ import { usePolling } from './usePolling'
 export type LiveTarget =
   | { shift_id: string }
   | { event_id: string }
+  | { repair_event_id: string }
   | { run_id: string }
   | { queue_source: string; queue_shift?: string; queue_date?: string }
 
@@ -17,6 +18,7 @@ const EVENT_OF: Record<string, string> = {
   queue_source: 'proposals.changed',
   shift_id: 'telemetry.changed',
   event_id: 'assessment.finished',
+  repair_event_id: 'repairs.changed',
   run_id: 'run.changed',
 }
 

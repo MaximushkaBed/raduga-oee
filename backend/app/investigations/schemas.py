@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from app.investigations.policy import CATEGORY_TITLES
 
@@ -285,6 +285,23 @@ class SimilarStop(BaseModel):
     comment: str | None
 
 
+class RepairOrderOut(BaseModel):
+    """Поручение ремонтной службе, связанное с конкретной версией причины."""
+
+    event_id: str
+    decision_revision: int
+    version: Literal[1, 2, 3]
+    assigned_by: str
+    assigned_at: datetime
+    assignee: str | None
+    accepted_at: datetime | None
+    closed_at: datetime | None
+    result: str | None
+    repair_seconds: float | None
+    can_accept: bool
+    can_close: bool
+
+
 class EventDetail(EventRow):
     """Карточка остановки со свидетельствами, историей решений и доступными действиями."""
 
@@ -297,3 +314,26 @@ class EventDetail(EventRow):
     assessment_history: list[AssessmentOut]
     version: int
     permissions: EventPermissions
+    repairs: list[RepairOrderOut]
+    can_assign_repair: bool
+
+
+class RepairCommand(BaseModel):
+    """Действие над прочитанной версией поручения. Итог обязателен только при закрытии."""
+
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["assign", "accept", "close"]
+    expected_version: int = Field(ge=0, le=2)
+    result: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000, pattern=r"^[^\x00]+$")]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def valid_transition(self):
+        """Каждое действие соответствует единственной предыдущей версии."""
+        if self.expected_version != ("assign", "accept", "close").index(self.action):
+            raise ValueError("Действие не соответствует ожидаемой версии.")
+        if (self.action == "close") != (self.result is not None):
+            raise ValueError("Укажите результат только при закрытии поручения.")
+        return self

@@ -201,3 +201,24 @@ def test_proposal_stream_follows_visible_queue(as_user, live_server):
             assert next_frame(lines) == (rev + 1, "proposals.changed", href)
             author.post(path + f"/{row.json()['id']}/withdraw").raise_for_status()
             assert next_frame(lines) == (rev + 2, "proposals.changed", href)
+
+
+def test_repair_stream_reports_event_transition(as_user, live_server):
+    master = as_user("bob")
+    base = "/api/v1/organizations/org-b"
+    event = master.get(f"{base}/events", params={"source": "training-01"}).json()["data"][0]
+    path = f"{base}/events/{event['id']}"
+    before = master.get(path).json()["version"]
+    master.put(path + "/decision", json={"expected_version": before, "category": "failure"}).raise_for_status()
+    with httpx.Client(base_url=live_server, cookies=dict(master.cookies), timeout=12) as client:
+        with client.stream("GET", base + "/stream", params={"repair_event_id": event["id"]}) as connection:
+            connection.raise_for_status()
+            lines = connection.iter_lines()
+            rev, kind, href = next_frame(lines)
+            assert (kind, href) == ("snapshot", path)
+            master.put(
+                path + f"/repairs/{before + 1}",
+                json={"action": "assign", "expected_version": 0},
+                headers={"Idempotency-Key": f"stream-repair-{before}"},
+            ).raise_for_status()
+            assert next_frame(lines) == (rev + 1, "repairs.changed", path)

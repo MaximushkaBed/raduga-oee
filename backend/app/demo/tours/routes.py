@@ -116,6 +116,8 @@ def evidence(event_id: str, tour: Owned, db: DB):
     ctx = workspace.local_context(db, tour)
     ctx.require("evidence.read", event.shift.machine.external_id)
     detail = events.event_detail(db, ctx, event)
+    # В личном учебном маршруте есть только действие подтверждения причины.
+    detail["can_assign_repair"] = False
     detail["permissions"] = {
         "propose": False,
         "raw_read": False,

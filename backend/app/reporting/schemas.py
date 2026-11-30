@@ -5,12 +5,15 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, computed_field, field_validator, model_validator
 
+from app.investigations.schemas import RepairOrderOut
+
 
 class StreamTarget(BaseModel):
     """В одном соединении клиент следит за одним объектом открытого экрана."""
 
     shift_id: str | None = Field(default=None, min_length=1)
     event_id: str | None = Field(default=None, min_length=1)
+    repair_event_id: str | None = Field(default=None, min_length=1)
     run_id: str | None = Field(default=None, min_length=1)
 
     queue_source: str | None = Field(default=None, min_length=1)
@@ -20,8 +23,14 @@ class StreamTarget(BaseModel):
     @model_validator(mode="after")
     def one_resource(self) -> Self:
         """У каждого события SSE есть одна карточка, которую клиент может перечитать."""
-        if sum(value is not None for value in (self.shift_id, self.event_id, self.run_id, self.queue_source)) != 1:
-            raise ValueError("Укажите один из параметров shift_id, event_id, run_id или queue_source.")
+        if (
+            sum(
+                value is not None
+                for value in (self.shift_id, self.event_id, self.repair_event_id, self.run_id, self.queue_source)
+            )
+            != 1
+        ):
+            raise ValueError("Укажите один из параметров shift_id, event_id, repair_event_id, run_id или queue_source.")
         if (self.queue_shift or self.queue_date) and not self.queue_source:
             raise ValueError("Фильтры очереди требуют queue_source.")
         return self
@@ -353,6 +362,7 @@ class MachineHistory(BaseModel):
     cycle_bin_minutes: int
     shifts: list[HistoryShift]
     by_hour: list[HourStats]
+    repairs: list[RepairOrderOut]
     stop_causes: MachineStopCauses
     findings: list[HistoryFinding]
     cycle_profile: list[float | None]

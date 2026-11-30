@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.accounts.auth import OrgContext
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
+from app.db.crud import repairs
 from app.db.crud.assessments import EventAssessments
 from app.db.crud.proposals import queue_proposal_revision
 from app.investigations.events import get_event, visible_queue_events
@@ -40,11 +41,14 @@ def read_snapshot(db: Session, ctx: OrgContext, target: StreamTarget) -> Snapsho
         if target.queue_date:
             params["date"] = target.queue_date.isoformat()
         events = visible_queue_events(ctx, source, target.queue_shift, target.queue_date)
-        revision = queue_proposal_revision(db, events)
+        revision = queue_proposal_revision(db, events) + repairs.change_count(db, events)
         return Snapshot(revision, "proposals.changed", f"{base}/events?{urlencode(params)}")
     if target.shift_id is not None:
         shift = get_shift(db, ctx, target.shift_id)
         return Snapshot(shift.telemetry_revision, "telemetry.changed", f"{base}/shifts/{shift.id}/analysis")
+    if target.repair_event_id is not None:
+        event = get_event(db, ctx, target.repair_event_id)
+        return Snapshot(repairs.event_change_count(db, event.id), "repairs.changed", f"{base}/events/{event.id}")
     if target.event_id is not None:
         event = get_event(db, ctx, target.event_id)
         return Snapshot(

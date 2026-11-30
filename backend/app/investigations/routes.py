@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
@@ -13,7 +13,7 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden, not_found
 from app.db.session import get_db
-from app.investigations import assessments, decisions, notes, proposals
+from app.investigations import assessments, decisions, notes, proposals, repairs
 from app.investigations import events as stop_events
 from app.investigations.http_errors import decision_http_error
 from app.investigations.policy import DecisionError
@@ -28,6 +28,8 @@ from app.investigations.schemas import (
     NoteRevisionIn,
     ProposalIn,
     ProposalOut,
+    RepairCommand,
+    RepairOrderOut,
     SimilarStop,
 )
 from app.investigations.similar import ConfirmedStopHistory
@@ -51,7 +53,7 @@ def events(
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
-    """Очередь остановок с фильтром по смене и статусу. Право production.read; станки вне области скрыты."""
+    """Очередь видимых остановок. status=repair оставляет остановки с открытым поручением ремонтной службе."""
     if not ctx.can_any("production.read"):
         raise forbidden("Нет доступа к производственным данным.")
     src = source_queries.get_source(db, ctx, source)
@@ -218,3 +220,32 @@ def revise_note(
 ):
     """Новая версия своей заметки (409 при устаревшей версии). Право notes.revise_own, только автор."""
     return notes.revise_note(db, ctx, note_id, body.comment, body.start, body.end, body.expected_revision)
+
+
+@router.put(
+    "/organizations/{org_slug}/events/{event_id}/repairs/{revision}",
+    response_model=RepairOrderOut,
+    responses={
+        403: {"description": "Отсутствует право или поручение принято другим исполнителем."},
+        404: {"description": "Остановка вне области доступа."},
+        409: {"description": "Конфликт версии или повтор ключа с другим содержимым."},
+    },
+)
+def repair(
+    org_slug: str,
+    event_id: str,
+    revision: Annotated[int, Path(gt=0)],
+    body: RepairCommand,
+    request: Request,
+    key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[^\x00]+$")],
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Назначить, принять или закрыть ремонт по версии решения. Повтор возвращает текущее состояние поручения."""
+    event = stop_events.get_event(db, ctx, event_id, permission="production.read")
+    try:
+        return repairs.apply_repair(
+            db, ctx, event, revision, body, key, lambda: refresh_org_context(request, db, org_slug)
+        )
+    except DecisionError as exc:
+        raise decision_http_error(exc) from exc

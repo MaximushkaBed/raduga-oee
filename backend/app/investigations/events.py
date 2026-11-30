@@ -18,6 +18,7 @@ from app.core.config import get_settings
 from app.core.errors import not_found
 from app.core.timezone import iso
 from app.db.crud import investigations as investigations_crud
+from app.db.crud import repairs as repair_crud
 from app.db.crud import shifts as shifts_crud
 from app.db.crud import sources as sources_crud
 from app.db.crud.assessments import EventAssessments, latest_assessments
@@ -31,6 +32,7 @@ from app.investigations.decision_queries import decision_dict
 from app.investigations.evidence import assessment_input, evidence_for
 from app.investigations.policy import review_status
 from app.investigations.proposals import proposal_dict
+from app.investigations.repairs import order_views
 from app.investigations.review import requires_review, review_evidence
 from app.shifts.queries import shift_input, state_rows
 
@@ -119,10 +121,12 @@ def list_events(
     needs_review: событие, вернувшееся на пересмотр, снова стоит в очереди «На проверке».
     """
     query = visible_queue_events(ctx, source, shift_id, day)
+    if status == "repair":
+        query = repair_crud.open_events(query)
     out = []
     for row in event_rows(db, investigations_crud.queue_stops(db, query)):
         row_status = row["review_status"]
-        if status and status != "all":
+        if status and status not in {"all", "repair"}:
             matches = row_status == status or (status == "pending" and row_status == "needs_review")
             if not matches:
                 continue
@@ -154,9 +158,17 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
         Counter(p.decision_revision for p in proposals if p.is_active),
         evidence,
     )
+    machine = e.shift.machine.external_id
+    repairs = order_views(
+        repair_crud.event_steps(db, e.id), ctx.user.id if ctx.can("repairs.execute", machine) else None
+    )
     shift = shift_input(db, e.shift, with_cycles=False)
     return {
         **row,
+        "repairs": repairs,
+        "can_assign_repair": ctx.can("repairs.assign", machine)
+        and row["review_status"] == "confirmed"
+        and all(order.decision_revision != current.revision for order in repairs),
         "source": sources_crud.get_data_source(db, e.source_id).slug,
         "product": e.shift.product,
         "evidence": evidence,

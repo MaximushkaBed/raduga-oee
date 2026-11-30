@@ -157,6 +157,14 @@
         "quality"
       ]
     },
+    "repairs.assign": {
+      "title": "Передача остановки ремонтной службе",
+      "roles": ["master"]
+    },
+    "repairs.execute": {
+      "title": "Принятие и закрытие ремонта",
+      "roles": ["maintenance"]
+    },
     "decisions.propose": {
       "title": "Предложение причины человеком",
       "roles": [

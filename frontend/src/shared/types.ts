@@ -224,7 +224,24 @@ export interface Proposal {
  * Остановка с доказательствами (экран 03). `version` — для оптимистичной блокировки при сохранении
  * решения; `permissions` — что можно этому пользователю на этом станке.
  */
+export interface RepairOrder {
+  event_id: string
+  decision_revision: number
+  version: 1 | 2 | 3
+  assigned_by: string
+  assigned_at: string
+  assignee: string | null
+  accepted_at: string | null
+  closed_at: string | null
+  result: string | null
+  repair_seconds: number | null
+  can_accept: boolean
+  can_close: boolean
+}
+
 export interface EventDetail extends EventRow {
+  repairs?: RepairOrder[]
+  can_assign_repair?: boolean
   source: string
   product: string
   evidence: Evidence[]

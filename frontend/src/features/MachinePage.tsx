@@ -14,6 +14,7 @@ import { date, pct } from '../shared/format'
 import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
+import { RepairSummary } from './events/RepairOrders'
 import { StopCauses } from './machine/StopCauses'
 import { CycleOverlay, HourBars, ShiftRaster } from './machine/MachineCharts'
 import { MachineExplanation } from './machine/MachineExplanation'
@@ -111,6 +112,17 @@ export function MachinePage() {
             />
           </section>
 
+          {!!d.repairs?.length && (
+            <section className="panel" aria-label="История ремонтов">
+              <h2>История ремонтов</h2>
+              {d.repairs.map((order) => (
+                <article key={order.event_id + order.decision_revision}>
+                  <RepairSummary order={order} />
+                  <Link to={`/events/${order.event_id}${qs({ source, status: 'all' })}`}>Открыть остановку</Link>
+                </article>
+              ))}
+            </section>
+          )}
           {d.stop_causes && <StopCauses shifts={d.shifts} causes={d.stop_causes} shiftUrl={shiftUrl} />}
 
           <section className="panel" aria-labelledby="machine-raster">
