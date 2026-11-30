@@ -189,14 +189,14 @@ def test_replay_preserves_gaps_and_raw_identifiers(as_user):
     files = {
         "shifts.csv": (
             "machine_id,shift_id,product,start,end,planned_seconds,ideal_cycle_s,active_cavities,target_good\n"
-            " TPA-01 , G ,Деталь,2020-11-11T08:00:00+05:00,2020-11-11T09:00:00+05:00,3600,30,2,10\n"
+            " TPA-01 ,\u00a0G\u202f,Деталь,2020-11-11T08:00:00+05:00,2020-11-11T09:00:00+05:00,3600,30,2,10\n"
         ),
-        "cycles.csv": "machine_id,shift_id,cycle_no,end,duration_s,produced\n TPA-01 , G ,1,2020-11-11T08:40:00+05:00,30,2\n",
-        "quality.csv": "machine_id,shift_id,scope,produced,rejected\n TPA-01 , G ,whole_shift,2,0\n",
+        "cycles.csv": "machine_id,shift_id,cycle_no,end,duration_s,produced\n TPA-01 ,\u00a0G\u202f,1,2020-11-11T08:40:00+05:00,30,2\n",
+        "quality.csv": "machine_id,shift_id,scope,produced,rejected\n TPA-01 ,\u00a0G\u202f,whole_shift,2,0\n",
         "states.csv": (
             "machine_id,shift_id,record_id,start,end,state\n"
-            " TPA-01 , G ,D1,2020-11-11T08:00:00+05:00,2020-11-11T08:10:00+05:00,STOP\n"
-            " TPA-01 , G ,R1,2020-11-11T08:20:00+05:00,2020-11-11T08:55:00+05:00,RUN\n"
+            " TPA-01 ,\u00a0G\u202f,D1,2020-11-11T08:00:00+05:00,2020-11-11T08:10:00+05:00,STOP\n"
+            " TPA-01 ,\u00a0G\u202f,R1,2020-11-11T08:20:00+05:00,2020-11-11T08:55:00+05:00,RUN\n"
         ),
     }
     batch = c.post(
@@ -252,3 +252,29 @@ def test_replay_comparison_detects_changed_and_missing_stop(as_user):
     assert comparison["stop_events"] == {"replay": 1, "template": 2}
     assert not comparison["identical"]
     assert comparison["first_stop_difference"] == {**mismatch, "replay": None}
+
+
+@pytest.mark.parametrize("engine_version", [emulator.ENGINE_VERSION, emulator.LEGACY_ENGINE_VERSION])
+def test_template_query_returns_only_s01_source_rows(as_user, engine_version):
+    from sqlalchemy import event
+
+    from app.db.models.shifts import Shift
+
+    template_id = _s01_id(as_user("sergey"))
+    row_counts = []
+
+    def count_source_rows(conn, cursor, statement, parameters, context, many):
+        if "FROM raw_records" in statement:
+            row_counts.append(cursor.rowcount)
+
+    with dbmod.session_factory()() as db:
+        template = db.get(Shift, template_id)
+        connection = db.connection()
+        event.listen(connection, "after_cursor_execute", count_source_rows)
+        try:
+            events = emulator.template_events(db, template, engine_version=engine_version)
+        finally:
+            event.remove(connection, "after_cursor_execute", count_source_rows)
+    # Для S01 конец смены — единственное событие, которого нет отдельной строкой в CSV.
+    assert len(events) == 735
+    assert row_counts == [len(events) - 1]

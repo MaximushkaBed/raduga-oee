@@ -15,6 +15,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    literal,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -127,3 +129,24 @@ class RawRecord(Base):
     available_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     ingested_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, default=utcnow)
     seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+def payload_identifier(field: str):
+    """SQL-идентификатор исходной строки с тем же удалением краевых пробелов, что у CSV-парсера."""
+    # unistr сохраняет определение индекса читаемым, в том числе для табуляции и переводов строк.
+    whitespace = (
+        r"\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001"
+        r"\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000"
+    )
+    # Поле и набор пробелов постоянны для каждого запроса, в том числе в подготовленном плане.
+    value = RawRecord.payload.op("->>", return_type=String())(literal(field, literal_execute=True))
+    return func.btrim(value, func.unistr(literal(whitespace, literal_execute=True)))
+
+
+Index(
+    "ix_raw_records_csv_shift",
+    RawRecord.source_id,
+    payload_identifier("machine_id"),
+    payload_identifier("shift_id"),
+    postgresql_where=RawRecord.batch_id.is_not(None),
+)

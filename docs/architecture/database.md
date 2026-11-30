@@ -1,4 +1,4 @@
-# Физическая схема БД `9041983d5955`
+# Физическая схема БД `09969e0f5b65`
 
 Справочник получен из PostgreSQL. Каждая таблица содержит поля, ограничения и самостоятельные индексы. Первичные и уникальные ограничения имеют собственные индексы. [Миграция и восстановление](database-migrations.md)
 
@@ -436,6 +436,7 @@
 - `raw_records_source_id_fkey` — `FOREIGN KEY (source_id) REFERENCES data_sources(id)`
 - `raw_records_pkey` — `PRIMARY KEY (id)`
 - `raw_records_organization_id_source_id_schema_record_key_key` — `UNIQUE (organization_id, source_id, schema, record_key)`
+- `CREATE INDEX ix_raw_records_csv_shift ON public.raw_records USING btree (source_id, btrim((payload ->> 'machine_id'::text), unistr('\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'::text)), btrim((payload ->> 'shift_id'::text), unistr('\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'::text))) WHERE (batch_id IS NOT NULL)`
 - `CREATE INDEX ix_raw_records_source_schema ON public.raw_records USING btree (source_id, schema)`
 - `CREATE INDEX ix_raw_records_source_seq ON public.raw_records USING btree (source_id, seq)`
 

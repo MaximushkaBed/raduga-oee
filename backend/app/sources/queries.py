@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.core.errors import not_found
 from app.db.models.simulation import SimulationRun
-from app.db.models.sources import DataSource, RawRecord
+from app.db.models.sources import DataSource
+from app.db.models.sources import payload_identifier as payload_identifier
 
 
 def get_source(db: Session, ctx: OrgContext, slug: str, *, for_update: bool = False) -> DataSource:
@@ -37,10 +38,3 @@ def source_clock(db: Session, source_id: str) -> datetime | None:
     """
     run = db.scalar(select(SimulationRun).where(SimulationRun.source_id == source_id))
     return run.virtual_now if run else None
-
-
-def payload_identifier(field: str):
-    """При поиске используем очищенный идентификатор, в ответе сохраняем исходную ячейку."""
-    # btrim без второго аргумента удаляет только пробел; CSV-парсер использует str.strip().
-    whitespace = "\t\n\v\f\r \x1c\x1d\x1e\x1f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-    return func.btrim(RawRecord.payload[field].as_string(), whitespace)

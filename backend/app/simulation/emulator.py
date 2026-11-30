@@ -31,7 +31,7 @@ from app.db.models.accounts import Organization
 from app.db.models.equipment import Machine
 from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioVersion, SimulationRun
-from app.db.models.sources import DataSource, RawRecord
+from app.db.models.sources import DataSource, RawRecord, payload_identifier
 from app.db.types import utcnow
 from app.forecasts import forecasting
 from app.forecasts.baseline import ShiftPlan
@@ -113,18 +113,24 @@ def template_events(db: Session, shift: Shift, *, engine_version: str = ENGINE_V
     """Строит поток событий из исходных строк CSV смены-шаблона (RawRecord), без изменения значений."""
     # Только CSV хранит замкнутые интервалы шаблона. В потоке исходные строки — переходы,
     # передача их в publish_rows потеряла бы состояния и дала ложную сверку результатов.
-    query = select(RawRecord).where(RawRecord.source_id == shift.source_id)
-    legacy = engine_version == LEGACY_ENGINE_VERSION
-    if not legacy:
-        query = query.where(RawRecord.batch_id.is_not(None))
+    query = select(RawRecord.schema, RawRecord.payload).where(RawRecord.source_id == shift.source_id)
+    if engine_version == LEGACY_ENGINE_VERSION:
+        # Сохранённые прогоны v1 сопоставляли исходные ячейки буквально и допускали строки потока.
+        query = query.where(
+            RawRecord.payload["machine_id"].as_string() == shift.machine.external_id,
+            RawRecord.payload["shift_id"].as_string() == shift.external_id,
+        )
+    else:
+        query = query.where(
+            RawRecord.batch_id.is_not(None),
+            payload_identifier("machine_id") == shift.machine.external_id,
+            payload_identifier("shift_id") == shift.external_id,
+        )
+    # При одинаковом времени события одного типа сохраняют порядок строк исходного файла.
+    query = query.order_by(RawRecord.filename, RawRecord.row_number, RawRecord.id)
     by_schema: dict[str, list[dict]] = {}
-    for raw in db.scalars(query):
-        shift_id = raw.payload.get("shift_id", "")
-        machine_id = raw.payload.get("machine_id", "")
-        if not legacy:
-            shift_id, machine_id = shift_id.strip(), machine_id.strip()
-        if (shift_id, machine_id) == (shift.external_id, shift.machine.external_id):
-            by_schema.setdefault(raw.schema, []).append(dict(raw.payload))
+    for schema, payload in db.execute(query):
+        by_schema.setdefault(schema, []).append(payload)
     if not by_schema.get("shifts"):
         raise HTTPException(
             422,
