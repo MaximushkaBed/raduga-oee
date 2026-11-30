@@ -169,3 +169,26 @@ test('шапка смены при прокрутке остаётся над п
   await header.getByRole('button', { name: /Меню профиля/ }).click()
   await expect(header.getByRole('menu')).toBeVisible()
 })
+
+test('руководитель скачивает сменный итог и может повторить загрузку после отказа API', async ({ page, loginAs }) => {
+  const api = await loginAs('anna')
+  const shift = await api.shiftId('S10')
+  await page.goto(`/shifts/${shift}?source=${SOURCE}`)
+  const button = page.getByRole('button', { name: 'Скачать XLSX' })
+  await page.route(
+    '**/accounting.xlsx',
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: { code: 'unavailable', message: 'Сервис временно недоступен.' } },
+      }),
+    { times: 1 },
+  )
+  await button.click()
+  await expect(page.getByRole('alert')).toContainText('Сервис временно недоступен.')
+  const download = page.waitForEvent('download')
+  await button.click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('Смена S10.xlsx')
+  expect(await file.failure()).toBeNull()
+})

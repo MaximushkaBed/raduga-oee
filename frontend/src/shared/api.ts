@@ -32,12 +32,12 @@ interface ErrorBody {
 }
 
 /** Выполняет запрос; JSON-тело сериализуется само, `FormData` (загрузка CSV) уходит как есть. */
-async function request<T>(
+async function fetchResponse(
   method: string,
   url: string,
   body?: unknown,
   headers: Record<string, string> = {},
-): Promise<T> {
+): Promise<Response> {
   const init: RequestInit = { method, credentials: 'same-origin', headers: { ...headers } }
   if (body instanceof FormData) {
     // Content-Type с границей multipart браузер выставит сам
@@ -52,14 +52,18 @@ async function request<T>(
   } catch {
     throw new ApiError(0, 'network', 'Нет связи с сервером.')
   }
-  // пустое тело (например, 204) — это null, а не ошибка разбора JSON
-  const text = await res.text()
-  const data = parseJson(text)
   if (!res.ok) {
+    const data = parseJson(await res.text())
     const err: ErrorBody = (data.ok ? (data.value as { error?: ErrorBody } | null)?.error : undefined) ?? {}
     // `||`, а не `??`: сервер может прислать пустой message, и экран показал бы пустую ошибку
     throw new ApiError(res.status, err.code || 'error', err.message || `Ошибка ${res.status}`, err.details)
   }
+  return res
+}
+
+async function request<T>(method: string, url: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+  const res = await fetchResponse(method, url, body, headers)
+  const data = parseJson(await res.text())
   if (!data.ok) throw new ApiError(res.status, 'bad_response', 'Сервер вернул ответ в неожиданном формате.')
   return data.value as T
 }
@@ -81,6 +85,12 @@ function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
 /** Методы API. `headers` нужны для `Idempotency-Key` при сохранении решения мастера. */
 export const api = {
   get: <T>(url: string) => request<T>('GET', url),
+  file: async (url: string, mediaType: string): Promise<Blob> => {
+    const res = await fetchResponse('GET', url)
+    if (res.headers.get('content-type')?.split(';')[0] !== mediaType)
+      throw new ApiError(res.status, 'bad_response', 'Сервер вернул ответ в неожиданном формате.')
+    return res.blob()
+  },
   post: <T>(url: string, body?: unknown, headers?: Record<string, string>) => request<T>('POST', url, body, headers),
   put: <T>(url: string, body?: unknown, headers?: Record<string, string>) => request<T>('PUT', url, body, headers),
   patch: <T>(url: string, body?: unknown) => request<T>('PATCH', url, body),

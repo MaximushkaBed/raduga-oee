@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { CATEGORY_TITLES, date, dateTime, int, minutes, range } from '../../shared/format'
 import type { AccountingSummary, Analysis } from '../../shared/types'
+import { AccountingDownload } from './AccountingDownload'
 import { eventUrl } from './shiftView'
 
 const READINESS: Record<AccountingSummary['readiness'], string> = {
@@ -114,6 +115,7 @@ export function AccountingPanel({ analysis }: { analysis: Analysis }) {
           ) : (
             <p className="footnote">Обмен с 1С не подключён</p>
           )}
+          <AccountingDownload key={context.shift_id} context={context} />
         </>
       ) : (
         <p className="muted">Сведения о готовности смены недоступны.</p>

@@ -42,6 +42,7 @@ EVENT_FIELDS = {
     "import.rejected": {"batch_id", "error_code"},
     # объём выборки матрицы корреляций: сколько смен вошло и сколько исключено как неполные
     "analytics.correlations": {"source_id", "shifts_used", "shifts_excluded"},
+    "shift.export": {"shift_id", "outcome"},
     "analytics.machine_history": {"source_id", "shifts"},
     "analytics.dashboard": {"source_id", "shifts"},
     "simulation.created": {"run_id", "kind"},
