@@ -36,7 +36,7 @@ describe('ShiftsPage: таблица смен', () => {
     const row = await screen.findByRole('row', { name: /S01/ })
     expect(row).toHaveClass('tone-row', 'below')
     expect(cells('S01')).toEqual([
-      'Открыть смену S01Крышка 38 ммНе выполнено',
+      'S01Крышка 38 ммНе выполнено',
       'TPA-01История станка',
       `1${NBSP}368 из 1${NBSP}50091,2%`,
       '76,0%',
@@ -110,7 +110,7 @@ describe('ShiftsPage: таблица смен', () => {
 
   it('свободное место строки сохраняет список, ссылка истории открывает станок', async () => {
     const { user } = renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
-    const link = await screen.findByRole('link', { name: 'Открыть смену S01' })
+    const link = await screen.findByRole('link', { name: 'S01' })
     // настоящий адрес у ссылки — для «открыть в новой вкладке»
     expect(link).toHaveAttribute('href', '/shifts/shift-s01?source=training-01')
     await user.click(screen.getByRole('row', { name: /S01/ }))
@@ -121,7 +121,7 @@ describe('ShiftsPage: таблица смен', () => {
 
   it('клик по самой ссылке тоже переходит внутри приложения, без перезагрузки страницы', async () => {
     const { user } = renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
-    await user.click(await screen.findByRole('link', { name: 'Открыть смену S01' }))
+    await user.click(await screen.findByRole('link', { name: 'S01' }))
     expect(screen.getByTestId('location')).toHaveTextContent('/shifts/shift-s01?source=training-01')
   })
 
@@ -148,10 +148,10 @@ describe('ShiftsPage: группировка по дням', () => {
     const groups = screen.getAllByRole('rowgroup').slice(1)
     expect(
       within(groups[0])
-        .getAllByRole('link', { name: /^Открыть смену S0/ })
+        .getAllByRole('link', { name: /^S0/ })
         .map((a) => a.textContent),
-    ).toEqual(['Открыть смену S01', 'Открыть смену S02'])
-    expect(within(groups[1]).getByRole('link', { name: 'Открыть смену S03' })).toBeInTheDocument()
+    ).toEqual(['S01', 'S02'])
+    expect(within(groups[1]).getByRole('link', { name: 'S03' })).toBeInTheDocument()
   })
 })
 

@@ -177,7 +177,7 @@ export function ShiftsPage() {
                         </td>
                         <td>
                           <Link className="link nowrap" to={`/shifts/${s.id}${qs({ source })}`}>
-                            Открыть смену {s.external_id}
+                            {s.external_id}
                           </Link>
                           <div className="muted small">{s.product}</div>
                           <TonePill tone={tone} />

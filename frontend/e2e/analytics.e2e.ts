@@ -42,13 +42,13 @@ test('мастер открывает состав простоя TPA-02 и во
 test('со списка смен мастер открывает историю станка и конкретную смену', async ({ page, loginAs }) => {
   await loginAs('sergey')
   await page.goto('/shifts?source=training-01')
-  const row = page.getByRole('row', { name: /Открыть смену S01/ })
+  const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'S01', exact: true }) })
   await row.getByRole('link', { name: 'История станка' }).click()
   await expect(
     page.getByRole('navigation', { name: 'Основная навигация' }).getByRole('link', { name: 'Станки' }),
   ).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: 'Станок TPA-01' })).toBeVisible()
   await page.goBack()
-  await row.getByRole('link', { name: 'Открыть смену S01' }).click()
+  await row.getByRole('link', { name: 'S01', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Смена S01 · TPA-01' })).toBeVisible()
 })
