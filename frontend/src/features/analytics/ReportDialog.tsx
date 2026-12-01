@@ -117,8 +117,8 @@ export function ReportDialog({
 
   const report = state.kind === 'ready' ? state.report : null
   return (
-    <dialog ref={dialog} className="report-dialog" aria-labelledby="report-title">
-      <header className="report-head">
+    <dialog ref={dialog} className="modal" aria-labelledby="report-title">
+      <header className="modal-head">
         <div>
           <h2 id="report-title">Отчёт ИИ по аналитике</h2>
           {report && (
@@ -128,7 +128,7 @@ export function ReportDialog({
             </p>
           )}
         </div>
-        <div className="report-actions">
+        <div className="modal-actions">
           {report && (
             <button
               type="button"
@@ -149,7 +149,7 @@ export function ReportDialog({
           {saveError}
         </p>
       )}
-      <div className="report-body" aria-live="polite">
+      <div className="modal-body" aria-live="polite">
         {state.kind === 'loading' && (
           <p className="report-loading">ИИ изучает данные и пишет отчёт — обычно 10–20 секунд…</p>
         )}

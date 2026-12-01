@@ -4,8 +4,9 @@
  * а номер смены мелко — иначе «10 смен» читались как 10 рабочих дней.
  * Итог смены — плашкой и цветной кромкой (`shifts/cells.tsx`, как на обзоре); неполная смена — «нет итога»,
  * годные «по учтённой части», а не 0 и не «*».
- * `until` — отсечка истории для ссылки «Исходные наблюдения» с экрана 07. Две смены можно отметить
- * флажками и сравнить (`shifts/selection.ts`); клик по строке по-прежнему открывает смену.
+ * `until` — отсечка истории для ссылки «Исходные наблюдения» с экрана 07. От двух до четырёх смен можно отметить
+ * флажками и сравнить в окне (`shifts/selection.ts`, `shifts/ShiftCompareDialog.tsx`); клик по строке
+ * по-прежнему открывает смену.
  */
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -19,9 +20,9 @@ import { useAsync } from '../shared/useAsync'
 import { ErrorBox, Loading } from './common'
 import { OutputBar, StopsCell, TonePill } from './shifts/cells'
 import { hasResult, shiftTone } from './shifts/tone'
-import { ShiftComparePanel } from './shifts/ShiftComparePanel'
+import { ShiftCompareDialog } from './shifts/ShiftCompareDialog'
 import { dayNote, groupByDay } from './shifts/days'
-import { COMPARE_MAX, parseSelection, toggleSelection, withSelection } from './shifts/selection'
+import { COMPARE_MAX, COMPARE_MIN, parseSelection, toggleSelection, withSelection } from './shifts/selection'
 
 /** Таблица смен источника; строка ведёт на обзор смены (экран 01) с тем же источником. */
 export function ShiftsPage() {
@@ -40,9 +41,9 @@ export function ShiftsPage() {
   const days = groupByDay(rows)
   const incomplete = rows.filter((r) => !r.complete).length
   const selected = parseSelection(search)
-  // панель сравнения открывается кнопкой; при смене выбора закрывается, чтобы не подписывать старый результат
+  // окно сравнения открывается кнопкой; при смене выбора закрывается, чтобы не подписывать старый результат
   const [comparing, setComparing] = useState<string | null>(null)
-  const pairKey = selected.join(',')
+  const selectionKey = selected.join(',')
   // последний записанный адрес: при двух быстрых кликах второй видел бы `search` до первого и терял его отметку
   // (функциональный setSearchParams не спасает — react-router передаёт в него тот же устаревший search)
   const latest = useRef(search)
@@ -81,13 +82,14 @@ export function ShiftsPage() {
             </div>
             <div className="compare-bar">
               <span className="muted small">
-                Для сравнения выбрано {selected.length} из {COMPARE_MAX}
+                {/* «от 2 до 4» — чтобы было видно, что кнопка ждёт ещё одну отметку, а не сломана */}
+                Для сравнения выбрано {selected.length} · от {COMPARE_MIN} до {COMPARE_MAX}
               </span>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={selected.length !== COMPARE_MAX}
-                onClick={() => setComparing(pairKey)}
+                disabled={selected.length < COMPARE_MIN}
+                onClick={() => setComparing(selectionKey)}
               >
                 Сравнить
               </button>
@@ -181,10 +183,10 @@ export function ShiftsPage() {
           </div>
         </section>
       )}
-      {comparing && comparing === pairKey && selected.length === COMPARE_MAX && (
-        <ShiftComparePanel
+      {comparing && comparing === selectionKey && selected.length >= COMPARE_MIN && (
+        <ShiftCompareDialog
           org={org!}
-          ids={[selected[0], selected[1]]}
+          ids={selected}
           source={source}
           onOpen={openShift}
           onClose={() => setComparing(null)}

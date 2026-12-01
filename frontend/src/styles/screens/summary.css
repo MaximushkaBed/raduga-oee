@@ -119,6 +119,22 @@
 .compare-table th .link {
   font-weight: 650;
 }
+/* изменение к первой смене (compare/CompareTable.tsx): цвет — смысл, стрелка и текст дублируют его */
+.compare-table .delta {
+  /* опора для .sr-only внутри: иначе абсолютная подпись за краем прокручиваемой таблицы растягивает окно вбок */
+  position: relative;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.compare-table .delta.good {
+  color: var(--ok-ink);
+  font-weight: 650;
+}
+.compare-table .delta.bad {
+  color: var(--danger-ink);
+  font-weight: 650;
+}
 @media (max-width: 760px) {
   .kpis-3 {
     grid-template-columns: 1fr;
