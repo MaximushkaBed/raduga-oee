@@ -6,6 +6,7 @@ import type { Analysis } from '../../shared/types'
 import { CyclesChart, OutputChart, shiftChartProps, StateBar, StateLegend } from '../charts'
 import { plural } from '../../shared/plural'
 import { type Tab, TABS } from './shiftView'
+import { CycleModesPanel } from './CycleModesPanel'
 import { StatesTab } from './StatesTab'
 
 /** Вкладка хранится в адресе (`onTab`), янтарный участок на графике циклов ведёт на экран 04 (`onSelectEpisode`). */
@@ -77,6 +78,7 @@ export function ShiftChartsPanel({
         />
         <StateLegend withUnknown={hasUnknown} stopsOpenDetails={stopLinks.size > 0} />
       </div>
+      {tab === 'cycles' && <CycleModesPanel modes={analysis.cycle_modes} />}
       {tab === 'states' && <StatesTab analysis={analysis} />}
     </div>
   )

@@ -85,6 +85,24 @@ const loaded = () => screen.findByRole('heading', { level: 1, name: /^Смена
 const kpi = (label: string) => screen.getByText(label, { selector: '.kpi-label' }).closest('.kpi') as HTMLElement
 const location = () => screen.getByTestId('location')
 
+it.each([
+  { reason: 'insufficient_cycles' as const, count: 0, text: 'Для сравнения режимов пока мало наблюдений.' },
+  { reason: 'indistinct_modes' as const, count: 65, text: 'Два различимых режима выделить не удалось.' },
+])('вкладка циклов поясняет отсутствие различимых режимов ($reason)', async ({ reason, count, text }) => {
+  renderOverview(
+    undefined,
+    reply(
+      s01({
+        cycle_modes: { method: 'kmeans_1d_v1', status: 'unavailable', sample_size: count, reason },
+      }),
+    ),
+  )
+  const modes = await screen.findByRole('region', { name: 'Режимы работы по длительности цикла' })
+  expect(modes).toHaveTextContent(text)
+  expect(modes).toHaveTextContent(`Завершённых циклов в RUN — ${count}.`)
+  expect(within(modes).queryByText('Быстрый режим')).not.toBeInTheDocument()
+})
+
 it('итог для учёта показывает подтверждённые и неразобранные минуты отдельно от статуса обмена', async () => {
   renderOverview(
     undefined,

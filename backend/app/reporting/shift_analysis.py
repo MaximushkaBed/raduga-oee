@@ -27,6 +27,7 @@ from app.investigations.evidence import interval_evidence
 from app.investigations.review import ShiftReview
 from app.reporting.schemas import AccountingSummary
 from app.shifts import metrics
+from app.shifts.cycle_modes import fit_cycle_modes
 from app.shifts.intervals import cycle_window_error
 from app.shifts.queries import ShiftObservations, shift_cycles, shift_events, shift_input, state_rows
 
@@ -156,6 +157,7 @@ def shift_analysis(db: Session, ctx: OrgContext, shift: Shift) -> dict:
         **report,
         "basis": basis(report["metrics"]),
         "observed_period": metrics.observed_period(inp, report["metrics"]),
+        "cycle_modes": fit_cycle_modes(inp),
         "episodes": [
             {
                 **ep,

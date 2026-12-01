@@ -36,6 +36,8 @@ def test_s01_analysis_numbers(as_user):
     assert (mt["good"], mt["shortfall"], mt["rejected"]) == (1368, 132, 72)
     assert mt["oee"] == pytest.approx(0.76)
     assert a["observed_period"] is None
+    assert a["cycle_modes"]["fast"] == {"mean_s": 30, "count": 480}
+    assert a["cycle_modes"]["slow"] == {"mean_s": 40, "count": 240}
     assert a["basis"]["oee"]["good_units"] == 1368
     assert len(a["episodes"]) == 4 and len(a["events"]) == 2
     assert a["context"]["start"].endswith("+05:00")

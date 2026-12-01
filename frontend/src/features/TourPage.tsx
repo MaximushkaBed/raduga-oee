@@ -23,7 +23,9 @@ import { EvidenceList } from './events/EvidenceList'
 import { ForecastExampleStep, type ForecastExample } from './tour/ForecastExampleStep'
 import { IncompleteShiftStep } from './tour/IncompleteShiftStep'
 import { TourDecision } from './tour/TourDecision'
-import { TourDecisionSummary, TourEventFacts, TourKpis, TourStepper } from './tour/TourParts'
+import { LocalCauseHint } from './events/LocalCauseHint'
+import { CycleModesPanel } from './overview/CycleModesPanel'
+import { TourDecisionSummary, TourEventFacts, TourKpis, TourLosses, TourStepper } from './tour/TourParts'
 import {
   type QualityScope,
   DECISION_STEP,
@@ -287,6 +289,8 @@ function StepBody({
         <h1>Обзор смены S01</h1>
         <p className="subtitle">Станок {overview.machine} · учебная копия</p>
         <TourKpis overview={overview} />
+        <TourLosses overview={overview} />
+        <CycleModesPanel modes={overview.cycle_modes} />
       </>
     )
   if (step === 4)
@@ -309,6 +313,7 @@ function StepBody({
       <h1>Разбор события</h1>
       <TourEventFacts event={event} />
       <EvidenceList evidence={event.evidence} canReadRaw={false} onOpenRaw={() => undefined} />
+      <LocalCauseHint hint={event.local_cause_hint} />
       {step === DECISION_STEP && <TourDecision sessionId={sessionId} event={event} onSaved={onSaved} />}
     </>
   )

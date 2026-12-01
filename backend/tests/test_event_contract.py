@@ -10,6 +10,7 @@ from app.db.models.investigations import MasterNote
 from app.db.models.shifts import Shift, StopEvent
 from app.db.session import session_factory
 from app.investigations import ai
+from app.investigations.local_cause import local_cause_hint
 from app.llm.port import ModelError
 
 ORG = "/api/v1/organizations/org-b"
@@ -54,6 +55,29 @@ def test_queue_and_detail_contract(as_user, app_):
         None,
         False,
     )
+
+
+def test_local_hint_uses_visible_evidence_without_creating_an_assessment(as_user, fake_model, capture_sql):
+    model = fake_model({"unexpected": True})
+    client = as_user("bob")
+    queue = client.get(f"{ORG}/events", params={"source": "training-01", "status": "all"})
+    queue.raise_for_status()
+    event = next(row for row in queue.json()["data"] if row["record_id"] == "S01-D0")
+    assert "local_cause_hint" not in event
+    url = f"{ORG}/events/{event['id']}"
+    with capture_sql() as statements:
+        response = client.get(url)
+        response.raise_for_status()
+        card = response.json()
+        assert client.get(url).json() == card
+    hint = card["local_cause_hint"]
+    assert hint == local_cause_hint(card["evidence"])
+    assert hint["method"] == "naive_bayes_v1"
+    assert set(hint["evidence_ids"]) <= {r["record_id"] for r in card["evidence"]}
+    assert card["assessment"] == event["assessment"] and card["decision"] == event["decision"]
+    assert all(not sql.lstrip().startswith(("insert ", "update ", "delete ")) for sql in statements)
+    model.generate.assert_not_called()
+    assert as_user("sergey").get(url).status_code == 404
 
 
 def test_independent_notes_on_shift_with_long_external_code(as_user):

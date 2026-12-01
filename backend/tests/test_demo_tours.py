@@ -67,6 +67,25 @@ def test_guest_journey_is_private_and_checks_saved_revision(app_, as_user):
         3000,
         2,
     )
+    assert stats["cycle_modes"] == {
+        "status": "available",
+        "method": "kmeans_1d_v1",
+        "sample_size": 720,
+        "fast": {"mean_s": 30, "count": 480},
+        "slow": {"mean_s": 40, "count": 240},
+    }
+    assert stats["shortfall"] == 132
+    assert stats["losses"] == {
+        "max_units": 1800,
+        "stops_units": 200,
+        "slowdown_units": 160,
+        "scrap_units": 72,
+        "total_units": 432,
+    }
+    assert len(stats["slowdown_episodes"]) == 4
+    first = stats["slowdown_episodes"][0]
+    assert (first["ideal_cycle_s"], first["avg_duration_s"], first["cycles"]) == (30, 40, 60)
+    assert (first["start"], first["end"]) == ("2026-11-01T08:43:30+05:00", "2026-11-01T09:23:30+05:00")
     assert {row["kind"] for row in guest.get(target).json()["evidence"]} == {"master_note", "controller_message"}
     decision = {"category": "failure", "expected_version": 0}
     assert guest.put(target + "/decision", json=decision).status_code == 409
@@ -240,6 +259,7 @@ def test_s10_has_private_progress_gap_and_conflicting_evidence(guest, app_, as_u
     assert stats["machine"] == "TPA-02"
     assert stats["quality_scope"] == "observed_cycles_only" and stats["observed_good"] == 2757
     assert stats["good"] is None and stats["oee"] is None and stats["fulfillment"] is None
+    assert stats["shortfall"] is None and stats["losses"] is None
     assert stats["no_signal_seconds"] == 6000 and stats["coverage"] == pytest.approx(7 / 9)
     assert stats["stop_seconds"] == 38 * 60 and "no_signal" in stats["incomplete_reasons"]
     gap = stats["signal_gap"]

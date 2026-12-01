@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { EventDetail } from '../shared/types'
 import { makeDecision, makeEventDetail } from '../test/data/events'
+import { makeEpisode } from '../test/fixtures'
 import { renderApp } from '../test/render-app'
 import { errorReply, gated, makeCaps, reply, sequence, type MockRoutes, type RecordedRequest } from '../test/test-utils'
 import type { ForecastExample } from './tour/ForecastExampleStep'
@@ -94,11 +95,43 @@ describe('TourPage: шаги', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Обзор смены S01' })).toBeInTheDocument()
     expect(screen.getByText('1 368')).toBeInTheDocument()
     expect(screen.getByText('76%')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Почему смена не выполнила план' })).not.toBeInTheDocument()
     expect(within(side()).getByText('Шаг 1 из 4')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'К источникам' }))
     await waitFor(() => expect(location()).toHaveTextContent(`/demo/sessions/${ID}/steps/2`))
     expect(fetch.callsTo('POST', `${API}/steps/1/complete`)).toHaveLength(1)
     expect(await screen.findByText('Зафиксировано падение давления в контуре')).toBeInTheDocument()
+  })
+
+  it('сопоставляет недовыпуск к заданию и потери к максимуму, показывает замедление отработанного цикла', async () => {
+    const { routes } = tourServer()
+    const analysis: TourOverview = {
+      ...overview(),
+      shortfall: 132,
+      losses: { max_units: 1800, stops_units: 200, slowdown_units: 160, scrap_units: 72, total_units: 432 },
+      slowdown_episodes: [makeEpisode({ avg_duration_s: 42 })],
+      cycle_modes: {
+        method: 'kmeans_1d_v1',
+        status: 'available',
+        sample_size: 720,
+        fast: { mean_s: 30, count: 480 },
+        slow: { mean_s: 40, count: 240 },
+      },
+    }
+    routes[`GET ${API}/workspace/shifts/shift-s01/analysis`] = reply(analysis)
+    open(1, routes)
+
+    const section = await screen.findByRole('region', { name: 'Почему смена не выполнила план' })
+    expect(section).toHaveTextContent('До задания не хватило 132 шт.')
+    expect(section).toHaveTextContent('К максимуму 1 800 шт')
+    expect(within(section).getByRole('img', { name: 'Остановки 200, замедления 160, брак 72 шт' })).toBeInTheDocument()
+    expect(section).toHaveTextContent('432 шт')
+    expect(section).toHaveTextContent('В состоянии RUN станок продолжал выпускать изделия')
+    expect(section).toHaveTextContent('средний цикл занял 42 с при нормативе 30 с')
+    const modes = screen.getByRole('region', { name: 'Режимы работы по длительности цикла' })
+    expect(modes).toHaveTextContent('k-means разделила 720 циклов')
+    expect(modes).toHaveTextContent('Быстрый режим30 с в среднем · 480 циклов')
+    expect(modes).toHaveTextContent('Медленный режим40 с в среднем · 240 циклов')
   })
 
   it('будущий шаг по адресу не открывается — переход на текущий', async () => {

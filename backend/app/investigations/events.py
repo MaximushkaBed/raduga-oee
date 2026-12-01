@@ -30,6 +30,7 @@ from app.db.models.sources import DataSource
 from app.investigations.assessments import assessment_dict
 from app.investigations.decision_queries import decision_dict
 from app.investigations.evidence import assessment_input, evidence_for, records_hash
+from app.investigations.local_cause import local_cause_hint
 from app.investigations.policy import review_status
 from app.investigations.proposals import proposal_dict
 from app.investigations.repairs import order_views
@@ -172,6 +173,7 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
         "source": sources_crud.get_data_source(db, e.source_id).slug,
         "product": e.shift.product,
         "evidence": evidence,
+        "local_cause_hint": local_cause_hint(evidence),
         "evidence_hash": records_hash(evidence),
         "shift_start": iso(e.shift.start),
         "shift_end": iso(e.shift.end),

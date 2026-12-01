@@ -6,6 +6,7 @@
  * показывает уже пройденные шаги и просит завершить текущий (docs/architecture/demo-s01.md).
  */
 import { api } from '../../shared/api'
+import type { CycleModes, Episode, Metrics } from '../../shared/types'
 
 /** У каждого учебного примера свои материалы и правила завершения. */
 export type TourKind = 's01' | 's10' | 'days21'
@@ -45,6 +46,11 @@ export interface TourOverview {
   coverage: number | null
   signal_gap: { filename: string; row: number; payload: Record<string, string> } | null
   pending_events: number
+  /** Более ранние версии API возвращали только итоговые показатели тура. */
+  shortfall?: Metrics['shortfall']
+  losses?: Metrics['losses']
+  slowdown_episodes?: Omit<Episode, 'evidence_ids'>[]
+  cycle_modes?: CycleModes | null
 }
 
 /** `POST …/exit`: куда вернуть сотрудника; рабочую смену сервер проверяет заново. */
@@ -96,7 +102,7 @@ type StepGuide = {
 const s01: Record<number, StepGuide> = {
   1: {
     title: 'Посмотрите итог смены',
-    text: 'Годные изделия против задания, простой и OEE учебной смены. Числа считает сервер по копии учебных данных.',
+    text: 'Сравните выпуск с заданием и посмотрите, сколько изделий потеряно на остановках, замедлениях и браке. Затем откройте записи о первой остановке.',
     next: 'К источникам',
   },
   2: {

@@ -240,6 +240,12 @@ export interface RepairOrder {
 }
 
 export interface EventDetail extends EventRow {
+  local_cause_hint?: {
+    status: 'proposed' | 'insufficient_evidence'
+    category: string | null
+    evidence_ids: string[]
+    method: 'naive_bayes_v1'
+  } | null
   shift_start: string
   shift_end: string
   evidence_hash?: string
@@ -269,6 +275,12 @@ export type AccountingSummary = {
   | { exchange_status: 'accepted'; receipt: { reference: string; accepted_at: string } }
 )
 
+/** Группы длительности завершённых циклов в RUN считает сервер по наблюдениям выбранной смены. */
+export type CycleModes = { method: 'kmeans_1d_v1'; sample_size: number } & (
+  | { status: 'available'; fast: { mean_s: number; count: number }; slow: { mean_s: number; count: number } }
+  | { status: 'unavailable'; reason: 'insufficient_cycles' | 'indistinct_modes' }
+)
+
 /** `GET /shifts/{id}/analysis` — всё для обзора смены (экран 01): контекст, показатели, циклы, состояния, события. */
 export interface Analysis {
   context: {
@@ -289,6 +301,7 @@ export interface Analysis {
   metrics: Metrics
   basis: Record<string, Record<string, number | string>> | null
   episodes: Episode[]
+  cycle_modes?: CycleModes | null
   states: StateRow[]
   breaks: { start: string; end: string }[]
   cycles: { no: number; end: string; duration_s: number; produced: number }[]

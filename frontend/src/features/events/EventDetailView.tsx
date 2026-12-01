@@ -11,6 +11,7 @@ import { StateBar, StateLegend } from '../charts'
 import { AiBlock } from './AiBlock'
 import { DecisionBlock } from './DecisionBlock'
 import { suggestedCategory } from './decision'
+import { LocalCauseHint } from './LocalCauseHint'
 import { EvidenceList } from './EvidenceList'
 import { ProposalsBlock } from './ProposalsBlock'
 import { reviewTitle, reviewTone } from './labels'
@@ -77,6 +78,7 @@ export function EventDetailView({
       </figure>
 
       <EvidenceList evidence={event.evidence} canReadRaw={event.permissions.raw_read} onOpenRaw={openRaw} />
+      <LocalCauseHint hint={event.local_cause_hint} />
       {raw && <RawRecordDialog raw={raw} onClose={closeRaw} />}
 
       <SimilarStops key={org + event.id} org={org} eventId={event.id} source={event.source} />

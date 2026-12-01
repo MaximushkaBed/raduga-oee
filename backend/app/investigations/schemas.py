@@ -309,6 +309,24 @@ class RepairOrderOut(BaseModel):
     can_close: bool
 
 
+class LocalCauseProposal(BaseModel):
+    """Локальная гипотеза со ссылками на записи из доступного интервала остановки."""
+
+    status: Literal["proposed"]
+    category: Literal["failure", "changeover", "material_wait", "other"]
+    evidence_ids: list[str] = Field(min_length=1)
+    method: Literal["naive_bayes_v1"]
+
+
+class NoLocalCause(BaseModel):
+    """Если записи не дают согласованного основания, у подсказки нет категории и ссылок."""
+
+    status: Literal["insufficient_evidence"]
+    category: None
+    evidence_ids: list[str] = Field(max_length=0)
+    method: Literal["naive_bayes_v1"]
+
+
 class EventDetail(EventRow):
     """Карточка остановки со свидетельствами, историей решений и доступными действиями."""
 
@@ -317,6 +335,7 @@ class EventDetail(EventRow):
     shift_start: datetime
     shift_end: datetime
     evidence_hash: str
+    local_cause_hint: Annotated[LocalCauseProposal | NoLocalCause, Field(discriminator="status")]
     evidence: list[Annotated[ControllerEvidence | NoteEvidence, Field(discriminator="kind")]]
     states: list[StateOut]
     proposals: list[ProposalOut]

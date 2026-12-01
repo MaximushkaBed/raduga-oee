@@ -11,6 +11,7 @@ const TZ = 'Asia/Almaty'
 const LOCAL_NOON = 'T12:00:00+05:00'
 
 const intFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
+const decimalFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 })
 const pct1 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const dateFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ })
 const timeFmt = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: TZ })
@@ -30,6 +31,9 @@ const dateTimeFmt = new Intl.DateTimeFormat('ru-RU', {
 
 /** Целое с разделителем тысяч: «1 368»; `null` → «—». */
 export const int = (n: number | null | undefined) => (n == null ? '—' : intFmt.format(n))
+
+/** Среднее время цикла в секундах с точностью до сотой. */
+export const cycleSeconds = (n: number) => `${decimalFmt.format(n)} с`
 
 /** Доля 0..1 → «91,2%». Целые проценты без дробной части: «76%». */
 export function pct(x: number | null | undefined, digits: 'auto' | 1 = 'auto') {

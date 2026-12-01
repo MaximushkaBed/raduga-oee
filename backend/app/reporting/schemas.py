@@ -6,6 +6,7 @@ from typing import Literal, Self
 from pydantic import AwareDatetime, BaseModel, Field, computed_field, field_validator, model_validator
 
 from app.investigations.schemas import RepairOrderOut
+from app.shifts.cycle_modes import CycleModes, UnavailableCycleModes
 from app.shifts.metrics import ObservedOee, UnavailableObservedOee
 
 
@@ -137,6 +138,7 @@ class ShiftAnalysisReport(BaseModel, extra="allow"):
 
     accounting: AccountingSummary
     observed_period: ObservedOee | UnavailableObservedOee | None
+    cycle_modes: CycleModes | UnavailableCycleModes
 
 
 class ImportedFile(BaseModel):

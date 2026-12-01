@@ -515,6 +515,42 @@ describe('EventsPage: решение мастера', () => {
     expect(receipt).toHaveTextContent('OEE— · нет расчёта')
   })
 
+  it('локальная модель связывает гипотезу со свидетельствами и оставляет выбор мастеру', async () => {
+    const server = decisionServer({
+      assessment: null,
+      local_cause_hint: {
+        status: 'proposed',
+        method: 'naive_bayes_v1',
+        category: 'failure',
+        evidence_ids: ['ctl-101', 'note-7'],
+      },
+    })
+    await openEvents(server.routes)
+    const hint = screen.getByRole('region', { name: 'Локальная гипотеза причины' })
+    expect(hint).toHaveTextContent('Байесовский классификатор предложил категорию «Поломка»')
+    expect(hint).toHaveTextContent('ctl-101, note-7')
+    expect(within(decisionBlock()).getByRole('radio', { name: 'Поломка' })).not.toBeChecked()
+    expect(within(decisionBlock()).getByRole('button', { name: 'Сохранить решение' })).toBeDisabled()
+  })
+
+  it('при нехватке свидетельств локальная модель не показывает категорию', async () => {
+    await openEvents(
+      pageRoutes(
+        makeEventDetail({
+          local_cause_hint: {
+            status: 'insufficient_evidence',
+            method: 'naive_bayes_v1',
+            category: null,
+            evidence_ids: [],
+          },
+        }),
+      ),
+    )
+    const hint = screen.getByRole('region', { name: 'Локальная гипотеза причины' })
+    expect(hint).toHaveTextContent('Данных для локальной гипотезы недостаточно.')
+    expect(hint).not.toHaveTextContent('предложил категорию')
+  })
+
   it('без предложения ИИ ничего не выбрано и «Сохранить решение» недоступно до выбора', async () => {
     const user = userEvent.setup()
     const server = decisionServer({ assessment: null })

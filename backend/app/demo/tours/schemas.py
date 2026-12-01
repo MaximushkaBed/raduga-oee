@@ -5,6 +5,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.reporting.schemas import EpisodeOut
+from app.shifts.cycle_modes import CycleModes, UnavailableCycleModes
+
 Id = Annotated[str, StringConstraints(min_length=1, max_length=36, pattern=r"^[^\x00]+$")]
 TourKind = Literal["s01", "s10", "days21"]
 
@@ -110,6 +113,16 @@ class SignalGap(BaseModel):
     payload: dict[str, str]
 
 
+class TourLosses(BaseModel):
+    """Потери выпуска относительно теоретического максимума смены, в изделиях."""
+
+    max_units: float
+    stops_units: float
+    slowdown_units: float
+    scrap_units: int
+    total_units: float
+
+
 class TourOverview(BaseModel):
     """Показатели учебного разбора из серверного расчёта выбранной смены."""
 
@@ -117,6 +130,10 @@ class TourOverview(BaseModel):
     machine: str
     good: int | None
     target_good: int
+    shortfall: int | None
+    losses: TourLosses | None
+    slowdown_episodes: list[EpisodeOut]
+    cycle_modes: CycleModes | UnavailableCycleModes
     stop_seconds: float | None
     oee: float | None
     incomplete_reasons: list[str]

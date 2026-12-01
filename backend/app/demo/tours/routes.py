@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import API_PREFIX, get_settings
 from app.core.errors import forbidden, not_found
+from app.core.timezone import iso
 from app.db.crud.decisions import EventDecisions
 from app.db.models.demo import DemoSession
 from app.db.session import get_db
@@ -25,7 +26,8 @@ from app.investigations.http_errors import decision_http_error
 from app.investigations.policy import DecisionError
 from app.investigations.review import ShiftReview
 from app.investigations.schemas import DecisionIn, DecisionResult, EventDetail
-from app.shifts.metrics import compute
+from app.shifts.cycle_modes import fit_cycle_modes
+from app.shifts.metrics import compute, slowdown_episodes
 from app.shifts.queries import shift_input
 
 router = APIRouter(prefix=f"{API_PREFIX}/demo/sessions", tags=["Учебные разборы"])
@@ -99,13 +101,18 @@ def overview(shift_id: str, tour: Owned, db: DB):
     shift = event.shift
     ctx = workspace.local_context(db, tour)
     ctx.require("production.read", shift.machine.external_id)
-    metrics = compute(shift_input(db, shift))
+    inputs = shift_input(db, shift)
+    metrics = compute(inputs)
     gap = None
     if tour.dataset_version == datasets.S10.version:
         ctx.require("sources.raw.read", shift.machine.external_id)
         gap = workspace.signal_gap(db, tour)
     return {
         **metrics,
+        "cycle_modes": fit_cycle_modes(inputs),
+        "slowdown_episodes": [
+            {**ep, "start": iso(ep["start"]), "end": iso(ep["end"])} for ep in slowdown_episodes(inputs)
+        ],
         "good": metrics["good"] if metrics["quality_scope"] == "whole_shift" else None,
         "observed_good": metrics["good"] if metrics["quality_scope"] == "observed_cycles_only" else None,
         "signal_gap": {"filename": gap.filename, "row": gap.row_number, "payload": gap.payload} if gap else None,

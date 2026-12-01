@@ -8,6 +8,7 @@ import { incompleteTitle } from '../../shared/incomplete'
 import { plural } from '../../shared/plural'
 import type { EventDetail } from '../../shared/types'
 import { reviewTitle, reviewTone } from '../events/labels'
+import { LossesPanel } from '../overview/LossesPanel'
 import { stepPath, type TourOverview, type TourSession } from './tour'
 
 /**
@@ -72,6 +73,43 @@ export function TourKpis({ overview }: { overview: TourOverview }) {
         </div>
       )}
     </>
+  )
+}
+
+/** Первый шаг S01 сопоставляет производственное задание с нормативной мощностью смены. */
+export function TourLosses({ overview }: { overview: TourOverview }) {
+  const { shortfall, losses, slowdown_episodes = [] } = overview
+  const first = slowdown_episodes[0]
+  if (shortfall == null && !losses && !first) return null
+  return (
+    <section aria-labelledby="tour-losses-title">
+      <h2 id="tour-losses-title">Почему смена не выполнила план</h2>
+      {/* shortfall = max(target_good − good, 0); задание смены и итог ОТК берутся из ответа учебного API. */}
+      {shortfall != null && (
+        <p>
+          До задания не хватило <strong>{int(shortfall)} шт.</strong>
+        </p>
+      )}
+      {losses && (
+        <>
+          <p>
+            Теоретический максимум показывает, сколько годных изделий можно было бы выпустить за плановое время при
+            нормативном цикле, без остановок и брака.
+          </p>
+          <LossesPanel losses={losses} />
+        </>
+      )}
+      {first && (
+        <>
+          <h3>Замедление во время работы</h3>
+          <p>
+            В состоянии RUN станок продолжал выпускать изделия. Число эпизодов замедления за смену —{' '}
+            {int(slowdown_episodes.length)}. В первом эпизоде ({range(first.start, first.end)}) средний цикл занял{' '}
+            {int(first.avg_duration_s)} с при нормативе {int(first.ideal_cycle_s)} с.
+          </p>
+        </>
+      )}
+    </section>
   )
 }
 
