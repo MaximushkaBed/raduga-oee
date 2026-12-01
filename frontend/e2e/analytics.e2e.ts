@@ -1,6 +1,41 @@
 /** Руководитель проверяет коэффициент по сменам и открывает причину исключения в отчёте S10. */
 import { expect, test } from './fixtures'
 
+test('у всех причин общие колонки полос, процентов и количества случаев', async ({ page, loginAs }) => {
+  await loginAs('sergey')
+  await page.route('**/analytics/dashboard?*', async (route) => {
+    const response = await route.fetch()
+    const board = await response.json()
+    // В чистой базе причины ещё не разобраны. Две разные подписи выявляют сдвиг колонок.
+    const causes = [
+      { title: 'Не разобрано', category: 'unknown', origin: 'unreviewed', seconds: 7080, events: 6 },
+      { title: 'Ожидание сырья', category: 'material', origin: 'ai', seconds: 5700, events: 4 },
+    ]
+    const total = causes.reduce((sum, cause) => sum + cause.seconds, 0)
+    board.pareto = { total_seconds: total, items: causes.map((cause) => ({ ...cause, share: cause.seconds / total })) }
+    await route.fulfill({ response, json: board })
+  })
+  await page.goto('/analytics?source=training-01')
+  const rows = page.locator('.dash-pareto li')
+  await expect(rows).toHaveCount(2)
+  for (const width of [1440, 768, 375]) {
+    await page.setViewportSize({ width, height: 900 })
+    const bounds = await rows.evaluateAll((items) =>
+      items.map((row) =>
+        Array.from(
+          row.querySelectorAll('.dash-cause-name, .dash-bar, .dash-cause-value b, .cause-share, .cause-count'),
+        ).map((el) => {
+          const { left, right } = el.getBoundingClientRect()
+          return [left, right]
+        }),
+      ),
+    )
+    expect(bounds[0]).toHaveLength(5)
+    expect(bounds[1]).toEqual(bounds[0])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  }
+})
+
 test('из матрицы доступны исходные смены, а для S10 видна причина пропуска', async ({ page, loginAs }) => {
   await loginAs('anna')
   await page.goto('/analytics?source=training-01')

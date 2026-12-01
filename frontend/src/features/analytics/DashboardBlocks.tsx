@@ -105,8 +105,9 @@ export function CausePareto({
               </span>
               <span className="dash-cause-value">
                 <b>{minutes(c.seconds)}</b>
-                <span className="muted small">
-                  {pct(c.share)} · {c.events} {plural(c.events, 'случай', 'случая', 'случаев')}
+                <span className="muted small cause-share">{pct(c.share)}</span>{' '}
+                <span className="muted small cause-count">
+                  · {c.events} {plural(c.events, 'случай', 'случая', 'случаев')}
                 </span>
               </span>
             </li>
