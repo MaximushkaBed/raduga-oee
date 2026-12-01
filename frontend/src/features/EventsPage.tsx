@@ -11,7 +11,6 @@ import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { date as fmtDate, minutes, pct } from '../shared/format'
-import { IconBack } from '../shared/icons'
 import type { Analysis, EventDetail, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
@@ -21,6 +20,8 @@ import { RepairQueue } from './events/RepairQueue'
 import { EventQueue } from './events/EventQueue'
 import { HowTo } from './events/HowTo'
 import { ShiftSwitcher } from './events/ShiftSwitcher'
+import { DayKpis, DaySwitcher } from './events/DayBoard'
+import type { Summary } from './summary/types'
 import { DEFAULT_FILTER } from './events/labels'
 import { queueScope, scopeParams } from './events/scope'
 
@@ -129,6 +130,13 @@ export function EventsPage() {
     () => (shiftId ? api.get<Analysis>(orgUrl(org!, `/shifts/${shiftId}/analysis`)) : Promise.resolve(null)),
     [org, shiftId],
   )
+  // очередь дня: итоги и список дней — из той же сводки, что «Обзор производства за день»
+  const dayParam = scope.kind === 'day' ? scope.date : null
+  const daySummary = useAsync(
+    () =>
+      dayParam ? api.get<Summary>(orgUrl(org!, `/overview${qs({ source, date: dayParam })}`)) : Promise.resolve(null),
+    [org, source, dayParam],
+  )
 
   const running = detail.data?.assessment?.status === 'running'
   // Когда анализ закончился, обновляем очередь и шапку: в них тоже видна предложенная категория.
@@ -145,7 +153,7 @@ export function EventsPage() {
   }, [running, reloadQueue, reloadShift])
 
   const refreshAll = async () => {
-    await Promise.all([detail.reload(true), queue.reload(true), shift.reload(true)])
+    await Promise.all([detail.reload(true), queue.reload(true), shift.reload(true), daySummary.reload(true)])
   }
 
   useLiveUpdates(
@@ -175,9 +183,7 @@ export function EventsPage() {
 
   return (
     <Shell crumbs={crumbs}>
-      <Link className="back" to={back}>
-        <IconBack /> {isDay ? 'К сводке дня' : 'К обзору смены'}
-      </Link>
+      {/* «назад» — крошка «Сводка за …» / «Смена …» сверху, как на остальных экранах */}
       {caps?.permissions['repairs.execute']?.any && (
         <Link className="back" to={`/events${qs({ source })}`}>
           К поручениям ремонтной службы
@@ -197,11 +203,19 @@ export function EventsPage() {
             {shift.data?.context.source_title ?? ''}
           </div>
         </div>
+        {/* выбор справа от заголовка, как источник и дата на «Обзоре»: из «Аналитики» приходят разбирать
+            весь период, а очередь показывает одну смену или один день */}
+        <div className="pickers">
+          {isDay ? (
+            daySummary.data && <DaySwitcher summary={daySummary.data} source={source} day={scope.date} />
+          ) : (
+            <ShiftSwitcher org={org!} source={source} shiftId={shiftId} />
+          )}
+        </div>
       </div>
-      {/* смена для разбора: из «Аналитики» приходят разбирать весь период, а очередь — одной смены */}
-      {!isDay && <ShiftSwitcher org={org!} source={source} shiftId={shiftId} />}
-      {/* показатели одной смены — тем же рядом карточек, что на обзоре смены; в очереди дня их нет:
-          они относились бы только к смене открытого события */}
+      {isDay && daySummary.data && <DayKpis summary={daySummary.data} />}
+      {/* показатели одной смены — тем же рядом карточек, что на обзоре смены; у очереди дня — свои итоги
+          дня (DayKpis): показатели смены относились бы только к смене открытого события */}
       {mt && !isDay && (
         <section className="kpis kpis-3 events-kpis">
           {/* metrics.stop_seconds — длительность STOP из state_observations в плановом окне смены (shifts);

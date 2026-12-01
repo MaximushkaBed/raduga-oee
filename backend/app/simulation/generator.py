@@ -17,8 +17,10 @@ import random
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-GENERATOR_VERSION = "gen-v2"
+GENERATOR_VERSION = "gen-v3"
+MIXED_VERSION = "gen-v2"
 LEGACY_VERSION = "gen-v1"
+STOP_PROFILES = ("mixed", "none", "changeover", "short_failures")
 # Полный план находится в памяти и у API, и у исполнителя. Это бюджет одного прогона стенда;
 # число гнёзд влияет на количество изделий за цикл, но не добавляет строк в план.
 MAX_RUN_CYCLES = 300_000
@@ -100,15 +102,39 @@ def _place(
     return None
 
 
+def version_for(spec: dict) -> str:
+    """Старые условия и явный смешанный профиль сохраняют последовательность событий gen-v2."""
+    return MIXED_VERSION if spec["effects"].get("stop_profile", "mixed") == "mixed" else GENERATOR_VERSION
+
+
+def _background_stops(rng: random.Random, profile: str) -> list[tuple[str, int, int]]:
+    """Причины и диапазоны длительности в минутах. Ожидание сырья включается отдельно."""
+    if profile == "none":
+        return []
+    if profile == "changeover":
+        return [("changeover", 30, 60)]
+    if profile == "short_failures":
+        return [("failure", 3, 8)] * rng.randint(2, 4)
+    if profile != "mixed":
+        raise ValueError("Неизвестный профиль фоновых остановок.")
+    # Сначала выбираем все причины, а длительности — уже при размещении. Так были построены старые прогоны.
+    return [
+        (rng.choices(["failure", "changeover", "other"], weights=[35, 35, 30])[0], 10, 30)
+        for _ in range(rng.choice([1, 1, 2]))
+    ]
+
+
 def day_rows(
-    spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str, *, version: str = GENERATOR_VERSION
+    spec: dict, seed: int, plan: DayPlan, machine_id: str, product: str, *, version: str | None = None
 ) -> dict[str, list[dict]]:
     """Строки CSV одного дня сценария; один и тот же (seed, plan.index) всегда даёт одни и те же строки.
 
-    Состав дня: смена, перерыв, 1–2 остановки (плюс задержка сырья), возможный пропуск связи — тогда
+    Состав дня: смена, перерыв, фоновые остановки выбранного профиля, возможные задержка сырья и пропуск связи — тогда
     сводка ОТК только по наблюдаемой части, — постепенный рост цикла к концу сценария и 0–2 эпизода
     замедления. Выпуск в сводке равен сумме циклов; брак — доля reject_rate с шумом.
     """
+    if version is None:
+        version = version_for(spec)
     rng = random.Random(f"{seed}:{version}:{plan.index}")
     sch, base, eff = spec["schedule"], spec["baseline"], spec["effects"]
     dur_min = sch["duration_minutes"]
@@ -152,13 +178,12 @@ def day_rows(
                 "end": _iso(plan.start + timedelta(minutes=brk[1])),
             }
         )
-    causes = []
-    for _ in range(rng.choice([1, 1, 2])):  # чаще одна остановка, иногда две
-        causes.append(rng.choices(["failure", "changeover", "other"], weights=[35, 35, 30])[0])
+    profile = eff.get("stop_profile", "mixed") if version == GENERATOR_VERSION else "mixed"
+    stops = _background_stops(rng, profile)
     if eff["raw_material_delays"] and rng.random() < RAW_DELAY_PROBABILITY:
-        causes.append("material_wait")
-    for cause in causes:
-        length = float(rng.randint(15, 40) if cause == "material_wait" else rng.randint(10, 30))
+        stops.append(("material_wait", 15, 40))
+    for cause, min_minutes, max_minutes in stops:
+        length = float(rng.randint(min_minutes, max_minutes))
         place = _place(rng, busy, length, EDGE_MARGIN_MINUTES, dur_min - EDGE_MARGIN_MINUTES, version)
         if place:
             busy.append(place)

@@ -8,7 +8,14 @@ import { Link } from 'react-router-dom'
 import { api, errorText, orgUrl } from '../../shared/api'
 import { IconSpark } from '../../shared/icons'
 import type { Draft } from '../../shared/types'
-import { buildDraftCreate, canFormScenario, daysLabel, DURATION_OPTIONS, type ScenarioFormValues } from './draft'
+import {
+  buildDraftCreate,
+  canFormScenario,
+  daysLabel,
+  DURATION_OPTIONS,
+  SCENARIO_EXAMPLES,
+  type ScenarioFormValues,
+} from './draft'
 import type { Baseline } from './types'
 
 /**
@@ -58,6 +65,24 @@ export function ScenarioForm({
     <section className="panel">
       <h2>Основные параметры</h2>
       <label className="field">
+        Пример сценария
+        <select
+          value={
+            SCENARIO_EXAMPLES.find((example) => example.name === name && example.description === description)?.name ??
+            ''
+          }
+          onChange={(e) => {
+            const example = SCENARIO_EXAMPLES.find((item) => item.name === e.target.value)
+            onValues(example ?? { name: '', description: '' })
+          }}
+        >
+          <option value="">Своё описание</option>
+          {SCENARIO_EXAMPLES.map((example) => (
+            <option key={example.name}>{example.name}</option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
         Название
         <input value={name} onChange={(e) => onValues({ name: e.target.value })} maxLength={120} />
       </label>
@@ -104,8 +129,11 @@ export function ScenarioForm({
           </div>
         )}
       </div>
-      <h2 className="mt">Что моделируем?</h2>
+      <h2 className="mt" id="scenario-description-heading">
+        Что моделируем?
+      </h2>
       <textarea
+        aria-labelledby="scenario-description-heading"
         className="big-text"
         rows={3}
         value={description}

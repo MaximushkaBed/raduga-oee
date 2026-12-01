@@ -59,9 +59,9 @@ describe('EventsIndex / EventsPage: очередь дня', () => {
     renderApp('/events/S01-D0?source=training-01&date=2026-11-01&status=pending', { caps, routes })
     expect(await screen.findByRole('heading', { name: /Разбор остановок за 1 ноября 2026/ })).toBeInTheDocument()
     const queue = screen.getByRole('region', { name: 'Очередь остановок' })
-    const second = await within(queue).findByRole('link', { name: /TPA-02 · S02 ·/ })
+    const second = await within(queue).findByRole('link', { name: /TPA-02 · S02/ })
     expect(second).toHaveAttribute('href', '/events/S02-D0?source=training-01&date=2026-11-01&status=pending')
-    expect(screen.getByRole('link', { name: /К сводке дня/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Сводка за 1 ноября/ })).toHaveAttribute(
       'href',
       '/overview?source=training-01&date=2026-11-01',
     )

@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom'
 import { api, orgUrl, qs } from '../../shared/api'
 import { date, fulfillmentPercent, int } from '../../shared/format'
 import { useAsync } from '../../shared/useAsync'
+import { useChartWidth } from '../charts/useChartWidth'
 import { PageState } from '../common'
 
 interface OutlookShift {
@@ -40,7 +41,6 @@ interface MachineOutlookData {
   reason: string | null
 }
 
-const W = 520
 const H = 170
 const PAD = { l: 52, r: 16, t: 12, b: 28 }
 
@@ -52,6 +52,7 @@ function trendText(slope: number): string {
 
 /** Мини-график: годные по сменам (полые — неполные смены), пунктир — задание, справа — прогноз с диапазоном. */
 function OutlookChart({ m }: { m: MachineOutlookData }) {
+  const [svgRef, width] = useChartWidth(520)
   const pts = m.history
   const f = m.forecast
   const values = [
@@ -62,7 +63,8 @@ function OutlookChart({ m }: { m: MachineOutlookData }) {
   const top = Math.max(...values, 1) * 1.08
   const bottom = Math.min(...values.filter((v) => v > 0)) * 0.9
   const n = pts.length + 1 // последняя позиция — следующая смена
-  const x = (i: number) => PAD.l + (n < 2 ? 0.5 : i / (n - 1)) * (W - PAD.l - PAD.r)
+  const plotWidth = width - PAD.l - PAD.r
+  const x = (i: number) => PAD.l + (n < 2 ? 0.5 : i / (n - 1)) * plotWidth
   const y = (v: number) => PAD.t + (1 - (v - bottom) / (top - bottom || 1)) * (H - PAD.t - PAD.b)
   const fx = x(pts.length)
   let d = ''
@@ -79,14 +81,15 @@ function OutlookChart({ m }: { m: MachineOutlookData }) {
   const target = m.next?.target_good ?? pts[pts.length - 1]?.target_good
   return (
     <svg
+      ref={svgRef}
       className="outlook-chart"
-      viewBox={`0 0 ${W} ${H}`}
+      viewBox={`0 0 ${width} ${H}`}
       role="img"
       aria-label={`Годные ${m.machine} по сменам и прогноз`}
     >
       {target !== undefined && (
         <>
-          <line className="outlook-target" x1={PAD.l} x2={W - PAD.r} y1={y(target)} y2={y(target)} />
+          <line className="outlook-target" x1={PAD.l} x2={width - PAD.r} y1={y(target)} y2={y(target)} />
           <text className="outlook-tick" x={PAD.l - 6} y={y(target) + 4} textAnchor="end">
             {int(target)}
           </text>

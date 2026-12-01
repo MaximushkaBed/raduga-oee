@@ -36,16 +36,17 @@ interface NavItem {
 }
 
 const MAIN: NavItem[] = [
+  { to: '/overview', label: 'Обзор', icon: <IconOverview />, needs: 'production.read' },
+  { to: '/shifts', label: 'Смены', icon: <IconCalendar />, needs: 'production.read' },
   {
     to: '/machines',
-    // история станка (все смены, причины, ремонты) нужна не только оператору: мастеру и руководителю тоже
+    // история станка (все смены, причины, ремонты) нужна не только оператору: мастеру и руководителю тоже;
+    // после «Смен»: от смены к станку — следующий шаг детализации
     label: 'Станки',
     icon: <IconLayers />,
     needs: 'production.read',
     own: { roles: MACHINE_OWNERS, label: 'Мои станки' },
   },
-  { to: '/overview', label: 'Обзор', icon: <IconOverview />, needs: 'production.read' },
-  { to: '/shifts', label: 'Смены', icon: <IconCalendar />, needs: 'production.read' },
   { to: '/events', label: 'События', icon: <IconBell />, needs: 'production.read' },
   { to: '/analytics', label: 'Аналитика', icon: <IconGrid />, needs: 'production.read' },
   { to: '/forecasts', label: 'Прогноз', icon: <IconTrend />, needs: 'scenarios.read' },

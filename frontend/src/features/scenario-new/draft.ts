@@ -22,6 +22,23 @@ export interface ScenarioFormValues {
 export const DEFAULT_NAME = 'Постепенное замедление'
 export const DEFAULT_DESCRIPTION =
   'Постепенное увеличение времени цикла. Периодические задержки сырья и пропуски связи.'
+/** Примеры можно уточнить перед отправкой модели. Норматив, станок и даты выбираются отдельно. */
+export const SCENARIO_EXAMPLES = [
+  { name: DEFAULT_NAME, description: DEFAULT_DESCRIPTION },
+  {
+    name: 'Стабильный выпуск',
+    description: 'Станок работает в обычном темпе без фоновых остановок. Сырьё подают вовремя, связь устойчивая.',
+  },
+  {
+    name: 'Длительная переналадка',
+    description: 'В каждую смену один раз меняют пресс-форму. Переналадка занимает от 30 до 60 минут. Сырьё есть.',
+  },
+  {
+    name: 'Короткие отказы оборудования',
+    description:
+      'В течение смены станок останавливается от двух до четырёх раз из-за кратковременных отказов. Каждый длится от 3 до 8 минут. Переналадок и задержек сырья нет.',
+  },
+]
 export const DEFAULT_DAYS = 21
 /** Станок по умолчанию, если у пользователя нет ни одного станка с `scenarios.create`. */
 export const FALLBACK_MACHINE = 'TPA-01'
@@ -123,6 +140,7 @@ export function rejectRateHint(rate: number): string {
 
 /** Подписи полей для ошибок проверки условий (сервер возвращает путь поля в спецификации). */
 const FIELD_TITLES: Record<string, string> = {
+  'effects.stop_profile': 'Фоновые остановки',
   'effects.cycle_multiplier_end': 'Рост цикла',
   'effects.reject_rate': 'Доля брака',
   'baseline.target_good': 'Задание',

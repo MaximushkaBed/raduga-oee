@@ -10,6 +10,7 @@ import { Shell } from '../../app/Shell'
 import { api, orgUrl, qs } from '../../shared/api'
 import { dateTime, int } from '../../shared/format'
 import { IconArrow, IconSpark } from '../../shared/icons'
+import { STOP_PROFILE_LABELS } from '../../shared/stopProfiles'
 import type { ForecastView, RunInfo } from '../../shared/types'
 import { useAsync } from '../../shared/useAsync'
 import { ForecastChart, ForecastLegend, scheduleDays } from '../charts'
@@ -239,6 +240,7 @@ export function ScenarioRunView({ run, org, setRun }: { run: RunInfo; org: strin
           </dl>
           <h3>Условия</h3>
           <div className="chips-ro">
+            <span>{STOP_PROFILE_LABELS[spec.effects.stop_profile ?? 'mixed']}</span>
             {spec.effects.cycle_multiplier_end > 1 && (
               <span>Замедление цикла до ×{spec.effects.cycle_multiplier_end}</span>
             )}

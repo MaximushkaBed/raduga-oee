@@ -77,6 +77,7 @@ def test_llm_effects_and_invalid_conditions_block_launch(as_user, fake_model):
     d = _draft(c)
     fake_model(
         {
+            "stop_profile": "changeover",
             "cycle_multiplier_end": 1.2,
             "reject_rate": 0.05,
             "raw_material_delays": True,
@@ -86,8 +87,10 @@ def test_llm_effects_and_invalid_conditions_block_launch(as_user, fake_model):
     )
     g = c.post(f"{ORG}/scenario-drafts/{d['id']}/generate").json()
     assert g["effects_origin"] == "ai" and g["spec"]["effects"]["cycle_multiplier_end"] == 1.2 and g["ai_explanation"]
+    assert g["spec"]["effects"]["stop_profile"] == "changeover"
     fake_model(
         {
+            "stop_profile": "mixed",
             "cycle_multiplier_end": 7,
             "reject_rate": 0.05,
             "raw_material_delays": False,
@@ -102,6 +105,42 @@ def test_llm_effects_and_invalid_conditions_block_launch(as_user, fake_model):
     assert (
         c.get(f"{ORG}/scenario-drafts/{d['id']}").json()["spec"]["effects"]["cycle_multiplier_end"] == 7
     )  # черновик сохранён
+
+
+def test_suggest_changes_conditions_only_when_model_offers_an_alternative(as_user, fake_model):
+    c = as_user("sergey")
+    draft = _draft(c)
+    url = f"{ORG}/scenario-drafts/{draft['id']}/generate"
+    seen = []
+
+    def reply(payload):
+        seen.append(payload["intent"])
+        return {
+            **payload["current_effects"],
+            "stop_profile": "short_failures",
+            "explanation": "Несколько коротких отказов.",
+        }
+
+    fake_model(reply)
+    alternative = c.post(url, params={"intent": "suggest"}).json()
+    assert alternative["spec"]["effects"]["stop_profile"] == "short_failures"
+    assert alternative["validation"]["ok"] and alternative["ai_error"] is None
+    duplicate = c.post(url, params={"intent": "suggest"}).json()
+    assert duplicate["spec"] == alternative["spec"] and duplicate["ai_error"]
+    assert duplicate["versions"] == [] and seen == ["suggest", "suggest"]
+    ordinary = c.post(url).json()
+    assert ordinary["ai_error"] is None and seen[-1] == "interpret"
+
+
+def test_invalid_ai_profile_keeps_manual_conditions(as_user, fake_model):
+    c = as_user("sergey")
+    draft = _patch(c, _draft(c), effects={"stop_profile": "none"})
+    fake_model({**draft["spec"]["effects"], "stop_profile": "invented", "explanation": "Ответ."})
+    response = c.post(f"{ORG}/scenario-drafts/{draft['id']}/generate")
+    response.raise_for_status()
+    saved = response.json()
+    assert saved["ai_error"] and saved["effects_origin"] == "manual"
+    assert saved["spec"] == draft["spec"] and saved["revision"] == draft["revision"] + 1
 
 
 @pytest.mark.parametrize("provider_fails", [False, True])
@@ -422,6 +461,7 @@ def test_view_keeps_cutoff_if_worker_commits_while_api_reads(as_user, monkeypatc
         {"schedule": {"break_minutes": 30.5}},
         {"baseline": {"active_cavities": True}},
         {"effects": {"cycle_multiplier_end": "1.2"}},
+        {"effects": {"stop_profile": ["поломка"]}},
     ],
 )
 def test_draft_keeps_invalid_json_types_and_blocks_publication(as_user, changes):

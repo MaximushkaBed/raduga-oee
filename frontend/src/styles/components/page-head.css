@@ -19,6 +19,14 @@
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+/* Даже невыбранный источник с длинным названием влияет на естественную ширину select. */
+.pickers .select,
+.pickers select {
+  max-width: 100%;
+  min-width: 0;
 }
 .select select {
   appearance: none;

@@ -37,10 +37,12 @@ from app.db.models.simulation import ScenarioVersion, SimulationRun
 from app.db.types import utcnow
 from app.forecasts import forecasting
 from app.forecasts.baseline import ShiftPlan
+from app.simulation import generator
 from app.sources import parser, streaming
 
 ENGINE_VERSION = "replay-v2"
 LEGACY_ENGINE_VERSION = "replay-v1"
+PROFILE_ENGINE_VERSION = "replay-v3"
 SPEEDS = (1, 60, 600, 5000)  # допустимые ускорения виртуального времени относительно реального
 MAX_WALL_STEP = 1.0  # после простоя исполнителя часы не прыгают больше чем на секунду реального времени
 # Сколько команда пользователя ждёт идущий шаг часов, прежде чем ответить 409 (значение SET LOCAL lock_timeout).
@@ -141,15 +143,15 @@ def scenario_product(db: Session, run: SimulationRun, machine_ext: str) -> str:
 
 def generator_version(engine_version: str) -> str:
     """Сохранённая версия движка задаёт и последовательность случайных событий после рестарта."""
-    from app.simulation import generator
-
-    return generator.LEGACY_VERSION if engine_version == LEGACY_ENGINE_VERSION else generator.GENERATOR_VERSION
+    return {
+        LEGACY_ENGINE_VERSION: generator.LEGACY_VERSION,
+        ENGINE_VERSION: generator.MIXED_VERSION,
+        PROFILE_ENGINE_VERSION: generator.GENERATOR_VERSION,
+    }[engine_version]
 
 
 def scenario_events(db: Session, run: SimulationRun) -> list[TimedEvent]:
     """Все события сценарного прогона: дни по расписанию, строки — от генератора, публикация — общая."""
-    from app.simulation import generator
-
     version = simulation_crud.get_scenario_version(db, run.scenario_version_id)
     spec = version.spec
     schedule = spec["schedule"]
@@ -282,7 +284,9 @@ def create_scenario_run(
         seed=seed,
         start_date=start_date,
         kind="scenario",
-        engine_version=ENGINE_VERSION,
+        engine_version=PROFILE_ENGINE_VERSION
+        if generator.version_for(version.spec) == generator.GENERATOR_VERSION
+        else ENGINE_VERSION,
         speed=speed,
         virtual_start=utcnow(),
         virtual_end=utcnow(),
@@ -303,8 +307,6 @@ def create_scenario_run(
 
 def next_shift_plan(db: Session, run: SimulationRun, at: datetime) -> ShiftPlan | None:
     """Из расписания версии берём только окно и задание. Фактический выпуск остаётся неизвестным."""
-    from app.simulation import generator
-
     version = simulation_crud.get_scenario_version(db, run.scenario_version_id)
     for planned in generator.schedule(version.spec, run.start_date):
         if planned.start >= at:

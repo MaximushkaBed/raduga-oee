@@ -13,6 +13,7 @@
 @import './components/page-head.css';
 @import './components/buttons.css';
 @import './components/panel.css';
+@import './components/modal.css';
 @import './components/alerts.css';
 @import './components/kpis.css';
 @import './layout/columns.css';

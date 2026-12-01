@@ -2,16 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { parseSelection, toggleSelection, withSelection } from './selection'
 
 describe('выбор смен для сравнения', () => {
-  it('parseSelection: не больше двух, без пустых и повторов', () => {
-    expect(parseSelection(new URLSearchParams('cmp=a,b,c'))).toEqual(['a', 'b'])
+  it('parseSelection: не больше четырёх, без пустых и повторов, в порядке отметки', () => {
+    expect(parseSelection(new URLSearchParams('cmp=a,b,c,d,e'))).toEqual(['a', 'b', 'c', 'd'])
+    expect(parseSelection(new URLSearchParams('cmp=c,a'))).toEqual(['c', 'a'])
     expect(parseSelection(new URLSearchParams('cmp=a,,a'))).toEqual(['a'])
     expect(parseSelection(new URLSearchParams(''))).toEqual([])
   })
 
-  it('toggleSelection: отметить, снять; третью — нельзя (старая не заменяется молча)', () => {
+  it('toggleSelection: отметить, снять; пятую — нельзя (старая не заменяется молча)', () => {
     expect(toggleSelection([], 'a')).toEqual(['a'])
     expect(toggleSelection(['a'], 'b')).toEqual(['a', 'b'])
-    expect(toggleSelection(['a', 'b'], 'c')).toEqual(['a', 'b'])
+    expect(toggleSelection(['a', 'b'], 'c')).toEqual(['a', 'b', 'c'])
+    expect(toggleSelection(['a', 'b', 'c', 'd'], 'e')).toEqual(['a', 'b', 'c', 'd'])
     expect(toggleSelection(['a', 'b'], 'a')).toEqual(['b'])
   })
 

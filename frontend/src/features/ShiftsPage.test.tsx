@@ -6,7 +6,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { makeAnalysis } from '../test/fixtures'
+import { makeAnalysis, makeMetrics } from '../test/fixtures'
 import { incompleteShift, makeShift } from '../test/data/shifts'
 import { renderApp } from '../test/render-app'
 import { errorReply, makeCaps, renderWithApp, reply, type MockReply } from '../test/test-utils'
@@ -231,7 +231,7 @@ describe('ShiftPicker: выбор станка и даты', () => {
   })
 })
 
-describe('ShiftsPage: сравнение двух смен (экран 02)', () => {
+describe('ShiftsPage: сравнение смен (экран 02)', () => {
   const ORG = '/api/v1/organizations/demo'
   const s01 = makeShift()
   const s02 = makeShift({ id: 'shift-s02', external_id: 'S02', date: '2026-11-02' })
@@ -240,6 +240,12 @@ describe('ShiftsPage: сравнение двух смен (экран 02)', () 
     [`GET ${ORG}/shifts/shift-s01/analysis`]: reply(makeAnalysis()),
     [`GET ${ORG}/shifts/shift-s02/analysis`]: reply(
       makeAnalysis({ context: { ...makeAnalysis().context, shift_id: 'shift-s02', shift: 'S02' } }),
+    ),
+    [`GET ${ORG}/shifts/shift-s03/analysis`]: reply(
+      makeAnalysis({
+        context: { ...makeAnalysis().context, shift_id: 'shift-s03', shift: 'S03' },
+        metrics: makeMetrics({ oee: 0.8 }),
+      }),
     ),
   }
   const render = (route = '/shifts?source=training-01') => {
@@ -250,7 +256,7 @@ describe('ShiftsPage: сравнение двух смен (экран 02)', () 
   const box = (shift: string) => screen.getByRole('checkbox', { name: new RegExp(`^Сравнить ${shift} `) })
   const location = () => screen.getByTestId('location')
 
-  it('«Сравнить» доступно ровно при двух выбранных; третью отметить нельзя; флажок не открывает смену', async () => {
+  it('«Сравнить» доступно от двух выбранных; флажок не открывает смену', async () => {
     const { user } = render()
     await screen.findByRole('row', { name: /S01/ })
     const compare = screen.getByRole('button', { name: 'Сравнить' })
@@ -260,12 +266,24 @@ describe('ShiftsPage: сравнение двух смен (экран 02)', () 
     expect(compare).toBeDisabled()
     await user.click(box('S02'))
     expect(compare).toBeEnabled()
-    expect(screen.getByText('Для сравнения выбрано 2 из 2')).toBeInTheDocument()
-    expect(box('S03')).toBeDisabled()
-    // снятие отметки возвращает возможность выбрать другую
-    await user.click(box('S01'))
+    expect(screen.getByText('Для сравнения выбрано 2 · от 2 до 4')).toBeInTheDocument()
+    // третья и четвёртая смены ещё доступны
     expect(box('S03')).toBeEnabled()
-    expect(location()).toHaveTextContent('cmp=shift-s02')
+    await user.click(box('S03'))
+    expect(screen.getByText('Для сравнения выбрано 3 · от 2 до 4')).toBeInTheDocument()
+    await user.click(box('S01'))
+    expect(location()).toHaveTextContent('cmp=shift-s02%2Cshift-s03')
+  })
+
+  it('пятую смену отметить нельзя, пока не снята одна из четырёх', async () => {
+    const extra = [4, 5].map((n) => makeShift({ id: `shift-s0${n}`, external_id: `S0${n}`, date: `2026-11-0${n}` }))
+    renderApp('/shifts?source=training-01&cmp=shift-s01,shift-s02,shift-s03,shift-s04', {
+      routes: { [`GET ${SHIFTS}`]: reply({ data: [s01, s02, s03, ...extra] }), ...analyses },
+    })
+    await screen.findByRole('row', { name: /S05/ })
+    expect(screen.getByText('Для сравнения выбрано 4 · от 2 до 4')).toBeInTheDocument()
+    expect(box('S05')).toBeDisabled()
+    expect(box('S04')).toBeEnabled()
   })
 
   it('два быстрых клика до перерисовки: первая отметка не теряется', async () => {
@@ -279,10 +297,10 @@ describe('ShiftsPage: сравнение двух смен (экран 02)', () 
     expect(location()).toHaveTextContent('cmp=shift-s01%2Cshift-s02')
   })
 
-  it('«Сравнить» открывает панель показателей обеих смен; заголовок столбца ведёт на смену', async () => {
+  it('«Сравнить» открывает окно с показателями обеих смен; заголовок столбца ведёт на смену', async () => {
     const { user, fetch } = render('/shifts?source=training-01&cmp=shift-s01,shift-s02')
     await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
-    const panel = await screen.findByRole('region', { name: 'Сравнение смен' })
+    const panel = await screen.findByRole('dialog', { name: 'Сравнение смен' })
     expect(await within(panel).findByText('OEE')).toBeInTheDocument()
     expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`)).toHaveLength(1)
     expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s02/analysis`)).toHaveLength(1)
@@ -290,15 +308,47 @@ describe('ShiftsPage: сравнение двух смен (экран 02)', () 
     expect(location()).toHaveTextContent('/shifts/shift-s02?source=training-01')
   })
 
-  it('смена выбора закрывает панель: старый результат не подписывается новыми названиями', async () => {
+  it('смена выбора закрывает окно: старый результат не подписывается новыми названиями', async () => {
     const { user } = render('/shifts?source=training-01&cmp=shift-s01,shift-s02')
     await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
-    await screen.findByRole('region', { name: 'Сравнение смен' })
+    await screen.findByRole('dialog', { name: 'Сравнение смен' })
     await user.click(box('S02'))
-    expect(screen.queryByRole('region', { name: 'Сравнение смен' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Сравнение смен' })).toBeNull()
   })
 
-  it('ошибка загрузки одной из смен — текст ошибки в панели, «Скрыть» закрывает', async () => {
+  it('три смены: три запроса разбора, три столбца; у второй и третьей — изменение к первой', async () => {
+    const { user, fetch } = render('/shifts?source=training-01&cmp=shift-s01,shift-s02,shift-s03')
+    await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Сравнение смен' })
+    const oee = (await within(dialog).findByRole('cell', { name: 'OEE' })).closest('tr')!
+    for (const id of ['shift-s01', 'shift-s02', 'shift-s03']) {
+      expect(fetch.callsTo('GET', `${ORG}/shifts/${id}/analysis`)).toHaveLength(1)
+    }
+    const cells = within(oee).getAllByRole('cell')
+    expect(cells).toHaveLength(4)
+    // S02 с тем же OEE — «=» без цвета; S03 с 80,0% — рост на 4,0 п.п., зелёным
+    expect(cells[2]).toHaveTextContent('76,0% (=без изменений)')
+    expect(cells[3]).toHaveTextContent('80,0% (▲больше на 4,0 п.п.)')
+    expect(cells[3].querySelector('.delta')).toHaveClass('good')
+    expect(within(dialog).getByText(/В скобках — изменение к первой смене/)).toBeInTheDocument()
+  })
+
+  it('«Закрыть» убирает окно, но выбор пары остаётся — «Сравнить» открывает его снова', async () => {
+    const { user } = render('/shifts?source=training-01&cmp=shift-s01,shift-s02')
+    await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Сравнение смен' })
+    expect(dialog.tagName).toBe('DIALOG')
+    expect(await within(dialog).findByText('OEE')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('dialog', { name: 'Сравнение смен' })).toBeNull()
+    expect(location()).toHaveTextContent('cmp=shift-s01,shift-s02')
+    expect(box('S01')).toBeChecked()
+    expect(box('S02')).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Сравнить' }))
+    expect(await screen.findByRole('dialog', { name: 'Сравнение смен' })).toBeInTheDocument()
+  })
+
+  it('ошибка загрузки одной из смен — текст ошибки в окне, «Закрыть» закрывает', async () => {
     const user = userEvent.setup()
     renderApp('/shifts?source=training-01&cmp=shift-s01,shift-s02', {
       routes: {
@@ -308,9 +358,9 @@ describe('ShiftsPage: сравнение двух смен (экран 02)', () 
       },
     })
     await user.click(await screen.findByRole('button', { name: 'Сравнить' }))
-    const panel = await screen.findByRole('region', { name: 'Сравнение смен' })
+    const panel = await screen.findByRole('dialog', { name: 'Сравнение смен' })
     expect(await within(panel).findByRole('alert')).toHaveTextContent('Объект не найден или недоступен')
-    await user.click(within(panel).getByRole('button', { name: 'Скрыть' }))
-    expect(screen.queryByRole('region', { name: 'Сравнение смен' })).toBeNull()
+    await user.click(within(panel).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('dialog', { name: 'Сравнение смен' })).toBeNull()
   })
 })

@@ -85,7 +85,24 @@ describe('ScenarioNewPage: форма «Основные параметры»', 
     expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue('Без замедлений')
     expect(screen.getByRole('combobox', { name: 'Оборудование' })).toHaveValue('TPA-02')
     expect(screen.getByDisplayValue('Как смена S01')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Пример сценария' })).toHaveDisplayValue('Своё описание')
     expect(fetch.callsTo('GET', `${ORG}/machines/TPA-01/baseline`)).toHaveLength(0)
+  })
+
+  it('пример подставляет редактируемое описание и сохраняет выбранные станок и длительность', async () => {
+    const { user } = setup('/scenarios/new?machine=TPA-02')
+    await screen.findByText('Цикл 24 с · 4 гнезда · задание 2000 шт')
+    const examples = screen.getByRole('combobox', { name: 'Пример сценария' })
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Длительность' }), '7')
+    await user.selectOptions(examples, 'Длительная переналадка')
+    const description = screen.getByRole('textbox', { name: 'Что моделируем?' })
+    expect(screen.getByDisplayValue(/меняют пресс-форму/)).toBe(description)
+    expect(screen.getByRole('textbox', { name: 'Название' })).toHaveValue('Длительная переналадка')
+    await user.type(description, ' Доля брака 2%.')
+    expect(examples).toHaveDisplayValue('Своё описание')
+    expect(screen.getByDisplayValue(/Доля брака 2%\./)).toBe(description)
+    expect(screen.getByRole('combobox', { name: 'Оборудование' })).toHaveValue('TPA-02')
+    expect(screen.getByRole('combobox', { name: 'Длительность' })).toHaveValue('7')
   })
 
   it('у станка нет смен — норматива нет, формировать нельзя', async () => {
@@ -153,7 +170,7 @@ describe('ScenarioNewPage: форма «Основные параметры»', 
     // поэтому он может обновиться на рендер позже черновика)
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/scenarios/new?draft=dr-9'))
     expect(screen.getByText('Составлено с ИИ')).toBeInTheDocument()
-    expect(screen.getByText(/ИИ понял описание так: цикл растёт к концу периода/)).toBeInTheDocument()
+    expect(screen.getByText(/цикл растёт к концу периода/)).toBeInTheDocument()
   })
 
   it('пока идёт формирование — кнопка заблокирована, повторное нажатие не создаёт второй черновик', async () => {
@@ -205,6 +222,7 @@ describe('ScenarioNewPage: черновик', () => {
     expect(screen.getByRole('spinbutton', { name: /Задание на смену/ })).toHaveValue(1500)
     expect(screen.getByRole('checkbox', { name: /Задержки сырья/ })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: /Пропуски связи/ })).toBeChecked()
+    expect(screen.getByRole('combobox', { name: 'Фоновые остановки' })).toHaveValue('mixed')
     expect(screen.getByText('✓ Условия проверены')).toBeInTheDocument()
     expect(launchButton()).toBeEnabled()
     // без правок нечего проверять — кнопки «Проверить условия» нет
@@ -223,13 +241,11 @@ describe('ScenarioNewPage: черновик', () => {
       makeDraft({ effects_origin: 'manual', ai_error: 'Модель не ответила.', ai_explanation: 'старое объяснение' }),
     )
     expect(
-      screen.getByText(
-        'ИИ не сформировал условия: Модель не ответила. Задайте их ниже — это ручные условия, а не ответ модели.',
-      ),
+      screen.getByText('ИИ не сформировал условия. Модель не ответила. Текущие условия можно изменить вручную.'),
     ).toBeInTheDocument()
     expect(screen.queryByText('Составлено с ИИ')).not.toBeInTheDocument()
     // объяснение ИИ к ручным условиям не относится
-    expect(screen.queryByText(/ИИ понял описание так/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Пояснение ИИ')).not.toBeInTheDocument()
   })
 
   it('условия не прошли проверку — ошибки с подписями полей, запуск заблокирован; предупреждения видны', async () => {
@@ -263,7 +279,13 @@ describe('ScenarioNewPage: черновик', () => {
 
   it('«Проверить условия»: PATCH со всеми правками и ревизией, ответ сервера заменяет проверку', async () => {
     const d = makeDraft({ revision: 3 })
-    const effects = { cycle_multiplier_end: 1.5, reject_rate: 0.6, raw_material_delays: false, signal_gaps: false }
+    const effects = {
+      cycle_multiplier_end: 1.5,
+      reject_rate: 0.6,
+      raw_material_delays: false,
+      signal_gaps: false,
+      stop_profile: 'short_failures' as const,
+    }
     const checked = withEffects(d, effects, {
       revision: 4,
       description: 'Брак растёт',
@@ -274,6 +296,7 @@ describe('ScenarioNewPage: черновик', () => {
     await setNumber(user, screen.getByRole('spinbutton', { name: /Рост цикла/ }), '1.5')
     expect(screen.getByText('цикл 30 → 45.0 с')).toBeInTheDocument()
     await setNumber(user, rejectInput(), '0.6')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Фоновые остановки' }), 'short_failures')
     await user.click(screen.getByRole('checkbox', { name: /Задержки сырья/ }))
     await user.click(screen.getByRole('checkbox', { name: /Пропуски связи/ }))
     await setNumber(user, screen.getByRole('spinbutton', { name: /Задание на смену/ }), '1400')
@@ -359,6 +382,58 @@ describe('ScenarioNewPage: черновик', () => {
     expect(await screen.findByText('Модель недоступна.')).toBeInTheDocument()
     expect(fetch.callsTo('PATCH', `${ORG}/scenario-drafts/dr-1`)).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Сформировать заново по описанию' })).toBeEnabled()
+  })
+
+  it('«Предложить другой вариант» сохраняет правки и показывает предложенные условия до запуска', async () => {
+    const d = makeDraft()
+    const path = `${ORG}/scenario-drafts/${d.id}`
+    const saved = withEffects(d, { reject_rate: 0.08 }, { revision: 4 })
+    const proposed = withEffects(
+      saved,
+      { stop_profile: 'short_failures' },
+      {
+        ai_explanation: 'Добавлены краткие отказы.',
+        revision: 5,
+      },
+    )
+    const pending = gate(reply(proposed))
+    const { user, fetch } = await openDraft(d, {
+      [`PATCH ${path}`]: reply(saved),
+      [`POST ${path}/generate?intent=suggest`]: pending.handler,
+    })
+    await setNumber(user, rejectInput(), '0.08')
+    await user.click(screen.getByRole('button', { name: 'Предложить другой вариант' }))
+    expect(screen.getByRole('button', { name: 'ИИ подбирает вариант…' })).toBeDisabled()
+    expect(rejectInput()).toBeDisabled()
+    expect(launchButton()).toBeDisabled()
+    await waitFor(() =>
+      expect(fetch.calls.filter((call) => call.method !== 'GET').map((call) => call.url)).toEqual([
+        path,
+        `${path}/generate?intent=suggest`,
+      ]),
+    )
+    pending.open()
+    expect(await screen.findByText(/Добавлены краткие отказы/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Фоновые остановки' })).toHaveValue('short_failures'),
+    )
+    expect(launchButton()).toBeEnabled()
+    expect(fetch.callsTo('POST', `${path}/publish`)).toHaveLength(0)
+  })
+
+  it('если ИИ не смог предложить вариант, редактор показывает ошибку и текущий профиль', async () => {
+    const d = withEffects(makeDraft(), { stop_profile: 'changeover' })
+    const { user } = await openDraft(d, {
+      [`POST ${ORG}/scenario-drafts/dr-1/generate?intent=suggest`]: reply({
+        ...d,
+        ai_error: 'Не удалось получить другой вариант.',
+        revision: d.revision + 1,
+      }),
+    })
+    await user.click(screen.getByRole('button', { name: 'Предложить другой вариант' }))
+    expect(await screen.findByText(/Не удалось получить другой вариант/)).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Фоновые остановки' })).toHaveValue('changeover')
+    expect(screen.getByRole('button', { name: 'Предложить другой вариант' })).toBeEnabled()
   })
 
   it('«Сформировать заново»: сохранение не удалось — generate не вызывается', async () => {

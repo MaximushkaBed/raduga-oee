@@ -29,7 +29,13 @@ DESCRIPTION = (
 )
 MACHINE = "TPA-01"
 DURATION_DAYS = 21
-EFFECTS = {"cycle_multiplier_end": 1.35, "reject_rate": 0.04, "raw_material_delays": True, "signal_gaps": False}
+EFFECTS = {
+    "stop_profile": "mixed",
+    "cycle_multiplier_end": 1.35,
+    "reject_rate": 0.04,
+    "raw_material_delays": True,
+    "signal_gaps": False,
+}
 SPEED = 5000.0
 SEED = 1101
 
