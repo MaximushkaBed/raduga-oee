@@ -8,8 +8,19 @@
   flex-wrap: wrap;
   margin: 12px 0;
 }
+.file-btn {
+  position: relative;
+}
 .file-btn input {
-  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-btn:focus-within {
+  outline: 2px solid var(--cobalt-ink);
+  outline-offset: 2px;
 }
 .preview {
   margin-top: 12px;

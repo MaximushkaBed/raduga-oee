@@ -47,46 +47,68 @@
 }
 @media (max-width: 760px) {
   .shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
-  /* меню — одна строка с горизонтальной прокруткой вместо трёх рядов кнопок */
+  /* Короткое содержимое не должно растягивать строку мобильного меню на половину окна. */
+  .shell-workspace {
+    grid-template-rows: auto 1fr;
+  }
+  .shell-workspace .crumbs > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .sidebar {
     position: static;
     height: auto;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 4px;
-    padding: 8px 16px;
+    padding: 4px 16px;
     border-right: 0;
     border-bottom: 1px solid var(--divider);
-    overflow-x: auto;
-    scrollbar-width: thin;
   }
-  .brand {
-    flex: none;
+  .sidebar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .sidebar .brand {
     font-size: 18px;
-    padding: 0 8px 0 0;
-  }
-  .brand-sub,
-  .org-switch {
-    display: none;
-  }
-  .nav,
-  .nav-bottom {
-    flex: none;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    gap: 2px;
-    margin: 0;
-    border: 0;
     padding: 0;
   }
+  .sections-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 8px;
+    background: transparent;
+    color: var(--ink);
+    border: 0;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .sections-toggle[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+  .brand-sub,
+  .org-switch,
+  .sidebar-sections[data-open='false'] {
+    display: none;
+  }
+  .sidebar-sections {
+    padding: 4px 0 8px;
+    gap: 8px;
+  }
+  .nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .nav-bottom {
+    padding-top: 8px;
+  }
   .nav-item {
-    flex: none;
-    gap: 6px;
-    padding: 7px 10px;
-    white-space: nowrap;
+    min-height: 44px;
+    gap: 8px;
   }
   .topbar {
     gap: 12px;

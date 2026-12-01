@@ -43,7 +43,7 @@ export function ScenariosPage() {
         </div>
       </div>
       <ScenarioList />
-      <EmulatorLauncher templates={shifts.data?.data} />
+      <EmulatorLauncher templates={shifts.data?.data} error={shifts.error} onRetry={() => void shifts.reload()} />
       <RunsTable runs={runs.data?.data ?? null} error={runs.error} />
     </Shell>
   )
@@ -80,7 +80,7 @@ export function RunPage() {
   if (run.error || !run.data)
     return (
       <Shell crumbs={['Сценарии']}>
-        <PageState error={run.error} />
+        <PageState error={run.error} onRetry={() => void run.reload()} />
       </Shell>
     )
   const r = run.data

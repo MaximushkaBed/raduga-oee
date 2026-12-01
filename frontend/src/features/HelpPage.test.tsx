@@ -112,6 +112,26 @@ describe('HelpPage: каталог', () => {
     expect(fetch.callsTo('GET', LIST).map((c) => c.search.get('type'))).toEqual(['article', 'article'])
   })
 
+  it('при сбое поиска убирает старые статьи и позволяет повторить запрос', async () => {
+    let failed = false
+    renderApp('/help', {
+      routes: {
+        [`GET ${LIST}`]: (req) => {
+          if (!req.search.get('q')) return reply({ data: [OEE], total: 1 })
+          if (failed) return reply({ data: [CSV], total: 1 })
+          failed = true
+          return errorReply(503, 'unavailable', 'Справка временно недоступна.')
+        },
+      },
+    })
+    await screen.findByRole('link', { name: /Как считается OEE/ })
+    await userEvent.type(screen.getByRole('searchbox'), 'csv')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Справка временно недоступна.')
+    expect(screen.queryByRole('link', { name: /Как считается OEE/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByRole('link', { name: /Загрузить CSV/ })).toHaveAttribute('href', '/help/csv-import?q=csv')
+  })
+
   it('пустой результат — подсказка, что искать', async () => {
     renderApp('/help?q=xyz', { routes: { [`GET ${LIST}`]: reply({ data: [], total: 0 }) } })
     expect(await screen.findByRole('heading', { name: 'Ничего не нашлось' })).toBeInTheDocument()

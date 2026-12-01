@@ -23,8 +23,9 @@
   min-width: 0;
 }
 /* Даже невыбранный источник с длинным названием влияет на естественную ширину select. */
-.pickers .select,
-.pickers select {
+.select,
+.select select,
+.shift-switcher {
   max-width: 100%;
   min-width: 0;
 }

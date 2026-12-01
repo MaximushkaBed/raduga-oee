@@ -29,7 +29,11 @@ export function SourcesPage() {
   // Сервер ставит данные кейса первыми среди импортов, если они есть у организации.
   const [picked, setSource] = useState<string | null>(null)
   const sources = list.data?.data ?? []
-  const source = picked ?? (sources.find((s) => s.kind === 'import') ?? sources[0])?.slug ?? ''
+  const importable = sources.filter((s) => s.kind === 'import' || s.kind === 'showcase')
+  const source =
+    importable.find((s) => s.slug === picked)?.slug ??
+    (importable.find((s) => s.kind === 'import') ?? importable[0])?.slug ??
+    ''
   const [files, setFiles] = useState<File[]>([])
   const [preview, setPreview] = useState<{ batch_id: string; report: Report } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -72,14 +76,15 @@ export function SourcesPage() {
         <div>
           <h1>Источники</h1>
           <div className="subtitle">
-            Загрузите CSV со станков: сначала система проверит файлы, затем вы подтвердите загрузку
+            {canImport ? 'Проверка и приём файлов со станков' : 'Доступные источники и история загрузок'}
           </div>
         </div>
       </div>
-      {list.error && <ErrorBox error={list.error} />}
+      {list.error && <ErrorBox error={list.error} onRetry={() => void list.reload()} />}
       {!list.data && !list.error && <Loading />}
 
-      {canImport && (
+      {canImport && list.data && !source && <p className="state-box">Нет доступных источников для импорта CSV.</p>}
+      {canImport && source && (
         <section className="panel">
           <h2>Импорт файлов</h2>
           <p className="muted small">
@@ -89,8 +94,16 @@ export function SourcesPage() {
           <div className="import-row">
             <label className="select">
               <span className="sr-only">Источник</span>
-              <select value={source} onChange={(e) => setSource(e.target.value)}>
-                {list.data?.data.map((s) => (
+              <select
+                value={source}
+                disabled={busy}
+                onChange={(e) => {
+                  setSource(e.target.value)
+                  setPreview(null)
+                  setMsg(null)
+                }}
+              >
+                {importable.map((s) => (
                   <option key={s.slug} value={s.slug}>
                     {s.title}
                   </option>
@@ -103,9 +116,12 @@ export function SourcesPage() {
                 type="file"
                 accept=".csv,text/csv"
                 multiple
+                disabled={busy}
                 onChange={(e) => {
                   setFiles(Array.from(e.target.files ?? []))
+                  e.currentTarget.value = ''
                   setPreview(null)
+                  setMsg(null)
                 }}
               />
             </label>
@@ -116,7 +132,11 @@ export function SourcesPage() {
               Проверить
             </button>
           </div>
-          {msg && <div className={`alert ${msg.ok ? 'alert-ok' : 'alert-error'}`}>{msg.text}</div>}
+          {msg && (
+            <div role={msg.ok ? 'status' : 'alert'} className={`alert ${msg.ok ? 'alert-ok' : 'alert-error'}`}>
+              {msg.text}
+            </div>
+          )}
           {preview && (
             <div className="preview">
               <h3>Предпросмотр пакета</h3>

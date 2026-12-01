@@ -40,7 +40,7 @@ export function MembersPage() {
   if (members.error || !members.data)
     return (
       <Shell crumbs={crumbs}>
-        <PageState error={members.error} />
+        <PageState error={members.error} onRetry={() => void members.reload()} />
       </Shell>
     )
   const d = members.data
@@ -73,6 +73,7 @@ export function MembersPage() {
                 </button>
               )}
               <MembersTable members={d.members} selectedId={selectedId} onSelect={(id) => setParam('member', id)} />
+              {invitations.error && <PageState error={invitations.error} onRetry={() => void invitations.reload()} />}
               <Invitations
                 rows={invitations.data?.data ?? []}
                 canInvite={d.abilities.invite}

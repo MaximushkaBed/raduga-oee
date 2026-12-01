@@ -70,7 +70,9 @@ export function LatestRunForecast({ org, run, onRunChanged }: { org: string; run
                   ? `диапазон ${int(cur.range_low)}–${int(cur.range_high)} шт, задание ${int(cur.target_good)}`
                   : run.status === 'completed'
                     ? 'сценарий завершён, новых прогнозов нет'
-                    : 'Прогноз появится после трёх полных смен прогона'}
+                    : run.status === 'failed'
+                      ? 'прогон завершился ошибкой'
+                      : 'Прогноз появится после трёх полных смен прогона'}
               </span>
             </div>
             <div className="kpi">
@@ -89,7 +91,11 @@ export function LatestRunForecast({ org, run, onRunChanged }: { org: string; run
               <span className="kpi-sub">
                 {v.summary.deferred > 0
                   ? `ещё ${int(v.summary.deferred)} отложено: данные неполные`
-                  : 'смена ещё не закрыта'}
+                  : v.summary.pending > 0
+                    ? 'смена ещё не закрыта'
+                    : v.summary.issued > 0
+                      ? 'все выпущенные прогнозы проверены'
+                      : 'прогнозов пока нет'}
               </span>
             </div>
           </div>

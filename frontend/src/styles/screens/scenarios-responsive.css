@@ -4,7 +4,13 @@
 @media (max-width: 1180px) {
   .scen-layout,
   .scen-run {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scen-layout select,
+  .scen-run > *,
+  .scen-run .dark-panel {
+    min-width: 0;
+    max-width: 100%;
   }
   .scen-side {
     border-left: 0;
@@ -12,7 +18,7 @@
   }
   .cond-grid,
   .two-cols {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .dark-kpis b {
     font-size: 24px;

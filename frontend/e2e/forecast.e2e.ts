@@ -1,6 +1,19 @@
 /** Сравнение прогноза станков и чтение неполной смены в обычном и узком окне. */
 import { expect, test } from './fixtures'
 
+test('при недоступных сценариях технарь всё ещё видит прогноз своего станка', async ({ page, loginAs }) => {
+  await loginAs('sergey')
+  await page.route('**/api/v1/organizations/*/forecasts', (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: { code: 'unavailable', message: 'История прогонов временно недоступна.' } },
+    }),
+  )
+  await page.goto('/forecasts?source=training-01')
+  await expect(page.getByRole('article', { name: 'Прогноз TPA-01' })).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('История прогонов временно недоступна.')
+})
+
 test('прогноз сравнивает станки и поясняет неполную смену на узком экране', async ({ page, loginAs }) => {
   await loginAs('sergey')
   await page.goto('/forecasts?source=training-01')

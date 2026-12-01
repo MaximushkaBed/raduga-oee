@@ -942,7 +942,11 @@ describe('EventsIndex: /events без выбранного события', () =
   it('в смене нет остановок — «Событий нет»', async () => {
     renderApp('/events?shift=shift-s01', { caps: MASTER, routes: { [`GET ${ORG}/events`]: reply({ data: [] }) } })
     expect(await screen.findByRole('heading', { name: 'Событий нет' })).toBeInTheDocument()
-    expect(screen.getByText('В выбранной смене нет остановок.')).toBeInTheDocument()
+    expect(screen.getByText(/В выбранной смене нет остановок/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Открыть список смен' })).toHaveAttribute(
+      'href',
+      '/shifts?source=training-01',
+    )
   })
 
   it('у источника нет смен — «Событий нет», без запроса очереди', async () => {

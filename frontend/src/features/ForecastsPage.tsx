@@ -41,19 +41,8 @@ export function ForecastsPage() {
   // прогноз станков — по реальным данным: источники прогонов сценариев (виртуальные смены) в выборе не нужны
   const sources = (caps?.sources ?? []).filter((s) => s.kind !== 'simulation')
   const { data, error, reload } = useAsync(() => api.get<{ data: RunForecasts[] }>(orgUrl(org!, '/forecasts')), [org])
-  if (error && !data)
-    return (
-      <Shell crumbs={['Прогноз']}>
-        <PageState error={error} />
-      </Shell>
-    )
-  if (!data)
-    return (
-      <Shell crumbs={['Прогноз']}>
-        <PageState error={null} />
-      </Shell>
-    )
-  const featured = featuredRun(data.data)
+  const rows = data?.data ?? []
+  const featured = featuredRun(rows)
   return (
     <Shell crumbs={['Прогноз']}>
       <div className="page-head">
@@ -87,12 +76,12 @@ export function ForecastsPage() {
       <div className="dash-section">
         <h2>Что если: сценарии</h2>
         <p className="muted">
-          Сценарий — не прогноз вашего станка, а проверка «что будет, если»: условия (например, постепенное замедление
-          цикла или задержки сырья) задаются вручную, система прогоняет станок по дням и после каждой смены прогнозирует
-          следующую. Так видно, как прогноз реагирует на изменения и насколько ему можно доверять.
+          Условия сценария задаёт технолог. По завершённым сменам симуляции система прогнозирует выпуск на следующую
+          смену.
         </p>
       </div>
-      {data.data.length === 0 && (
+      {(error || !data) && <PageState error={error} onRetry={() => void reload()} />}
+      {!error && data && rows.length === 0 && (
         <div className="state-box">
           <h2>Сценариев с прогнозом пока нет</h2>
           <p className="muted">Запустите сценарий: после трёх полных смен прогона появятся прогнозы и их проверка.</p>
@@ -102,7 +91,7 @@ export function ForecastsPage() {
         </div>
       )}
       {featured && <LatestRunForecast key={featured.id} org={org!} run={featured} onRunChanged={() => reload(true)} />}
-      {data.data.map(({ run, forecasts }) => (
+      {rows.map(({ run, forecasts }) => (
         <section className="panel" key={run.id}>
           <div className="panel-head">
             <h2>
@@ -113,7 +102,11 @@ export function ForecastsPage() {
             </Link>
           </div>
           {forecasts.length === 0 ? (
-            <p className="muted">Прогноз появится после трёх полных смен прогона.</p>
+            <p className="muted">
+              {run.status === 'completed' || run.status === 'failed'
+                ? 'В этом прогоне прогнозы не выпускались.'
+                : 'Прогноз появится после трёх полных смен прогона.'}
+            </p>
           ) : (
             <ForecastTable rows={forecasts} />
           )}

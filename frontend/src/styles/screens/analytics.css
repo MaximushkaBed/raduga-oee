@@ -258,7 +258,7 @@
   text-align: center;
   font-size: 12px;
   font-weight: 650;
-  background: color-mix(in srgb, var(--stopped) calc(var(--strength) * 80%), var(--surface-muted));
+  background: color-mix(in srgb, var(--stopped) calc(var(--strength) * 55%), var(--surface-muted));
   color: var(--ink);
 }
 .dash-heat-cell.no-signal {
@@ -302,9 +302,6 @@
   fill: var(--muted);
   font-size: 12px;
 }
-.dash-xlabel {
-  fill: var(--cobalt);
-}
 .dash-line {
   fill: none;
   stroke-width: 2.5;
@@ -313,13 +310,13 @@
   stroke: var(--ink);
 }
 .dash-line.fulfillment {
-  stroke: var(--lime-strong);
+  stroke: var(--warning-text);
 }
 .dash-dot.oee {
   fill: var(--ink);
 }
 .dash-dot.fulfillment {
-  fill: var(--lime-strong);
+  fill: var(--warning-text);
 }
 /* точка ниже задания — красной обводкой: требует внимания */
 .dash-dot.fulfillment.below {
@@ -336,7 +333,7 @@
   background: var(--ink);
 }
 .dash-key.fulfillment {
-  background: var(--lime-strong);
+  background: var(--warning-text);
 }
 
 /* карточки станков — одинаковая сетка на 2, 5 и N станков (small multiples) */
@@ -430,14 +427,26 @@
 }
 @media (max-width: 760px) {
   .dash-kpis {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .dash-kpis .kpi {
+  .dash-kpis .kpi:nth-child(n) {
+    padding: 0;
     border-left: 0;
-    padding-left: 0;
+    align-content: start;
+  }
+  .dash-kpis .kpi:nth-child(even) {
+    border-left: 1px solid var(--divider);
+    padding-left: 12px;
+  }
+  .dash-kpis .kpi:last-child {
+    grid-column: 1 / -1;
+    padding-top: 10px;
+    border-top: 1px solid var(--divider);
   }
   .dash-kpis .kpi-value {
-    font-size: clamp(32px, 10cqi, 44px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: clamp(26px, 7.5cqi, 36px);
   }
   .dash-cause {
     grid-template-columns: minmax(0, 1fr) auto;

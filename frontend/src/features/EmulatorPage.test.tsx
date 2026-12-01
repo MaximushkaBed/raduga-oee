@@ -222,10 +222,14 @@ describe('ScenariosPage: эмулятор ТПА', () => {
     expect(fetch.callsTo('POST', `${ORG}/runs`)[0].body).toEqual({ template_shift_id: 'shift-s02', speed: 600 })
   })
 
-  it('пока шаблоны не загрузились — запускать нечего', async () => {
-    renderScenarios({ shifts: errorReply(500, 'error', 'Сбой') })
+  it('сбой шаблонов объяснён, после повтора можно запустить эмулятор', async () => {
+    const { user, fetch } = renderScenarios({ shifts: errorReply(500, 'error', 'Сбой') })
     await screen.findByText('Постепенное замедление')
-    expect(screen.getByRole('button', { name: 'Запустить эмулятор' })).toBeDisabled()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Сбой')
+    expect(screen.queryByRole('button', { name: 'Запустить эмулятор' })).toBeNull()
+    fetch.routes[`GET ${ORG}/shifts?source=training-01`] = reply({ data: templates })
+    await user.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByRole('button', { name: 'Запустить эмулятор' })).toBeEnabled()
   })
 
   it('ошибка запуска — текст сервера, кнопка снова доступна', async () => {
