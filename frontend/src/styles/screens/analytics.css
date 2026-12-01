@@ -227,6 +227,8 @@
 
 /* тепловая карта: строка — смена, столбец — час смены */
 .dash-heat-scroll {
+  /* Скрытые подписи ячеек должны прокручиваться внутри карты вместе со своими столбцами. */
+  position: relative;
   overflow-x: auto;
   margin-top: 8px;
 }
@@ -340,7 +342,7 @@
 /* карточки станков — одинаковая сетка на 2, 5 и N станков (small multiples) */
 .dash-machines {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 14px;
   margin-top: 10px;
 }
@@ -427,12 +429,6 @@
   }
 }
 @media (max-width: 760px) {
-  /* выбор источника с длинным названием не вылезает за край экрана */
-  .page-head .pickers .select,
-  .page-head .pickers select {
-    max-width: 100%;
-    min-width: 0;
-  }
   .dash-kpis {
     grid-template-columns: minmax(0, 1fr);
   }
