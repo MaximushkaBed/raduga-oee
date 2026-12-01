@@ -1,0 +1,55 @@
+services:
+  db:
+    restart: unless-stopped
+    networks:
+      default:
+        aliases: [raduga_db]
+    mem_limit: 768m
+    pids_limit: 128
+
+  migrate:
+    environment:
+      PGHOST: raduga_db
+
+  api:
+    container_name: raduga_api
+    restart: unless-stopped
+    environment:
+      PGHOST: raduga_db
+      DEMO_MODE: "on"
+      DEMO_PASSWORD: ${RADUGA_MASTER_PASSWORD:?Set RADUGA_MASTER_PASSWORD}
+      COOKIE_SECURE: "true"
+      AI_PROVIDER: disabled
+      RELEASE: ${RELEASE:?Set RELEASE}
+      MPLCONFIGDIR: /tmp/matplotlib
+    networks:
+      default: {}
+      platforms_net:
+        aliases: [raduga_api]
+    mem_limit: 1g
+    pids_limit: 256
+
+  assessment-worker:
+    environment:
+      PGHOST: raduga_db
+      AI_PROVIDER: disabled
+      RELEASE: ${RELEASE:?Set RELEASE}
+      MPLCONFIGDIR: /tmp/matplotlib
+    mem_limit: 512m
+    pids_limit: 128
+
+  simulator:
+    environment:
+      PGHOST: raduga_db
+      RELEASE: ${RELEASE:?Set RELEASE}
+    mem_limit: 384m
+    pids_limit: 128
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
+  platforms_net:
+    external: true
+    name: platforms_default

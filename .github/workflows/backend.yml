@@ -94,6 +94,30 @@ jobs:
           docker exec -i "$PG_CONTAINER" pg_restore -U postgres --exit-on-error --single-transaction -d restore_drill < "$RUNNER_TEMP/raduga.dump"
           python tools/compare_restore.py
 
+  frontend:
+    name: Интерфейс
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - *checkout
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Установка зависимостей из lock
+        run: npm ci
+      - name: Форматирование, линтер и модульные тесты
+        run: |
+          npm run format:check
+          npm run lint
+          npm test
+      - name: Production-сборка интерфейса
+        run: npm run build
+
   compose:
     name: Запуск сервисов в Docker Compose
     runs-on: ubuntu-latest
@@ -117,3 +141,49 @@ jobs:
       - name: Остановка тестового стенда
         if: always()
         run: docker compose down -v
+
+  deploy:
+    name: Публикация демонстрационного стенда
+    needs: [quality, tests, database, frontend, compose]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: raduga-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://raduga.aican.cloud
+    env:
+      DEPLOY_HOST: ${{ secrets.RADUGA_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.RADUGA_DEPLOY_USER }}
+      DEPLOY_KEY: ${{ secrets.RADUGA_DEPLOY_SSH_KEY }}
+      DEPLOY_HOST_KEY: ${{ secrets.RADUGA_DEPLOY_HOST_KEY }}
+    steps:
+      - *checkout
+      - name: Подготовка проверенного SSH-доступа
+        run: |
+          test -n "$DEPLOY_HOST"
+          test -n "$DEPLOY_USER"
+          test -n "$DEPLOY_KEY"
+          test -n "$DEPLOY_HOST_KEY"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_HOST_KEY" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+      - name: Синхронизация чистого checkout
+        run: |
+          rsync -az --delete \
+            --exclude='.env' \
+            --exclude='deploy.env' \
+            --exclude='release.tar.gz' \
+            --exclude='.git' \
+            --exclude='node_modules' \
+            --exclude='.venv' \
+            --exclude='frontend/dist' \
+            -e 'ssh -o BatchMode=yes' \
+            ./ "$DEPLOY_USER@$DEPLOY_HOST:/root/platforms/raduga-oee/"
+      - name: Сборка, миграция и healthcheck
+        run: |
+          ssh -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash /root/platforms/raduga-oee/deploy/server-deploy.sh '$GITHUB_SHA'"
