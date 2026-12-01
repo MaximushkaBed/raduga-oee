@@ -32,7 +32,7 @@ jobs:
       - &install_backend
         name: Установка зависимостей из lock
         run: |
-          python -m pip install uv==0.12.0
+          python -m pip install uv==0.13.4
           uv sync --locked --no-install-project
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Стиль и форматирование Python
