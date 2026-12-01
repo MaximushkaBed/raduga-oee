@@ -117,6 +117,7 @@ def _machine_outlook(name: str, product: str, shifts: list, calcs: list[dict]) -
         "next": nxt,
         "forecast": {
             "predicted_good": forecast["predicted_good"],
+            "plan_delta_good": forecast["predicted_good"] - target if target > 0 else None,
             "shortfall_warning": PlanCheck(forecast["predicted_good"], target).warning,
             "range_low": forecast["range_low"],
             "range_high": forecast["range_high"],

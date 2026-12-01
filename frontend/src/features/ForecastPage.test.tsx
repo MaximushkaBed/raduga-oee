@@ -189,6 +189,7 @@ const OUTLOOK = {
       next: { date: '2026-11-04', start: '', end: '', target_good: 1500, assumed: true },
       forecast: {
         predicted_good: 1420,
+        plan_delta_good: -80,
         range_low: 1380,
         range_high: 1460,
         n_observations: 3,
@@ -216,10 +217,15 @@ describe('ForecastsPage: прогноз последнего прогона и �
   it('вверху — прогноз станка по его фактическим сменам; план следующей смены подписан как допущение', async () => {
     renderList(reply({ data: [] }))
     const card = await screen.findByRole('article', { name: 'Прогноз TPA-01' })
-    expect(within(card).getByText('Ожидаем годных').nextElementSibling).toHaveTextContent('1 420')
-    expect(card).toHaveTextContent('диапазон 1 380–1 460 шт')
-    expect(card).toHaveTextContent('допущение: как у последней смены станка')
-    expect(card).toHaveTextContent('Неполные смены (S03) не учтены.')
+    expect(card).toHaveTextContent('1 420 шт.')
+    expect(card).toHaveTextContent('На 80 шт. ниже плана')
+    expect(card).toHaveTextContent('1 380')
+    expect(card).toHaveTextContent('1 460')
+    expect(screen.getByText(/План принят по последней смене/)).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: /История станка/ })).toHaveAttribute(
+      'href',
+      '/machines/TPA-01?source=training-01',
+    )
     // сценарии — отдельно и с пояснением, что это не прогноз станка
     expect(screen.getByRole('heading', { name: 'Что если: сценарии' })).toBeInTheDocument()
   })

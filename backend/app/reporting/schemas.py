@@ -580,6 +580,9 @@ class OutlookPlan(BaseModel):
 
 
 class OutlookForecast(BaseModel):
+    plan_delta_good: int | None = Field(
+        description="Прогноз годных минус положительное задание, шт. Без задания — null."
+    )
     shortfall_warning: bool | None
     predicted_good: int
     range_low: int

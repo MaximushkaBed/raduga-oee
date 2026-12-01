@@ -16,6 +16,8 @@ def test_outlook_on_training_set(as_user):
     # у TPA-01 пять полных смен: прогноз по ним, план следующей — как последняя, через сутки
     f = tpa1["forecast"]
     assert f["shortfall_warning"] == (f["predicted_good"] < tpa1["next"]["target_good"])
+    assert f["plan_delta_good"] == -49
+    assert tpa2["forecast"]["plan_delta_good"] == 98
     assert f["model"] == MODEL_VERSION and f["n_observations"] == 5
     assert f["range_low"] <= f["predicted_good"] <= f["range_high"]
     assert tpa1["next"] == {**tpa1["next"], "assumed": True, "target_good": 1500, "date": "2026-11-06"}

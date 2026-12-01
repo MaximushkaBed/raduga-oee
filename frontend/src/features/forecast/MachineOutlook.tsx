@@ -11,35 +11,8 @@ import { useAsync } from '../../shared/useAsync'
 import { useChartWidth } from '../charts/useChartWidth'
 import { PageState } from '../common'
 
-interface OutlookShift {
-  shift: string
-  shift_id: string
-  date: string
-  complete: boolean
-  good: number | null
-  target_good: number
-}
-
-interface MachineOutlookData {
-  machine: string
-  product: string
-  history: OutlookShift[]
-  next: { date: string; start: string; end: string; target_good: number; assumed: boolean } | null
-  forecast: {
-    predicted_good: number
-    range_low: number
-    range_high: number
-    n_observations: number
-    fulfillment: number | null
-    fulfillment_low: number | null
-    fulfillment_high: number | null
-    slope_per_shift: number
-    inputs: string[]
-    excluded_incomplete: string[]
-    model: string
-  } | null
-  reason: string | null
-}
+import { MachineForecastCard } from './MachineForecastCard'
+import type { MachineOutlookData } from './outlookTypes'
 
 const H = 170
 const PAD = { l: 52, r: 16, t: 12, b: 28 }
@@ -131,7 +104,7 @@ function MachineCard({ m, source }: { m: MachineOutlookData; source: string }) {
   const f = m.forecast
   const below = f?.fulfillment != null && f.fulfillment < 1
   return (
-    <article className="outlook-card" aria-label={`Прогноз ${m.machine}`}>
+    <article className="outlook-card" aria-label={`Подробный прогноз ${m.machine}`}>
       <header>
         <h3>
           {m.machine} <span className="muted small">· {m.product}</span>
@@ -177,20 +150,38 @@ export function MachineOutlook({ org, source }: { org: string; source: string })
     () => api.get<{ source: string; machines: MachineOutlookData[] }>(orgUrl(org, `/outlook${qs({ source })}`)),
     [org, source],
   )
+  const machines = data?.machines ?? []
+  const firstPlan = machines[0]?.next
+  const sharedPlan =
+    firstPlan && machines.every(({ next }) => next?.date === firstPlan.date && next.assumed === firstPlan.assumed)
+      ? firstPlan
+      : null
   return (
     <section className="panel" aria-labelledby="outlook-title">
-      <h2 id="outlook-title">Прогноз работы станков на следующую смену</h2>
-      <p className="muted small">
-        По фактическим сменам каждого станка: линейный тренд годных по последним полным сменам, диапазон — по разбросу
-        прошлых смен (≈90%). Наведите на точку, чтобы увидеть смену.
-      </p>
+      <h2 id="outlook-title">Прогноз на следующую смену</h2>
+      {sharedPlan && (
+        <p className="muted forecast-plan-note">
+          {date(sharedPlan.date)}
+          {sharedPlan.assumed && ' · План принят по последней смене'}
+        </p>
+      )}
       {data ? (
-        data.machines.length ? (
-          <div className="outlook-grid">
-            {data.machines.map((m) => (
-              <MachineCard key={m.machine} m={m} source={source} />
-            ))}
-          </div>
+        machines.length ? (
+          <>
+            <div className="forecast-card-grid">
+              {machines.map((m) => (
+                <MachineForecastCard key={m.machine} machine={m} source={source} showPlanDate={!sharedPlan} />
+              ))}
+            </div>
+            <details className="forecast-shift-details">
+              <summary>Подробный прогноз по сменам</summary>
+              <div className="outlook-grid">
+                {machines.map((m) => (
+                  <MachineCard key={m.machine} m={m} source={source} />
+                ))}
+              </div>
+            </details>
+          </>
         ) : (
           <p className="muted">В источнике нет смен доступных станков.</p>
         )

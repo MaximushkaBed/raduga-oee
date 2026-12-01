@@ -2,13 +2,14 @@
 import { expect, SOURCE, test } from './fixtures'
 
 for (const [route, section, role] of [
-  ['/forecasts', 'Прогноз работы станков на следующую смену', 'img'],
+  ['/forecasts', 'Прогноз на следующую смену', 'img'],
   ['/analytics', 'Станки', 'article'],
 ] as const) {
   test(`Данные станков занимают ширину раздела ${route}`, async ({ page, loginAs }) => {
     await loginAs('anna')
     await page.goto(`${route}?source=${SOURCE}`)
     const region = page.getByRole('region', { name: section, exact: true })
+    if (route === '/forecasts') await region.getByText('Подробный прогноз по сменам').click()
     const data = region.getByRole(role)
     await expect(data.last()).toBeVisible()
 
