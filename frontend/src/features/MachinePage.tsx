@@ -33,11 +33,17 @@ export function MachinePage() {
     () => api.get<MachineHistory>(orgUrl(org!, `/machines/${encodeURIComponent(machine)}/history${qs({ source })}`)),
     [org, machine, source],
   )
-  // крошка ведёт к списку станков: экран «Станки» есть в меню у всех ролей с production.read
+  // у оператора и технолога крошка ведёт на их рабочий экран «Мои станки»; у остальных «Станки» и есть
+  // эта история (MachinesPage сразу открывает станок), поэтому крошка — просто подпись
+  const title = machinesTitle(caps?.roles)
   const crumbs = [
-    <Link key="m" to={`/machines${qs({ source, machine })}`}>
-      {machinesTitle(caps?.roles)}
-    </Link>,
+    title === 'Мои станки' ? (
+      <Link key="m" to={`/machines${qs({ source, machine })}`}>
+        {title}
+      </Link>
+    ) : (
+      title
+    ),
     machine,
   ]
   const shiftUrl = (id: string) => `/shifts/${id}${qs({ source })}`
