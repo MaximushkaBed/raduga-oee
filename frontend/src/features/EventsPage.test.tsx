@@ -144,12 +144,21 @@ describe('EventsPage: шапка и разбор остановки', () => {
     expect(back).toHaveAttribute('href', '/shifts/shift-s01?source=training-01')
   })
 
-  it('лента состояний — окно 09:00–11:00 вокруг остановки, сама остановка подсвечена', async () => {
-    const { container } = await openEvents(pageRoutes())
-    const bar = container.querySelector('svg.statebar')!
-    // st-0 (08:00–08:50) целиком до окна — не рисуется; `rect` из <defs> (штриховка) не считаем
-    expect(bar.querySelectorAll(':scope > rect')).toHaveLength(3)
+  it('показывает обе остановки на шкале всей смены и отмечает выбранную', async () => {
+    const event = makeEventDetail()
+    const tail = event.states.pop()!
+    event.states.push(
+      { ...tail, end: at('14:00:00') },
+      { ...tail, record_id: 'st-4', state: 'STOP', start: at('14:00:00'), end: at('14:20:00') },
+      { ...tail, record_id: 'st-5', start: at('14:20:00') },
+    )
+    await openEvents(pageRoutes(event))
+    const bar = screen.getByRole('img', { name: 'Ход смены по состояниям' })
+    expect(bar.querySelectorAll('.tick')[0]).toHaveTextContent('08:00')
+    expect(Array.from(bar.querySelectorAll('.tick')).at(-1)).toHaveTextContent('16:00')
+    expect(bar.querySelectorAll('.st-stop')).toHaveLength(2)
     expect(bar.querySelector('rect.hl title')).toHaveTextContent('Остановка 09:40–10:10')
+    expect(bar.querySelector('path title')).toHaveTextContent('Выбранная остановка')
   })
 
   it('без ?shift= смена берётся из самого события — очередь грузится по нему', async () => {

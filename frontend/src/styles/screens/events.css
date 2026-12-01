@@ -452,3 +452,13 @@
 .shift-switcher select {
   max-width: 100%;
 }
+
+.event-shift-timeline {
+  margin: 12px 0 16px;
+}
+.event-shift-timeline figcaption {
+  font-weight: 600;
+}
+.event-shift-timeline .selected-stop-marker {
+  fill: var(--ink);
+}

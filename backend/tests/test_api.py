@@ -56,6 +56,8 @@ def test_event_evidence_is_one_stop_with_two_records(as_user):
     c = as_user("sergey")
     _, d0 = _d0(c)
     e = c.get(f"{ORG}/events/{d0['id']}").json()
+    assert e["shift_start"] == "2026-11-01T08:00:00+05:00"
+    assert e["shift_end"] == "2026-11-01T16:00:00+05:00"
     assert e["duration_seconds"] == 1800
     assert [r["record_id"] for r in e["evidence"]] == ["S01-A0", "S01-N0"]
     assert e["review_status"] == "pending"

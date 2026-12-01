@@ -216,6 +216,7 @@ export function StateBar({
   end,
   highlight,
   showTimes = false,
+  shiftScale = false,
   height = 22,
   aligned = false,
   stopLinks,
@@ -225,6 +226,7 @@ export function StateBar({
   end: string
   highlight?: string
   showTimes?: boolean
+  shiftScale?: boolean
   height?: number
   aligned?: boolean
   stopLinks?: ReadonlyMap<string, string>
@@ -238,11 +240,14 @@ export function StateBar({
   const x1 = ms(end)
   const sx = (t: number) => pl + ((Math.min(Math.max(t, x0), x1) - x0) / (x1 - x0)) * (W - pl - pr)
   const visible = states.filter((s) => ms(s.end) > x0 && ms(s.start) < x1)
-  const H = height + (showTimes ? 18 : 0)
+  const selected = shiftScale ? visible.find((s) => s.record_id === highlight) : undefined
+  const markerX = selected && (sx(ms(selected.start)) + sx(ms(selected.end))) / 2
+  const markerHeight = shiftScale ? 10 : 0
+  const H = height + (showTimes || shiftScale ? 18 : 0)
   return (
     <svg
       ref={svgRef}
-      viewBox={`0 0 ${W} ${H}`}
+      viewBox={`0 ${-markerHeight} ${W} ${H + markerHeight}`}
       className="statebar"
       role={stopLinks?.size ? 'group' : 'img'}
       aria-label="Ход смены по состояниям"
@@ -281,6 +286,23 @@ export function StateBar({
           segment
         )
       })}
+      {markerX !== undefined && (
+        <path className="selected-stop-marker" d={`M ${markerX - 5} -9 h 10 l -5 7 Z`}>
+          <title>Выбранная остановка</title>
+        </path>
+      )}
+      {shiftScale &&
+        windowTicks(x0, x1, W < NARROW_PLOT ? 3 : 5).map((t, i, ticks) => (
+          <text
+            key={t}
+            x={sx(t)}
+            y={H - 3}
+            className="tick"
+            textAnchor={i === 0 ? 'start' : i === ticks.length - 1 ? 'end' : 'middle'}
+          >
+            {time(new Date(t).toISOString())}
+          </text>
+        ))}
       {showTimes &&
         // общие границы соседних интервалов подписываются один раз
         Array.from(new Set(visible.flatMap((s) => [s.start, s.end])))

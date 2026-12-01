@@ -1,5 +1,5 @@
 /**
- * Разбор одной остановки на экране 03: шапка со статусом, лента состояний вокруг остановки,
+ * Разбор одной остановки на экране 03: шапка со статусом, ход всей смены,
  * доказательства с исходными записями, анализ ИИ, предложения сотрудников и решение мастера.
  */
 import { minutes, range } from '../../shared/format'
@@ -7,7 +7,7 @@ import { useLiveUpdates } from '../../shared/useLiveUpdates'
 import type { EventDetail, EventRow } from '../../shared/types'
 import { RepairOrders } from './RepairOrders'
 import { SimilarStops } from './SimilarStops'
-import { StateBar } from '../charts'
+import { StateBar, StateLegend } from '../charts'
 import { AiBlock } from './AiBlock'
 import { DecisionBlock } from './DecisionBlock'
 import { suggestedCategory } from './decision'
@@ -15,7 +15,6 @@ import { EvidenceList } from './EvidenceList'
 import { ProposalsBlock } from './ProposalsBlock'
 import { reviewTitle, reviewTone } from './labels'
 import { RawRecordDialog } from './RawRecordDialog'
-import { stopWindow } from './timeWindow'
 import { useEventAssessment } from './useEventAssessment'
 import { useRawRecord } from './useRawRecord'
 
@@ -52,7 +51,6 @@ export function EventDetailView({
     10000,
     refreshAssessment,
   )
-  const win = stopWindow(event.start, event.end)
 
   return (
     <>
@@ -66,7 +64,17 @@ export function EventDetailView({
           <span className="muted">Длительность</span> <b>{minutes(event.duration_seconds)}</b>
         </div>
       </div>
-      <StateBar states={event.states} start={win.start} end={win.end} highlight={event.record_id} showTimes />
+      <figure className="event-shift-timeline">
+        <figcaption>Ход смены {event.shift}</figcaption>
+        <StateBar
+          states={event.states}
+          start={event.shift_start}
+          end={event.shift_end}
+          highlight={event.record_id}
+          shiftScale
+        />
+        <StateLegend withUnknown={event.states.some((state) => state.state === 'NO_SIGNAL')} />
+      </figure>
 
       <EvidenceList evidence={event.evidence} canReadRaw={event.permissions.raw_read} onOpenRaw={openRaw} />
       {raw && <RawRecordDialog raw={raw} onClose={closeRaw} />}

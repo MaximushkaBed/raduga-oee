@@ -314,6 +314,8 @@ class EventDetail(EventRow):
 
     source: str
     product: str
+    shift_start: datetime
+    shift_end: datetime
     evidence_hash: str
     evidence: list[Annotated[ControllerEvidence | NoteEvidence, Field(discriminator="kind")]]
     states: list[StateOut]

@@ -173,6 +173,8 @@ def event_detail(db: Session, ctx: OrgContext, e: StopEvent) -> dict:
         "product": e.shift.product,
         "evidence": evidence,
         "evidence_hash": records_hash(evidence),
+        "shift_start": iso(e.shift.start),
+        "shift_end": iso(e.shift.end),
         "states": state_rows(shift.states, shift.horizon),
         "proposals": [proposal_dict(p, proposal_editor) for p in proposals],
         "decision_history": [decision_dict(d) for d in history],

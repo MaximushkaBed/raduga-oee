@@ -117,6 +117,8 @@ export function makeEventDetail(overrides: Partial<EventDetail> = {}): EventDeta
   const row = makeEventRow(overrides)
   return {
     ...row,
+    shift_start: at('08:00:00'),
+    shift_end: at('16:00:00'),
     source: 'training-01',
     product: 'Крышка 38 мм',
     evidence: [controllerMessage(), masterNote()],
