@@ -4,7 +4,9 @@ import { expect, SOURCE, test } from './fixtures'
 test('фильтры смен сохраняются при возврате и не сбрасывают выбор для сравнения', async ({ page, loginAs }) => {
   await loginAs('sergey')
   await page.goto('/shifts?source=' + SOURCE)
-  await page.getByRole('checkbox', { name: 'Сравнить S01 · TPA-01' }).check()
+  const firstShift = page.getByRole('checkbox', { name: 'Сравнить S01 · TPA-01' })
+  await firstShift.click()
+  await expect(firstShift).toBeChecked()
   const filters = page.getByRole('region', { name: 'Фильтры смен' })
   await filters.getByRole('combobox', { name: 'Станок', exact: true }).selectOption('TPA-02')
   await filters.getByLabel('Дата с').fill('2026-11-05')
@@ -21,7 +23,7 @@ test('фильтры смен сохраняются при возврате и 
   await expect(page.getByText('По выбранным условиям смен нет.')).toBeVisible()
   await filters.getByRole('button', { name: 'Сбросить фильтры' }).click()
   await expect(page.getByRole('link', { name: /^Открыть смену S\d+$/ })).toHaveCount(10)
-  await expect(page.getByRole('checkbox', { name: 'Сравнить S01 · TPA-01' })).toBeChecked()
+  await expect(firstShift).toBeChecked()
 })
 
 test('общий поиск находит смену из другого раздела и открывает её в правильном источнике', async ({
