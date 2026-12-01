@@ -1,0 +1,90 @@
+/* Общий вход в поиск остаётся доступен на узком экране по значку лупы. */
+.production-search-trigger {
+  gap: 8px;
+  white-space: nowrap;
+}
+.production-search-trigger svg,
+.search-input svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.search-input {
+  position: relative;
+  display: block;
+}
+.search-input svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.search-input input {
+  width: 100%;
+}
+.field .search-input input,
+.field.search-input input {
+  padding-left: 40px;
+}
+.production-search {
+  width: min(620px, calc(100vw - 24px));
+}
+.production-search .modal-head {
+  align-items: center;
+}
+.production-search .modal-head h2 {
+  margin: 0;
+}
+.search-close {
+  font-size: 24px;
+  padding: 0;
+  height: 40px;
+  width: 40px;
+  justify-content: center;
+}
+.search-scope {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  margin-top: 12px;
+  gap: 10px;
+}
+.search-scope select,
+.shift-filters .field > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.search-results ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.search-results li + li {
+  border-top: 1px solid var(--divider);
+}
+.search-results a {
+  display: grid;
+  padding: 10px 8px;
+  gap: 2px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-input);
+}
+.search-results a:hover,
+.search-results a:focus-visible {
+  background: var(--surface-hover);
+}
+.search-pages {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+@media (max-width: 940px) {
+  .production-search-trigger span {
+    display: none;
+  }
+  .production-search-trigger {
+    padding: 8px;
+  }
+}

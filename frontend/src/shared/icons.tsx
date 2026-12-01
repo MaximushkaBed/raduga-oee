@@ -28,6 +28,12 @@ export const IconOverview = (p: SVGProps<SVGSVGElement>) => (
     <path d="M5 20v-6M12 20V9M19 20V4" />
   </svg>
 )
+export const IconSearch = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="m16 16 5 5" />
+  </svg>
+)
 export const IconCalendar = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <rect x="3.5" y="5" width="17" height="15" rx="2" />
