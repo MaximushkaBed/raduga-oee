@@ -21,7 +21,7 @@ def get_model() -> StructuredModel:
 def is_configured() -> bool:
     """Подключена ли модель на этом стенде: выбран известный провайдер и задан его ключ.
 
-    Только для интерфейса (кнопки «ИИ объясняет»): сеть не трогаем, отказ провайдера вернёт сам вызов.
+    Экраны и авторазбор проверяют локальные настройки. Доступность сети проверяется при вызове модели.
     """
     adapter = ADAPTERS.get(ModelSettings.from_env().ai_provider)
     return adapter is not None and adapter.has_key()

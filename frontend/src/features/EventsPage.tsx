@@ -68,13 +68,13 @@ export function EventsIndex() {
 }
 
 function StopIndex() {
-  const { org } = useSession()
+  const { org, caps } = useSession()
   const [search] = useSearchParams()
   const source = useSourceParam(search)
   const shiftParam = search.get('shift')
   const day = search.get('date')
   const status = search.get('status') ?? DEFAULT_FILTER
-  const { data, error } = useAsync(async () => {
+  const { data, error, reload } = useAsync(async () => {
     // очередь за день (из сводки руководителя): все доступные смены дня, смена не нужна
     if (day) return { shift: null, events: await queueOrAll(org!, { source, date: day }, status) }
     let shift = shiftParam
@@ -85,6 +85,16 @@ function StopIndex() {
     if (!shift) return { shift: null, events: [] as EventRow[] }
     return { shift, events: await queueOrAll(org!, { source, shift }, status) }
   }, [org, source, shiftParam, day, status])
+  const isStream = caps?.sources.some((s) => s.slug === source && s.kind === 'stream')
+  // Без явной смены подписываемся на весь источник: первая остановка может появиться в следующей смене.
+  const explicitScope = scopeParams(queueScope(search, null))
+  useLiveUpdates(
+    org,
+    { queue_source: source, queue_shift: explicitScope.shift, queue_date: explicitScope.date },
+    Boolean(isStream && !error && data?.events.length === 0),
+    10000,
+    () => reload(true),
+  )
   if (error || !data)
     return (
       <Shell crumbs={['События']}>

@@ -20,9 +20,10 @@ x-backend: &backend
 x-model-client: &model-client
   <<: *pg-client
   AI_PROVIDER: ${AI_PROVIDER:-openai}
-  AI_MODEL: ${AI_MODEL:-gpt-5-mini}
+  AI_MODEL: ${AI_MODEL:-}
   AI_EFFORT: ${AI_EFFORT:-low}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   RELEASE: ${RELEASE:-local}
 
 # Оба исполнителя используют образ, который собирает сервис миграций.
@@ -65,6 +66,7 @@ services:
       <<: *model-client
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       DEMO_MODE: ${DEMO_MODE:-off}
+      STREAM_AUTO_ASSESS: ${STREAM_AUTO_ASSESS:-true}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
     depends_on:
       migrate:

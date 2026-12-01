@@ -3,12 +3,16 @@
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
-from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy import Select, String, and_, any_, cast, column, func, literal, or_, select, update, values
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import InstrumentedAttribute, Session, defer
 
-from app.db.models.investigations import CauseAssessment
-from app.db.models.shifts import StopEvent
+from app.db.models.equipment import Machine
+from app.db.models.investigations import CauseAssessment, MasterDecision
+from app.db.models.shifts import Shift, StopEvent
+from app.db.types import UTCDateTime
 
 
 def _latest_id(event_id: str | InstrumentedAttribute[str]) -> Select[tuple[str]]:
@@ -33,6 +37,88 @@ def latest_assessments(db: Session, event_ids: Collection[str]) -> dict[str, Cau
         .options(defer(CauseAssessment.input_snapshot), defer(CauseAssessment.raw_output))
     )
     return {row.event_id: row for row in rows}
+
+
+def stream_queue_revision(db: Session, events: Select[tuple[StopEvent]]) -> int:
+    """Версия видимых остановок потока: закрытие STOP, каждая постановка и завершение оценки."""
+    stops = events.with_only_columns(StopEvent.id).subquery()
+    # Остановка остаётся одной строкой очереди при любом числе попыток ручного разбора.
+    revision = (
+        func.count(stops.c.id.distinct())
+        + func.count(CauseAssessment.id)
+        + func.count(CauseAssessment.id).filter(CauseAssessment.status != "running")
+    )
+    return db.scalar(
+        select(revision).select_from(stops).outerjoin(CauseAssessment, CauseAssessment.event_id == stops.c.id)
+    )
+
+
+def _unassessed_stops() -> Select[tuple[StopEvent]]:
+    has_attempt = select(CauseAssessment.id).where(CauseAssessment.event_id == StopEvent.id).exists()
+    has_decision = select(MasterDecision.id).where(MasterDecision.event_id == StopEvent.id).exists()
+    return select(StopEvent).where(~has_attempt, ~has_decision)
+
+
+class AssessmentWindow(NamedTuple):
+    """Окно новой записи потока. У мгновенного сообщения есть только время начала."""
+
+    shift_id: str
+    start: datetime
+    end: datetime | None
+
+
+def lock_unassessed_stream_stops(
+    db: Session, org_id: str, source_id: str, windows: Collection[AssessmentWindow], machines: Collection[str]
+) -> list[str]:
+    """Блокирует доступные остановки, в полуоткрытое окно которых попала новая запись потока."""
+    if not windows or not machines:
+        return []
+    affected = (
+        values(column("shift_id", String(36)), column("start", UTCDateTime()), column("end", UTCDateTime()))
+        .data(list(windows))
+        .cte("affected_windows")
+    )
+    window = affected.c
+    # Если вся пачка состоит из мгновенных сообщений, в VALUES столбец из одних NULL получает тип text.
+    touches_stop = (
+        select(window.shift_id)
+        .where(
+            window.shift_id == StopEvent.shift_id,
+            window.start < StopEvent.end,
+            or_(
+                and_(window.end.is_(None), window.start >= StopEvent.start),
+                cast(window.end, UTCDateTime()) > StopEvent.start,
+            ),
+        )
+        .exists()
+    )
+    query = (
+        _unassessed_stops()
+        .with_only_columns(StopEvent.id)
+        .join(StopEvent.shift)
+        .join(Shift.machine)
+        .where(
+            StopEvent.organization_id == org_id,
+            StopEvent.source_id == source_id,
+            touches_stop,
+            Machine.external_id.in_(machines),
+        )
+        .order_by(StopEvent.id)
+        .with_for_update(of=StopEvent)
+    )
+    return list(db.scalars(query))
+
+
+def unassessed_stops_by_id(db: Session, locked_ids: Collection[str]) -> list[StopEvent]:
+    """Перечитывает основания для первого разбора после блокировки и проверки актуальных прав.
+
+    В READ COMMITTED ручная оценка или решение, принятые во время ожидания блокировки,
+    видны только следующей команде. Связи остановка → смена → станок загружаются вместе.
+    """
+    if not locked_ids:
+        return []
+    selected = any_(literal(list(locked_ids), ARRAY(String(36))))
+    return list(db.scalars(_unassessed_stops().where(StopEvent.id == selected).order_by(StopEvent.id)))
 
 
 @dataclass(frozen=True, slots=True)

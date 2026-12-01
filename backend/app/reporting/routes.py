@@ -403,7 +403,11 @@ def open_subscription(
 async def resource_stream(
     request: Request, org_slug: str, subscription: tuple[StreamTarget, Snapshot] = Depends(open_subscription)
 ) -> AsyncIterator[ServerSentEvent]:
-    """Обновления выбранной смены, разбора остановки, очереди предложений или прогона. При подключении выдаёт ссылку на снимок."""
+    """Обновления выбранной смены, остановки, очереди или прогона. При подключении выдаёт ссылку на снимок.
+
+    В очереди внешнего потока событие proposals.changed сообщает в том числе о появлении остановки,
+    постановке первичной оценки и завершении анализа в пределах доступных смен.
+    """
     target, initial = subscription
     data = {**target.model_dump(mode="json", exclude_none=True), "href": initial.href}
     revision = initial.revision

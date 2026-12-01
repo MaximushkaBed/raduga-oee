@@ -67,6 +67,7 @@ class Settings:
     ai_provider: str
     ai_model: str
     ai_effort: str
+    stream_auto_assess: bool
     session_days: int
     cookie_secure: bool
     display_tz: str
@@ -101,6 +102,7 @@ def get_settings() -> Settings:
         ai_provider=model.ai_provider,
         ai_model=model.ai_model,
         ai_effort=model.ai_effort,
+        stream_auto_assess=(os.getenv("STREAM_AUTO_ASSESS") or "true").strip().lower() in {"true", "1", "on", "yes"},
         session_days=int(os.environ.get("SESSION_DAYS") or "7"),
         cookie_secure=(os.environ.get("COOKIE_SECURE") or "false").lower() == "true",
         display_tz=(os.environ.get("DISPLAY_TZ") or "Asia/Almaty"),

@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import uvicorn
+from test_live_ingestion import STREAM, event, start
 
 from app.db.types import utcnow
 from app.simulation.runner import SimulationRunner
@@ -201,6 +202,54 @@ def test_proposal_stream_follows_visible_queue(as_user, live_server):
             assert next_frame(lines) == (rev + 1, "proposals.changed", href)
             author.post(path + f"/{row.json()['id']}/withdraw").raise_for_status()
             assert next_frame(lines) == (rev + 2, "proposals.changed", href)
+
+
+def test_live_queue_reports_closed_stop_and_automatic_assessment(
+    as_user, live_server, assessment_worker, fake_model, monkeypatch
+):
+    """Открытая очередь перечитывает остановку до и после разбора; дубликат не меняет версию."""
+    monkeypatch.setenv("STREAM_AUTO_ASSESS", "true")
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-local-only")
+    fake_model(
+        {
+            "status": "proposed",
+            "category": "failure",
+            "evidence_ids": ["alarm"],
+            "conflict": False,
+            "explanation": "Сработала защита насоса.",
+        }
+    )
+    publisher = as_user("sergey")
+    shift = uuid4().hex
+    stopped = event(shift, "state_change", record_id="stop", start="2026-11-10T08:00:00+05:00", state="STOP")
+    resumed = event(shift, "state_change", record_id="run", start="2026-11-10T08:06:00+05:00", state="RUN")
+    alarm = event(shift, "message", record_id="alarm", time="2026-11-10T08:03:00+05:00", message="Защита насоса")
+    publisher.post(STREAM, json={"events": [start(shift), stopped]}).raise_for_status()
+    shifts = publisher.get(f"{ORG}/shifts", params={"source": "stream-01"}).json()["data"]
+    shift_id = next(row["id"] for row in shifts if row["external_id"] == shift)
+    params = {"queue_source": "stream-01", "queue_shift": shift_id}
+    with httpx.Client(base_url=live_server, cookies=dict(publisher.cookies), timeout=12) as viewer:
+        with viewer.stream("GET", f"{ORG}/stream", params=params) as response:
+            response.raise_for_status()
+            lines = response.iter_lines()
+            before, kind, href = next_frame(lines)
+            assert (before, kind) == (0, "snapshot")
+            assert viewer.get(href).json()["data"] == []
+            publisher.post(STREAM, json={"events": [resumed]}).raise_for_status()
+            assert next_frame(lines) == (1, "proposals.changed", href)
+            assert viewer.get(href).json()["data"][0]["assessment"] is None
+            publisher.post(STREAM, json={"events": [alarm]}).raise_for_status()
+            assert next_frame(lines) == (2, "proposals.changed", href)
+            pending = viewer.get(href).json()["data"][0]["assessment"]
+            assert pending["status"] == "running"
+            assert publisher.post(STREAM, json={"events": [resumed, alarm]}).json() == {"accepted": 0, "duplicate": 2}
+            with viewer.stream("GET", f"{ORG}/stream", params=params) as reconnect:
+                assert next_frame(reconnect.iter_lines()) == (2, "snapshot", href)
+            assert assessment_worker() == 1
+            assert next_frame(lines) == (3, "proposals.changed", href)
+            completed = viewer.get(href).json()["data"][0]["assessment"]
+            assert (completed["id"], completed["status"]) == (pending["id"], "proposed")
 
 
 def test_repair_stream_reports_event_transition(as_user, live_server):

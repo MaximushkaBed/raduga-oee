@@ -21,7 +21,7 @@ from time import monotonic
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.errors import not_found
 from app.core.timezone import iso
 from app.db.base import new_id
@@ -32,8 +32,9 @@ from app.db.models.investigations import CauseAssessment
 from app.db.models.shifts import StopEvent
 from app.db.session import session_factory
 from app.investigations import ai
-from app.investigations.evidence import assessment_input, evidence_for
+from app.investigations.evidence import assessment_input, evidence_for, evidence_for_events
 from app.investigations.policy import CATEGORY_TITLES
+from app.llm import provider
 from app.llm.port import ModelError
 from app.observability import log_event
 
@@ -113,20 +114,51 @@ def start_assessment(
         log_event(log, logging.INFO, "assessment.reused", assessment_id=existing.id)
         return existing
     inp = assessment_input(event, evidence_for(db, event))
-    settings = get_settings()
-    assessment = attempts.enqueue(
+    assessment = _enqueue(attempts, inp, get_settings(), active.user.id)
+    db.commit()
+    # Только после COMMIT: в журнале нет id задания, которого нет в очереди.
+    log_event(log, logging.INFO, "assessment.queued", assessment_id=assessment.id)
+    return assessment
+
+
+def _enqueue(attempts: EventAssessments, inp: ai.AssessmentInput, settings: Settings, actor_id: str) -> CauseAssessment:
+    return attempts.enqueue(
         provider=settings.ai_provider,
         model=settings.ai_model,
         prompt_version=ai.PROMPT_VERSION,
         input_snapshot={"stop": inp.stop, "records": inp.records},
         input_hash=inp.input_hash(),
         input_record_ids=[rec["record_id"] for rec in inp.records],
-        created_by=active.user.id,
+        created_by=actor_id,
     )
-    db.commit()
-    # Только после COMMIT: в журнале нет id задания, которого нет в очереди.
-    log_event(log, logging.INFO, "assessment.queued", assessment_id=assessment.id)
-    return assessment
+
+
+def enqueue_stream_assessments(
+    db: Session,
+    ctx: OrgContext,
+    source_id: str,
+    windows: set[assessment_crud.AssessmentWindow],
+    refresh_context: Callable[[], OrgContext],
+) -> list[CauseAssessment]:
+    """Добавляет первые оценки со свидетельствами в транзакцию доставки внешнего потока."""
+    if not windows:
+        return []
+    settings = get_settings()
+    if not settings.stream_auto_assess or not provider.is_configured():
+        return []
+    machines = ctx.machines_with("ai.ask") & ctx.machines_with("production.read")
+    locked = assessment_crud.lock_unassessed_stream_stops(db, ctx.org.id, source_id, windows, machines)
+    if not locked:
+        return []
+    active = refresh_context()
+    allowed = active.machines_with("ai.ask") & active.machines_with("production.read")
+    events = [e for e in assessment_crud.unassessed_stops_by_id(db, locked) if e.shift.machine.external_id in allowed]
+    records = evidence_for_events(db, [e.id for e in events])
+    return [
+        _enqueue(EventAssessments(db, e.id), assessment_input(e, records[e.id]), settings, active.user.id)
+        for e in events
+        if records.get(e.id)
+    ]
 
 
 @dataclass(frozen=True)

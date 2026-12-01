@@ -9,7 +9,9 @@ from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
+from app.db.crud.assessments import AssessmentWindow
 from app.db.session import get_db
+from app.investigations import assessments
 from app.observability import log_event
 from app.sources import queries, streaming
 from app.sources.schemas import StreamIn
@@ -27,7 +29,13 @@ def stream_events(
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
-    """Подтверждает новые события и повторы только после фиксации всей пачки."""
+    """Подтверждает новые события и повторы только после фиксации всей пачки.
+
+    Когда закрылась остановка или приняты её свидетельства, сервер может поставить первичный
+    разбор в очередь в той же транзакции. Для этого нужны настроенная модель, включённый авторазбор
+    и права отправителя на просмотр производства и запрос ИИ для станка. Результат доступен
+    в карточке остановки. Повтор доставки сохраняет прежнюю оценку и обычные счётчики приёма.
+    """
     if not ctx.can_any("sources.import"):
         raise forbidden("Нет доступа к приёму данных.")
     # Под одной блокировкой читаем исходные ключи и последний seq. Повтор после потерянного ответа
@@ -40,12 +48,28 @@ def stream_events(
         raise forbidden("Нет доступа к приёму данных.")
     source_id = src.id
     try:
+        machine_ids = set()
         for index, event in enumerate(body.events):
             machine = event.row.get("machine_id")
             if not isinstance(machine, str) or not machine.strip():
                 raise streaming.StreamError(index, "required", "machine_id")
             active.require("sources.import", machine.strip())
-        stats = streaming.ingest_events(db, active.org, src, [ev.model_dump() for ev in body.events])
+            machine_ids.add(machine.strip())
+
+        def refresh_after_stop_locks() -> OrgContext:
+            # Ожидание ручного решения задерживает фиксацию всей пачки, включая записи остальных станков.
+            current = refresh_org_context(request, db, org_slug)
+            for machine_id in machine_ids:
+                current.require("sources.import", machine_id)
+            return current
+
+        assessment_windows: set[AssessmentWindow] = set()
+        stats = streaming.ingest_events(
+            db, active.org, src, [ev.model_dump() for ev in body.events], assessment_windows=assessment_windows
+        )
+        queued = assessments.enqueue_stream_assessments(
+            db, active, source_id, assessment_windows, refresh_after_stop_locks
+        )
         db.commit()
     except streaming.StreamError as exc:
         db.rollback()
@@ -69,4 +93,13 @@ def stream_events(
         accepted=stats["accepted"],
         duplicate=stats["duplicate"],
     )
+    for assessment in queued:
+        log_event(
+            log,
+            logging.INFO,
+            "assessment.stream_queued",
+            source_id=source_id,
+            event_id=assessment.event_id,
+            assessment_id=assessment.id,
+        )
     return stats

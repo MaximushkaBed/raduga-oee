@@ -203,3 +203,39 @@ test('правка свидетельств требует прочитать н
   await save.click()
   await expect(page.locator('.decision-current')).toContainText('Осмотр выполнен')
 })
+
+test('открытая пустая очередь потока показывает первую закрытую остановку', async ({ page, loginAs }) => {
+  const api = await loginAs('sergey')
+  const source = 'stream-01'
+  const external = crypto.randomUUID()
+  const machine = { machine_id: 'TPA-02', shift_id: external }
+  const start = '2026-11-10T08:00:00+05:00'
+  const path = `/streams/${source}/events`
+  await api.post(path, {
+    events: [
+      {
+        type: 'shift',
+        row: {
+          ...machine,
+          start,
+          end: '2026-11-10T16:00:00+05:00',
+          product: 'Крышка',
+          planned_seconds: '28800',
+          target_good: '3600',
+          ideal_cycle_s: '24',
+          active_cavities: '4',
+        },
+      },
+      { type: 'state_change', row: { ...machine, record_id: 'stop', start, state: 'STOP' } },
+    ],
+  })
+  const shift = await api.shiftId(external, source)
+  await page.goto(`/events?source=${source}&shift=${shift}`)
+  await expect(page.getByRole('heading', { name: 'Событий нет' })).toBeVisible()
+  await api.post(path, {
+    events: [{ type: 'state_end', row: { ...machine, record_id: 'stop', end: '2026-11-10T08:10:00+05:00' } }],
+  })
+  const [stop] = await api.events(shift, source)
+  await expect(page).toHaveURL((url) => url.pathname === `/events/${stop.id}`)
+  await expect(page.getByRole('heading', { name: 'Остановка 08:00–08:10' })).toBeVisible()
+})

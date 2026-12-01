@@ -3,7 +3,7 @@
  * анализ ИИ и решение мастера. Сервер подменён моком `fetch`, поэтому проверяется и то, что уходит
  * в API (версия, ключ идемпотентности, параметры адреса), и то, что видит мастер.
  */
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Decision, EventDetail, EventRow } from '../shared/types'
@@ -827,6 +827,65 @@ describe('EventsPage: очередь событий', () => {
 })
 
 describe('EventsIndex: /events без выбранного события', () => {
+  const streamCaps = makeCaps(['production.read'], { sources: [{ slug: 'line', title: 'Линия', kind: 'stream' }] })
+
+  it('из пустой очереди потока открывает первую остановку новой смены по уведомлению источника', async () => {
+    const streams = new Map<string, EventTarget>()
+    vi.stubGlobal(
+      'EventSource',
+      class extends EventTarget {
+        constructor(url: string) {
+          super()
+          streams.set(url, this)
+        }
+        close() {}
+      },
+    )
+    let newShift = false
+    const old = makeShiftSummary({ id: 'shift-old', pending_events: 0 })
+    renderApp('/events?source=line', {
+      caps: streamCaps,
+      routes: {
+        ...pageRoutes(),
+        [`GET ${ORG}/shifts`]: () => reply({ data: newShift ? [old, makeShiftSummary({ pending_events: 1 })] : [old] }),
+        [`GET ${ORG}/events`]: (req) =>
+          reply({ data: req.search.get('shift') === 'shift-s01' ? [makeEventRow()] : [] }),
+      },
+    })
+    await screen.findByRole('heading', { name: 'Событий нет' })
+    const streamUrl = `${ORG}/stream?queue_source=line`
+    await waitFor(() => expect([...streams.keys()]).toContain(streamUrl))
+    newShift = true
+    await act(async () => {
+      streams.get(streamUrl)!.dispatchEvent(new Event('proposals.changed'))
+    })
+    await screen.findByRole('heading', { level: 2, name: 'Остановка 09:40–10:10' })
+    expect(location()).toBe('/events/S01-D0?source=line&shift=shift-s01&status=pending')
+  })
+
+  it('после отзыва доступа пустая очередь прекращает запасной опрос', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { fetch } = renderApp('/events?source=line&shift=shift-s01', {
+      caps: streamCaps,
+      routes: {
+        [`GET ${ORG}/events`]: sequence(
+          reply({ data: [] }),
+          reply({ data: [] }),
+          errorReply(403, 'forbidden', 'Доступ отозван.'),
+        ),
+      },
+    })
+    await screen.findByRole('heading', { name: 'Событий нет' })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Недостаточно прав для этого раздела.')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+    expect(fetch.callsTo('GET', `${ORG}/events`)).toHaveLength(3)
+  })
+
   it('без ?shift= берёт первую смену с остановками на проверке и открывает первое событие', async () => {
     const { fetch } = renderApp('/events?source=training-01', {
       caps: MASTER,

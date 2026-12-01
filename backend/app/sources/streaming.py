@@ -25,10 +25,8 @@ from app.db.crud import equipment as equipment_crud
 from app.db.crud import investigations as investigations_crud
 from app.db.crud import shifts as shifts_crud
 from app.db.crud import sources as sources_crud
+from app.db.crud.assessments import AssessmentWindow
 from app.db.models.accounts import Organization
-from app.db.models.shifts import (
-    StateObservation,
-)
 from app.db.models.sources import DataSource
 from app.db.types import utcnow
 from app.shifts.intervals import contains_instant
@@ -83,20 +81,6 @@ def _parse(etype: str, row: dict[str, str], index: int) -> dict:
     return parsed
 
 
-def _stop_event(db: Session, org_id: str, source_id: str, st: StateObservation):
-    """Создаёт StopEvent для закрытого STOP: разбирать незаконченную остановку нечего."""
-    if st.state == "STOP" and st.end is not None:
-        shifts_crud.create_stop_event(
-            db,
-            organization_id=org_id,
-            source_id=source_id,
-            shift_id=st.shift_id,
-            state_record_id=st.record_id,
-            start=st.start,
-            end=st.end,
-        )
-
-
 def _close_open_state(
     db: Session,
     org_id: str,
@@ -107,22 +91,33 @@ def _close_open_state(
     *,
     field: str,
     record_id: str | None = None,
-):
-    """Закрывает последнее наблюдение; после явного закрытия разрешает пробел до следующего."""
+) -> AssessmentWindow | None:
+    """Закрывает последнее наблюдение и возвращает границы созданной остановки."""
     latest = shifts_crud.last_state(db, shift_id)
     if record_id is not None and (latest is None or latest.record_id != record_id or latest.end is not None):
         raise StreamError(index, "state_not_open", "record_id")
     if latest is None:
-        return
+        return None
     if latest.end is not None:
         if at < latest.end:
             raise StreamError(index, "state_out_of_order", field)
-        return
+        return None
     if at <= latest.start:
         raise StreamError(index, "state_out_of_order", field)
     latest.end = at
     db.flush()
-    _stop_event(db, org_id, source_id, latest)
+    if latest.state != "STOP":
+        return None
+    shifts_crud.create_stop_event(
+        db,
+        organization_id=org_id,
+        source_id=source_id,
+        shift_id=shift_id,
+        state_record_id=latest.record_id,
+        start=latest.start,
+        end=at,
+    )
+    return AssessmentWindow(shift_id, latest.start, at)
 
 
 def ingest_events(
@@ -131,16 +126,21 @@ def ingest_events(
     source: DataSource,
     events: list[dict],
     available_at: list[datetime] | None = None,
+    *,
+    assessment_windows: set[AssessmentWindow] | None = None,
 ) -> dict:
     """Принимает пачку событий атомарно: при первой ошибке — StreamError, вызывающий откатывает транзакцию.
 
     events — словари {"type", "row"}; available_at[i] — момент, когда событие стало известно
     (эмулятор передаёт виртуальное время; без списка — момент приёма на сервере).
-    Возвращает счётчики {"accepted", "duplicate"}. Commit делает вызывающий.
+    Возвращает счётчики {"accepted", "duplicate"}. После успешного приёма добавляет в assessment_windows
+    интервалы новых закрытых остановок и заметок, а для новых сообщений — моменты их возникновения.
+    Commit делает вызывающий.
     """
     machines = {mc.external_id: mc for mc in equipment_crud.machines_for_org(db, org.id)}
     seq = sources_crud.last_sequence(db, source.id) or 0
     changed_shifts: set[str] = set()
+    new_windows: set[AssessmentWindow] = set()
     stats = {"accepted": 0, "duplicate": 0}
     now = utcnow()
     for i, ev in enumerate(events):
@@ -172,6 +172,7 @@ def ingest_events(
         )
         if duplicate_fact:
             raise StreamError(i, "conflict_existing_key", "cycle_no" if etype == "cycle" else None)
+        window = None
         if etype == "shift":
             # Смена уже есть в источнике, хотя её исходной записи нет: не перезаписываем молча.
             if shift is not None:
@@ -206,7 +207,7 @@ def ingest_events(
             closed = shifts_crud.shift_end_record(db, source.id, closed_key)
             if closed:
                 raise StreamError(i, "shift_closed", "shift_id")
-            _close_open_state(db, org.id, source.id, shift.id, p["start"], i, field="start")
+            window = _close_open_state(db, org.id, source.id, shift.id, p["start"], i, field="start")
             shifts_crud.create_state_observation(
                 db, shift_id=shift.id, record_id=p["record_id"], start=p["start"], end=None, state=p["state"]
             )
@@ -223,6 +224,7 @@ def ingest_events(
             shifts_crud.create_controller_message(
                 db, shift_id=shift.id, record_id=p["record_id"], time=p["time"], message=p["message"]
             )
+            window = AssessmentWindow(shift.id, p["time"], None)
         elif etype == "note":
             investigations_crud.create_master_note(
                 db,
@@ -233,6 +235,7 @@ def ingest_events(
                 comment=p["comment"],
                 origin="import",
             )
+            window = AssessmentWindow(shift.id, p["start"], p["end"])
         elif etype == "quality":
             shifts_crud.create_quality_summary(
                 db, shift_id=shift.id, scope=p["scope"], produced=p["produced"], rejected=p["rejected"]
@@ -240,7 +243,7 @@ def ingest_events(
         elif etype in {"state_end", "shift_end"}:
             if not shift.start < p["end"] <= shift.end:
                 raise StreamError(i, "outside_shift_window", "end")
-            _close_open_state(
+            window = _close_open_state(
                 db,
                 org.id,
                 source.id,
@@ -271,7 +274,11 @@ def ingest_events(
         db.flush()
         stats["accepted"] += 1
         changed_shifts.add(shift.id)
+        if assessment_windows is not None and window is not None:
+            new_windows.add(window)
     if changed_shifts:
         # Одна версия на принятую пачку каждой смены. Откат фактов откатывает и сигнал для графика.
         shifts_crud.increment_telemetry_revision(db, changed_shifts)
+    if assessment_windows is not None:
+        assessment_windows.update(new_windows)
     return stats
