@@ -39,6 +39,8 @@ jobs:
         run: ruff check app tests tools migrations/env.py && ruff format --check app tests tools migrations/env.py
       - name: Границы модулей
         run: lint-imports
+      - name: Проверка материалов кейса и контракта прав
+        run: python ../spec/checks/verify_materials.py
 
   tests:
     name: Тесты API и бизнес-логики

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate this input bundle; does not test a future implementation."""
+"""Проверка комплекта материалов кейса: исходных данных, макетов и контрактов."""
 from pathlib import Path
 import csv, hashlib, json, math, re
 from collections import Counter
@@ -73,10 +73,14 @@ for item in manifest:
     require(hashlib.sha256(p.read_bytes()).hexdigest()==item['sha256'],f'Changed screen {p}')
 for p in (ROOT/'contracts').glob('*.json'):json.loads(p.read_text())
 permissions=json.loads((ROOT/'contracts/permissions.json').read_text())
-require(len(permissions['roles'])==9 and len(permissions['permissions'])==30,'Permission contract size')
-grant=permissions['permissions']['decisions.confirm']['roles']
-require(grant==['master'],'Only Master confirms by default')
-require('production.read' in permissions['permissions'] and 'admin' not in permissions['permissions']['production.read']['roles'],'Admin production separation')
+role_count = len(permissions['roles'])
+grants = permissions['permissions']
+require(role_count == 9, 'Expected 9 roles in the permission contract')
+require(len(grants) == 32, 'Expected 32 permissions in the permission contract')
+require(grants['repairs.assign']['roles'] == ['master'], 'Only Master assigns repairs by default')
+require(grants['repairs.execute']['roles'] == ['maintenance'], 'Only Maintenance executes repairs by default')
+require(grants['decisions.confirm']['roles'] == ['master'], 'Only Master confirms by default')
+require('admin' not in grants['production.read']['roles'], 'Admin production separation')
 for p in ROOT.rglob('*.md'):
     for dest in re.findall(r'\[[^\]]*\]\(([^)]+)\)',p.read_text()):
         if '://' in dest or dest.startswith('#'):continue
@@ -84,5 +88,19 @@ for p in ROOT.rglob('*.md'):
         require(target.exists(),f'Broken Markdown link: {p.relative_to(ROOT)} -> {dest}')
 require(len(list((ROOT/'reference/presentation').glob('*.jpg')))==8,'Slide count')
 require(not any('jury' in str(p.relative_to(ROOT)).lower() for p in ROOT.rglob('*')),'Unexpected nonparticipant material')
-report={'status':'passed','scope':'Input materials only; future web application not implemented/tested by this script','participant_csv_files':14,'records':{k:len(v) for k,v in rows.items()},'screen_files':17,'roles':9,'permissions':30,'checks':['CSV relations and unique keys','state accounting and breaks','cycle/quality agreement','all shift expected metrics','S01 slowdown episodes','S08 rounding','S10 unknown totals','counterfactual arithmetic','screen hashes','JSON syntax','role separation','Markdown links','participant-only source selection']}
-print(json.dumps(report,ensure_ascii=False,indent=2))
+report = {
+    'status': 'passed',
+    'scope': 'Input materials and contracts',
+    'participant_csv_files': len(csv_paths),
+    'records': {name: len(records) for name, records in rows.items()},
+    'screen_files': len(manifest),
+    'roles': role_count,
+    'permissions': len(grants),
+    'checks': [
+        'CSV relations and unique keys', 'state accounting and breaks', 'cycle/quality agreement',
+        'all shift expected metrics', 'S01 slowdown episodes', 'S08 rounding', 'S10 unknown totals',
+        'counterfactual arithmetic', 'screen hashes', 'JSON syntax', 'role separation',
+        'Markdown links', 'participant-only source selection',
+    ],
+}
+print(json.dumps(report, ensure_ascii=False, indent=2))
