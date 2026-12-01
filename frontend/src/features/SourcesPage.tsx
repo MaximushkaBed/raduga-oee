@@ -26,9 +26,7 @@ export function SourcesPage() {
   const { org, caps } = useSession()
   const list = useAsync(() => api.get<{ data: SourceInfo[] }>(orgUrl(org!, '/sources')), [org])
   const canImport = caps?.permissions['sources.import']?.any
-  // Пока источник не выбран вручную — первый источник импорта CSV (kind = import), запасной — первый
-  // в списке. `GET /sources` не упорядочен по виду: «первый» мог оказаться потоком со станка, и учебный
-  // CSV ушёл бы туда. Жёсткое значение тоже нельзя — такого источника у организации может не быть.
+  // Сервер ставит данные кейса первыми среди импортов, если они есть у организации.
   const [picked, setSource] = useState<string | null>(null)
   const sources = list.data?.data ?? []
   const source = picked ?? (sources.find((s) => s.kind === 'import') ?? sources[0])?.slug ?? ''

@@ -52,12 +52,6 @@ CAPABILITY_PERMISSIONS = (
     "demos.use",
 )
 
-# Порядок источников в переключателе: учебный импорт, поток со станка, прогоны, витрина; прочие — в конце.
-# Первый источник интерфейс открывает по умолчанию, поэтому витрина (демо-участок) идёт после рабочих.
-SOURCE_KIND_ORDER = {"import": 0, "stream": 1, "replay": 2, "showcase": 3}
-SOURCE_KIND_OTHER = 9
-
-
 # =====================================================================================================
 # Вход и профиль
 # =====================================================================================================
@@ -110,11 +104,8 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 @router.get("/organizations/{org_slug}/capabilities")
 def capabilities(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Роли, разрешения по станкам и источники — только для отображения интерфейса. Требуется членство."""
-    sources = sorted(
-        sources_crud.sources_for_org(db, ctx.org.id),
-        key=lambda s: (SOURCE_KIND_ORDER.get(s.kind, SOURCE_KIND_OTHER), s.slug),
-    )
+    """Роли и права участника. Первый доступный источник — выбор по умолчанию, с приоритетом импорта кейса."""
+    sources = sources_crud.sources_for_org(db, ctx.org.id)
     return {
         "organization": {"slug": ctx.org.slug, "title": ctx.org.title},
         "roles": sorted(ctx.roles),

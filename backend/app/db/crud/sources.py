@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import Row, func, select, tuple_
+from sqlalchemy import Row, case, func, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.db.models.shifts import (
@@ -13,8 +13,14 @@ from app.db.models.sources import DataSource, ImportBatch, RawRecord, SourceFile
 
 
 def sources_for_org(db: Session, org_id: str) -> Sequence[DataSource]:
-    """Источники одной организации для каталогов и проверки возможностей."""
-    return db.scalars(select(DataSource).where(DataSource.organization_id == org_id)).all()
+    """Первым для выбора идёт импорт кейса, затем остальные импорты, поток, повторы и витрина."""
+    kind_order = case({"import": 0, "stream": 1, "replay": 2, "showcase": 3}, value=DataSource.kind, else_=9)
+    case_import = (DataSource.kind == "import") & (DataSource.slug == "training-01")
+    return db.scalars(
+        select(DataSource)
+        .where(DataSource.organization_id == org_id)
+        .order_by(kind_order, case_import.desc(), DataSource.slug)
+    ).all()
 
 
 def get_data_source(db: Session, identifier: str) -> DataSource | None:

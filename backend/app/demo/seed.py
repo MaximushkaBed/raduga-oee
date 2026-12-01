@@ -59,7 +59,7 @@ def _ensure_org_catalog(db, slug: str, title: str, spec: dict) -> Organization:
         DataSource,
         organization_id=org.id,
         slug="training-01",
-        defaults={"title": "Учебный набор", "kind": "import"},
+        defaults={"title": "Данные кейса · S01–S10", "kind": "import"},
     )
     demo_crud.get_or_create_seed_record(
         db,

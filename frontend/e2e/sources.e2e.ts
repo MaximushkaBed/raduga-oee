@@ -23,8 +23,17 @@ const counts = (page: Page, schema: string) =>
     .filter({ has: page.getByRole('cell', { name: schema, exact: true }) })
     .getByRole('cell')
 
-// Регрессия двух исправленных багов SourcesPage: источник по умолчанию — импорт CSV (`kind === 'import'`),
-// а не первый из `GET /sources` («Поток со станка»); код `shift_already_imported` показывается понятным текстом.
+test('смены открываются на данных кейса, явный выбор остаётся при обновлении страницы', async ({ page, loginAs }) => {
+  await loginAs('anna')
+  await page.goto('/shifts')
+  const picker = page.getByRole('combobox', { name: 'Источник данных' })
+  await expect(picker).toHaveValue('training-01')
+  await expect(picker.locator('option:checked')).toHaveText('Данные кейса · S01–S10')
+  await picker.selectOption('stream-01')
+  await expect(page).toHaveURL(/source=stream-01/)
+  await page.reload()
+  await expect(picker).toHaveValue('stream-01')
+})
 
 test.describe('Источники: предпросмотр CSV', () => {
   test('повтор той же смены — только дубликаты, принять нечего (D05)', async ({ page, loginAs }) => {

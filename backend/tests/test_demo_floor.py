@@ -68,19 +68,24 @@ def test_seed_imports_once_and_day_has_every_outcome():
     assert outcome == {"TPA-01": "below", "TPA-02": "ok", "TPA-03": "ok", "TPA-04": "below", "TPA-05": "none"}
 
 
-def test_showcase_source_is_listed_after_working_sources(as_user):
-    """Интерфейс открывает первый источник: витрина не должна вытеснить учебный набор, даже по алфавиту."""
+def test_case_source_is_first_in_both_selectors(as_user):
+    """Даже более ранний по алфавиту импорт оставляет данные кейса первым выбором."""
     with session_factory()() as db:
         org = db.scalar(select(Organization).where(Organization.slug == "raduga-demo"))
         src = DataSource(organization_id=org.id, slug="aaa-showcase", title="Витрина", kind=floor.SOURCE_KIND)
-        db.add(src)
+        extra = DataSource(organization_id=org.id, slug="aaa-import", title="Архив", kind="import")
+        db.add_all([src, extra])
         db.commit()
-        src_id = src.id
+        src_id, extra_id = src.id, extra.id
     try:
-        sources = as_user("anna").get("/api/v1/organizations/raduga-demo/capabilities").json()["sources"]
-        assert sources[0]["slug"] == "training-01"
-        assert sources[-1]["slug"] == "aaa-showcase"
+        client = as_user("anna")
+        for route, field in [("capabilities", "sources"), ("sources", "data")]:
+            sources = client.get(f"/api/v1/organizations/raduga-demo/{route}").json()[field]
+            assert sources[0]["slug"] == "training-01"
+            assert sources[0]["title"] == "Данные кейса · S01–S10"
+            assert sources[-1]["slug"] == "aaa-showcase"
     finally:
         with session_factory()() as db:
             db.delete(db.get(DataSource, src_id))
+            db.delete(db.get(DataSource, extra_id))
             db.commit()

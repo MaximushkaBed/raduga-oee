@@ -33,7 +33,7 @@ RAW_RECORDS_LIMIT = 5000
 
 @router.get("/organizations/{org_slug}/sources")
 def sources(ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
-    """Источники и пакеты импорта (метаданные, без содержимого строк). Право sources.metadata.read."""
+    """Метаданные источников и пакетов по праву sources.metadata.read. Порядок источников совпадает с capabilities."""
     if not ctx.can_any("sources.metadata.read"):
         raise forbidden("Нет доступа к источникам.")
     out = []
