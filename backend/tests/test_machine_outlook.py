@@ -15,6 +15,7 @@ def test_outlook_on_training_set(as_user):
     tpa1, tpa2 = body["machines"]
     # у TPA-01 пять полных смен: прогноз по ним, план следующей — как последняя, через сутки
     f = tpa1["forecast"]
+    assert f["shortfall_warning"] == (f["predicted_good"] < tpa1["next"]["target_good"])
     assert f["model"] == MODEL_VERSION and f["n_observations"] == 5
     assert f["range_low"] <= f["predicted_good"] <= f["range_high"]
     assert tpa1["next"] == {**tpa1["next"], "assumed": True, "target_good": 1500, "date": "2026-11-06"}
@@ -43,3 +44,29 @@ def test_machine_filter_and_access(as_user):
 def test_outlook_errors(as_user, user, params, status):
     r = as_user(user).get(f"{ORG}/outlook", params=params)
     assert r.status_code == status
+
+
+def test_outlook_resets_samples_on_change_of_product():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.reporting.machine_outlook import _machine_outlook
+
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    shifts = [
+        SimpleNamespace(
+            id=str(i),
+            external_id=str(i),
+            start=start + timedelta(days=i),
+            end=start + timedelta(days=i, hours=8),
+            target_good=10,
+            product=product,
+            active_cavities=2,
+            planned_seconds=27000,
+            ideal_cycle_s=30,
+        )
+        for i, product in enumerate(["А", "А", "А", "Б"])
+    ]
+    calcs = [dict(complete=True, good=10, open=False, incomplete_reasons=[]) for _ in shifts]
+    result = _machine_outlook("М", "Б", shifts, calcs)
+    assert result["forecast"] is None and len(result["history"]) == 4

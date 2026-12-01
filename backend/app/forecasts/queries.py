@@ -17,10 +17,11 @@ from app.db.crud import simulation as simulation_crud
 from app.db.models.forecasts import Forecast, ForecastEvaluation
 from app.db.models.simulation import SimulationRun
 from app.forecasts import baseline, forecasting
+from app.forecasts.verification import ForecastSummary, PlanCheck
 from app.simulation.runs import get_run, run_dict, run_machine
 
 
-def _evaluation_dict(ev: ForecastEvaluation) -> dict:
+def _evaluation_dict(ev: ForecastEvaluation, plan: PlanCheck) -> dict:
     """Возвращает результат одной проверки с версией принятого факта."""
     return {
         "revision": ev.revision,
@@ -29,6 +30,7 @@ def _evaluation_dict(ev: ForecastEvaluation) -> dict:
         "actual_good": ev.actual_good,
         "abs_error": ev.abs_error,
         "in_range": ev.in_range,
+        "shortfall_outcome": plan.outcome(ev.actual_good) if ev.status == "evaluated" else None,
         "reason": ev.reason,
         "evaluated_at": iso(ev.evaluated_at),
     }
@@ -44,7 +46,7 @@ def _issued_forecasts(db: Session, run: SimulationRun) -> list[dict]:
         item = issued[forecast.id]
         if evaluation is not None:
             item["target_shift_id"] = shift_id
-            item["evaluation"] = _evaluation_dict(evaluation)
+            item["evaluation"] = _evaluation_dict(evaluation, PlanCheck(forecast.predicted_good, forecast.target_good))
             item["evaluation_history"].append(item["evaluation"])
     return list(issued.values())
 
@@ -64,6 +66,7 @@ def _forecast_dict(f: Forecast) -> dict:
         "target_shift_id": None,
         "model_version": f.model_version,
         "predicted_good": f.predicted_good,
+        "shortfall_warning": PlanCheck(f.predicted_good, f.target_good).warning,
         "range_low": f.range_low,
         "range_high": f.range_high,
         "n_observations": f.n_observations,
@@ -83,9 +86,7 @@ def forecast_view(db: Session, run: SimulationRun) -> dict:
     hist = forecasting.history(db, run.source_id, run.virtual_now)
     issued = _issued_forecasts(db, run)
     current = next((f for f in reversed(issued) if f["evaluation"] is None), None)
-    checked = [f for f in issued if f["evaluation"] and f["evaluation"]["status"] == "evaluated"]
     complete = [h for h in hist if h["complete"]]
-    mean_abs_error = (sum(f["evaluation"]["abs_error"] for f in checked) / len(checked)) if checked else None
     return {
         "as_of": iso(run.virtual_now),
         "observations": [
@@ -102,14 +103,7 @@ def forecast_view(db: Session, run: SimulationRun) -> dict:
         ],
         "forecasts": issued,
         "current": current,
-        "summary": {
-            "issued": len(issued),
-            "evaluated": len(checked),
-            "in_range": sum(1 for f in checked if f["evaluation"]["in_range"]),
-            "deferred": sum(1 for f in issued if f["evaluation"] and f["evaluation"]["status"] == "deferred"),
-            "pending": sum(1 for f in issued if f["evaluation"] is None),
-            "mean_abs_error": mean_abs_error,
-        },
+        "summary": ForecastSummary.from_evaluations([f["evaluation"] for f in issued]),
         "history_needed": max(0, baseline.MIN_HISTORY - len(complete)),
         "min_history": baseline.MIN_HISTORY,
         "model_version": baseline.MODEL_VERSION,

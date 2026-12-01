@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -22,6 +23,8 @@ from app.db.crud.shifts import cycle_page_rows as cycle_page_rows
 from app.db.crud.shifts import latest_quality as latest_quality
 from app.db.crud.shifts import shift_events as shift_events
 from app.db.models.shifts import (
+    PlannedBreak,
+    QualitySummary,
     Shift,
     StateObservation,
 )
@@ -111,6 +114,34 @@ def shift_input(db: Session, shift: Shift, with_cycles: bool = True) -> metrics.
     # Зафиксированные после чтения циклов часы не отстают от уже выбранных фактов прогона.
     source = sources_crud.get_data_source(db, shift.source_id)
     observations = ShiftObservations.read(db, shift, source)
+    return _input_from_rows(shift, observations, breaks, quality, cycles, with_cycles)
+
+
+def archive_inputs(db: Session, shifts: Sequence[Shift]) -> Iterator[tuple[Shift, metrics.ShiftIn]]:
+    """Собирает факты импортированных смен без чтения отдельных циклов и обращения к БД в цикле."""
+    if not shifts:
+        return
+    states, breaks, summaries = shifts_crud.archive_observations(db, [s.id for s in shifts])
+    by_shift = defaultdict(list)
+    for st in states:
+        by_shift[st.shift_id].append(metrics.StateIn(st.record_id, st.start, st.end, st.state))
+    pauses = defaultdict(list)
+    for pause in breaks:
+        pauses[pause.shift_id].append(pause)
+    quality = {q.shift_id: q for q in summaries}
+    for shift in shifts:
+        observations = ShiftObservations(by_shift[shift.id], None, False)
+        yield shift, _input_from_rows(shift, observations, pauses[shift.id], quality.get(shift.id), [], False)
+
+
+def _input_from_rows(
+    shift: Shift,
+    observations: ShiftObservations,
+    breaks: Sequence[PlannedBreak],
+    quality: QualitySummary | None,
+    cycles: list[metrics.CycleIn],
+    with_cycles: bool,
+) -> metrics.ShiftIn:
     return metrics.ShiftIn(
         start=shift.start,
         end=shift.end,

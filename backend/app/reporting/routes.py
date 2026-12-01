@@ -19,6 +19,7 @@ from app.accounts.dependencies import org_context, refresh_org_context
 from app.core.config import API_PREFIX
 from app.core.errors import forbidden
 from app.db.session import get_db, session_factory
+from app.forecasts.schemas import ArchiveCheckOut
 from app.investigations.review import ShiftReview
 from app.observability.formatter import log_event
 from app.reporting import analytics_report, report_docx, screen_explanations, shift_analysis
@@ -27,6 +28,7 @@ from app.reporting import search as production_search
 from app.reporting.correlations import correlation_report
 from app.reporting.dashboard import analytics_dashboard
 from app.reporting.explanations import answer_offline, no_history
+from app.reporting.forecast_check import archive_forecast_check
 from app.reporting.machine_explanation import MachineSnapshot
 from app.reporting.machine_history import machine_history, visible_machine
 from app.reporting.machine_outlook import machine_outlook
@@ -207,6 +209,24 @@ def overview(
         raise forbidden("Нет доступа к производственным данным.")
     src = source_queries.get_source(db, ctx, source)
     return shift_overview.overview_summary(db, ctx, src, date)
+
+
+@router.get("/organizations/{org_slug}/machines/{machine}/forecast-check", response_model=ArchiveCheckOut)
+def machine_forecast_check(
+    machine: str,
+    source: str,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    ctx: OrgContext = Depends(org_context),
+    db: Session = Depends(get_db),
+):
+    """Проверка прогноза по последним архивным сменам станка. Требуется production.read на станок."""
+    equipment = visible_machine(db, ctx, machine)
+    src = source_queries.get_source(db, ctx, source)
+    if src.kind != "import":
+        raise HTTPException(
+            409, {"code": "archive_required", "message": "Выберите источник с импортированными сменами."}
+        )
+    return archive_forecast_check(db, equipment, src, limit)
 
 
 @router.get("/organizations/{org_slug}/machines/{machine}/history", response_model=MachineHistory)

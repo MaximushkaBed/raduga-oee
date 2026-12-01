@@ -29,6 +29,7 @@ from app.db.crud import shifts as shifts_crud
 from app.db.crud.forecasts import target_shift_id_at as target_shift_id_at
 from app.db.models.forecasts import Forecast
 from app.forecasts.baseline import MODEL_VERSION, ShiftPlan, predict
+from app.forecasts.verification import check_output
 from app.observability import log_event
 from app.shifts import metrics
 from app.shifts.queries import shift_input
@@ -80,6 +81,7 @@ def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> int:
         # и приписывать ему сегодняшнюю ревизию нельзя.
         if last and last.actual_revision is None and (last.actual_good, last.reason) == (good, reason):
             continue
+        error, in_range = check_output(forecast.predicted_good, forecast.range_low, forecast.range_high, good)
         evaluation = forecasts_crud.create_forecast_evaluation(
             db,
             forecast_id=forecast.id,
@@ -90,8 +92,8 @@ def evaluate_due(db: Session, run_id: str, source_id: str, at: datetime) -> int:
             status="evaluated" if calc["complete"] else "deferred",
             reason=reason,
             actual_good=good,
-            abs_error=abs(good - forecast.predicted_good) if good is not None else None,
-            in_range=forecast.range_low <= good <= forecast.range_high if good is not None else None,
+            abs_error=error,
+            in_range=in_range,
         )
         added.append(evaluation)
     db.flush()

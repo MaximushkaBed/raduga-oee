@@ -241,6 +241,8 @@ def test_forecast_issued_at_cutoff_and_evaluated_later(as_user, fake_model):
     f = v["current"]
     assert f["target_shift"] == "D04" and f["n_observations"] == 3 and f["cutoff"] == v["as_of"]
     assert f["range_low"] <= f["predicted_good"] <= f["range_high"] and f["evaluation"] is None
+    assert f["shortfall_warning"] == (f["predicted_good"] < f["target_good"])
+    assert v["summary"]["in_range_share"] is None
     assert f["target_shift_id"] is None  # результат целевой смены ещё не наступил
     issued = dict(f)
     c.post(url, json={"action": "next_shift"})
@@ -619,6 +621,10 @@ def test_late_quality_revises_forecast_evaluation(as_user, monkeypatch, single_s
     assert actual["evaluation"]["abs_error"] == abs(actual["predicted_good"] - actual["evaluation"]["actual_good"])
     assert actual["evaluation_history"] == [deferred, actual["evaluation"]]
     assert view["summary"]["evaluated"] == 1 and view["summary"]["deferred"] == 0
+    assert deferred["shortfall_outcome"] is None
+    assert view["summary"]["in_range_share"] == int(actual["evaluation"]["in_range"])
+    assert view["summary"]["shortfall_checks"][actual["evaluation"]["shortfall_outcome"]] == 1
+    assert sum(view["summary"]["shortfall_checks"].values()) == 1
     for key in ("cutoff", "issued_at", "basis", "predicted_good", "range_low", "range_high"):
         assert actual[key] == initial[key]
     _advance(run["id"])

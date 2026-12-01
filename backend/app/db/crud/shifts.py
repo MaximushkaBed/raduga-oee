@@ -4,6 +4,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 
 from sqlalchemy import Row, distinct, func, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, contains_eager
 
 from app.db.models.equipment import Machine
@@ -77,6 +78,19 @@ def stop_windows(db: Session, shift_ids: Collection[str]) -> Sequence[Row]:
             StopEvent.shift_id.in_(shift_ids)
         )
     ).all()
+
+
+def archive_observations(db: Session, shift_ids: Collection[str]):
+    """Читает ленты, перерывы и последнюю сводку каждой смены одним запросом на таблицу."""
+    states = db.scalars(select(StateObservation).where(StateObservation.shift_id.in_(shift_ids))).all()
+    breaks = db.scalars(select(PlannedBreak).where(PlannedBreak.shift_id.in_(shift_ids))).all()
+    quality = db.scalars(
+        select(QualitySummary)
+        .ext(distinct_on(QualitySummary.shift_id))
+        .where(QualitySummary.shift_id.in_(shift_ids))
+        .order_by(QualitySummary.shift_id, QualitySummary.revision.desc())
+    ).all()
+    return states, breaks, quality
 
 
 def recent_for_machine(db: Session, machine_id: str, source_id: str, limit: int) -> Sequence[Shift]:

@@ -88,3 +88,58 @@ def test_arbitrary_shift_ids_give_same_forecasts_as_d_series(as_user, monkeypatc
     first = odd["forecasts"][0]
     assert first["evaluation"]["status"] == "evaluated" and first["target_shift_id"]  # факт найден по своему ID
     assert odd["forecasts"][1]["evaluation"] is None  # целевая смена ещё не закрыта
+
+
+@pytest.mark.parametrize(
+    ("predicted", "actual", "target", "warning", "outcome"),
+    [
+        (9, 0, 10, True, "confirmed"),
+        (9, 10, 10, True, "false_alarm"),
+        (10, 9, 10, False, "missed"),
+        (10, 10, 10, False, "correctly_clear"),
+        (9, None, 10, True, None),
+        (0, 0, 0, None, None),
+    ],
+)
+def test_plan_warning_compares_exact_counts(predicted, actual, target, warning, outcome):
+    from app.forecasts.verification import PlanCheck
+
+    plan = PlanCheck(predicted, target)
+    assert plan.warning is warning
+    assert plan.outcome(actual) == outcome
+
+
+def test_archive_forecast_checks_each_cutoff_in_machine_scope(as_user, capture_sql):
+    c = as_user("sergey")
+    url = f"{ORG}/machines/TPA-01/forecast-check"
+    params = {"source": "training-01"}
+    with capture_sql() as statements:
+        response = c.get(url, params=params)
+    response.raise_for_status()
+    view = response.json()
+    assert view["mode"] == "archive_replay"
+    assert view["insufficient_history"] == 3 and view["shifts_in_window"] == 5
+    assert [(row["shift"], row["inputs"], row["predicted_good"], row["actual_good"]) for row in view["checks"]] == [
+        ("S07", ["S01", "S03", "S05"], 1397, 1437),
+        ("S09", ["S01", "S03", "S05", "S07"], 1438, 1438),
+    ]
+    assert view["summary"]["mean_abs_error"] == 20
+    assert view["summary"]["in_range_share"] == 1 and view["summary"]["shortfall_checks"]["confirmed"] == 2
+    with capture_sql() as fewer:
+        small = c.get(url, params={**params, "limit": 2}).json()
+    assert small["checks"] == [] and small["summary"]["in_range_share"] is None
+    assert len(fewer) == len(statements)
+    assert not any("from cycles" in sql for sql in statements)
+
+    other = url.replace("TPA-01", "TPA-02")
+    view = c.get(other, params=params).json()
+    checked, deferred = view["checks"]
+    assert checked["shift"] == "S08" and checked["shortfall_outcome"] == "missed" and checked["in_range"]
+    assert checked["actual_good"] == checked["target_good"] - 1
+    assert deferred["shift"] == "S10" and "no_signal" in deferred["incomplete_reasons"]
+    assert deferred["actual_good"] is deferred["in_range"] is deferred["shortfall_outcome"] is None
+    assert view["summary"]["evaluated"] == view["summary"]["deferred"] == 1
+    assert view["summary"]["shortfall_checks"]["missed"] == 1
+    assert c.get(url, params={"source": "stream-01"}).status_code == 409
+    assert as_user("dmitry").get(other, params=params).status_code == 404
+    assert c.get(url.replace("raduga-demo", "org-b"), params=params).status_code == 404
