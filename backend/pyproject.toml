@@ -75,6 +75,7 @@ source_modules = [
     "app.shifts.history",
     "app.shifts.analytics",
     "app.forecasts.baseline",
+    "app.forecasts.verification",
     "app.investigations.policy",
 ]
 forbidden_modules = ["fastapi", "sqlalchemy", "pydantic", "openai", "app.db", "app.llm"]

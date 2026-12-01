@@ -411,7 +411,10 @@ export interface Draft {
 }
 
 /** Проверка прогноза по факту; `deferred` — целевая смена с неполными данными, сравнивать не с чем. */
+export type ShortfallOutcome = 'confirmed' | 'false_alarm' | 'missed' | 'correctly_clear'
+
 export interface ForecastEval {
+  shortfall_outcome?: ShortfallOutcome | null
   status: 'evaluated' | 'deferred'
   actual_good: number | null
   abs_error: number | null
@@ -422,6 +425,7 @@ export interface ForecastEval {
 
 /** Выпущенный прогноз годных на одну смену вперёд; после выпуска не меняется. */
 export interface ForecastInfo {
+  shortfall_warning?: boolean | null
   id: string
   run_id: string
   issued_at: string
@@ -466,6 +470,8 @@ export interface ForecastView {
     in_range: number
     deferred: number
     pending: number
+    in_range_share?: number | null
+    shortfall_checks?: Record<ShortfallOutcome, number>
     mean_abs_error: number | null
   }
   history_needed: number

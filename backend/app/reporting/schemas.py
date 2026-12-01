@@ -580,6 +580,7 @@ class OutlookPlan(BaseModel):
 
 
 class OutlookForecast(BaseModel):
+    shortfall_warning: bool | None
     predicted_good: int
     range_low: int
     range_high: int

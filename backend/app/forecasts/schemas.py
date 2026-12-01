@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.forecasts.verification import ForecastSummary, WarningOutcome
+
 
 class ForecastEvaluationOut(BaseModel):
     revision: int
@@ -11,6 +13,7 @@ class ForecastEvaluationOut(BaseModel):
     status: Literal["deferred", "evaluated"]
     actual_good: int | None
     abs_error: int | None
+    shortfall_outcome: WarningOutcome | None
     in_range: bool | None
     reason: str | None
     evaluated_at: str
@@ -27,6 +30,7 @@ class ForecastOut(BaseModel):
     target_good: int
     target_shift_id: str | None
     model_version: str
+    shortfall_warning: bool | None = Field(description="Точечный прогноз ниже положительного задания.")
     predicted_good: int
     range_low: int
     range_high: int
@@ -41,7 +45,7 @@ class ForecastViewOut(BaseModel):
     observations: list[dict]
     forecasts: list[ForecastOut]
     current: ForecastOut | None
-    summary: dict
+    summary: ForecastSummary
     history_needed: int
     min_history: int
     model_version: str
@@ -61,3 +65,33 @@ class ForecastDetailOut(BaseModel):
     run: dict
     forecast: ForecastOut
     view: ForecastViewOut
+
+
+class ArchiveForecast(BaseModel):
+    """Расчёт по архиву на начало одной смены и проверка по её последнему доступному факту."""
+
+    shift: str
+    shift_id: str
+    cutoff: str
+    target_good: int
+    inputs: list[str]
+    predicted_good: int
+    range_low: int
+    range_high: int
+    actual_good: int | None
+    incomplete_reasons: list[str]
+    in_range: bool | None
+    abs_error: int | None
+    shortfall_warning: bool | None
+    shortfall_outcome: WarningOutcome | None
+
+
+class ArchiveCheckOut(BaseModel):
+    mode: Literal["archive_replay"] = "archive_replay"
+    machine: str
+    source: str
+    model_version: str
+    shifts_in_window: int
+    insufficient_history: int
+    checks: list[ArchiveForecast]
+    summary: ForecastSummary
