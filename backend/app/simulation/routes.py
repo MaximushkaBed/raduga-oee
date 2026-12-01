@@ -22,6 +22,7 @@ from app.observability import log_event
 from app.shifts import queries as shift_queries
 from app.simulation import emulator, scenarios
 from app.simulation import runs as run_queries
+from app.simulation.ai import GenerationIntent
 from app.simulation.schemas import CommandIn, ComparisonIn, DraftIn, DraftPatchIn, RunIn, ScenarioRunIn
 
 log = logging.getLogger(__name__)
@@ -126,11 +127,14 @@ def draft_generate(
     org_slug: str,
     draft_id: str,
     request: Request,
+    intent: GenerationIntent = "interpret",
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
 ):
-    """Предложить условия по описанию владельца. Ответ относится к ревизии черновика на момент запроса."""
-    draft = scenarios.generate(db, ctx, draft_id, refresh_context=lambda: refresh_org_context(request, db, org_slug))
+    """По умолчанию переводит описание в условия. intent=suggest предлагает альтернативу текущей ревизии."""
+    draft = scenarios.generate(
+        db, ctx, draft_id, refresh_context=lambda: refresh_org_context(request, db, org_slug), intent=intent
+    )
     return scenarios.draft_dict(db, draft)
 
 

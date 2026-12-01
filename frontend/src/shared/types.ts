@@ -358,6 +358,8 @@ export interface RunInfo {
   }
 }
 
+export type StopProfile = 'mixed' | 'none' | 'changeover' | 'short_failures'
+
 /** Условия сценария, которые проверяет сервер перед запуском. */
 export interface ScenarioSpec {
   name: string
@@ -372,7 +374,14 @@ export interface ScenarioSpec {
     break_minutes: number
   }
   baseline: { ideal_cycle_s: number; active_cavities: number; target_good: number }
-  effects: { cycle_multiplier_end: number; reject_rate: number; raw_material_delays: boolean; signal_gaps: boolean }
+  effects: {
+    cycle_multiplier_end: number
+    reject_rate: number
+    raw_material_delays: boolean
+    signal_gaps: boolean
+    /** В ранее опубликованных сценариях отсутствие поля означает смешанные остановки. */
+    stop_profile?: StopProfile
+  }
 }
 
 export interface ScenarioInfo {

@@ -95,6 +95,12 @@
         "signal_gaps"
       ],
       "properties": {
+        "stop_profile": {
+          "type": "string",
+          "enum": ["mixed", "none", "changeover", "short_failures"],
+          "default": "mixed",
+          "description": "Режим фоновых остановок. Задержки сырья и пропуски связи задаются отдельно."
+        },
         "cycle_multiplier_end": {
           "type": "number",
           "minimum": 1,

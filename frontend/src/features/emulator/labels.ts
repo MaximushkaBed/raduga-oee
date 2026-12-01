@@ -3,6 +3,7 @@
  * состояние станка на живом экране. Только отображение — состояние прогона ведёт сервер.
  */
 import { int, minutes, pct, STATE_TITLES } from '../../shared/format'
+import { STOP_PROFILE_LABELS } from '../../shared/stopProfiles'
 import type { LiveMetrics, RunInfo, ScenarioSpec } from '../../shared/types'
 import { SHIFT_SECONDS } from './constants'
 
@@ -47,6 +48,9 @@ export function runTemplateTitle(r: RunInfo): string {
 /** Условия сценария одной строкой: только включённые эффекты, брак — всегда. */
 export function scenarioConditions(effects: ScenarioSpec['effects']): string {
   return [
+    effects.stop_profile && effects.stop_profile !== 'mixed'
+      ? STOP_PROFILE_LABELS[effects.stop_profile].toLowerCase()
+      : null,
     effects.cycle_multiplier_end > 1 ? `цикл до ×${effects.cycle_multiplier_end}` : null,
     effects.raw_material_delays ? 'перебои сырья' : null,
     effects.signal_gaps ? 'пропуски связи' : null,

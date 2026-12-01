@@ -36,7 +36,11 @@ class DraftPatchIn(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     schedule: dict | None = None
     baseline: dict | None = None
-    effects: dict | None = None
+    effects: dict | None = Field(
+        default=None,
+        description="Условия прогона. stop_profile: mixed, none, changeover или short_failures. "
+        "Задержки сырья и пропуски связи задаются отдельно.",
+    )
 
 
 class ScenarioRunIn(BaseModel):

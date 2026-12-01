@@ -2,8 +2,8 @@
 
 Поток работы (экраны 05, 06, 11):
 - черновик создаётся с действующим нормативом станка и условиями по умолчанию;
-- ИИ по описанию словами предлагает только четыре параметра эффектов ScenarioSpecV1 (рост цикла,
-  доля брака, задержки сырья, пропуски связи) — ни циклов, ни арифметических ограничений он не создаёт;
+- ИИ по описанию словами предлагает параметры эффектов ScenarioSpecV1 (рост цикла,
+  доля брака, режим остановок, задержки сырья, пропуски связи) — ни циклов, ни арифметических ограничений он не создаёт;
 - validate проверяет значения и связи: график, норматив станка, физическую ёмкость смены, права.
   Неверные условия блокируют публикацию и запуск, но черновик сохраняется вместе с ошибками;
 - опубликованная версия неизменяема; прогон по ней детерминирован по seed (generator.py, emulator.py).
@@ -18,6 +18,7 @@ emulator.py), не вызывает модель напрямую (ai.generate_s
 from __future__ import annotations
 
 import json
+import logging
 import math
 import random
 from collections.abc import Callable
@@ -37,11 +38,18 @@ from app.db.models.shifts import Shift
 from app.db.models.simulation import ScenarioDraft, ScenarioVersion, SimulationRun
 from app.db.types import utcnow
 from app.llm.port import ModelError
+from app.observability import log_event
 from app.shifts.comparison import ComparisonUnavailable, without_slowdowns
 from app.shifts.queries import shift_input
 from app.simulation import ai, emulator, generator
 
-DEFAULT_EFFECTS = {"cycle_multiplier_end": 1.0, "reject_rate": 0.05, "raw_material_delays": False, "signal_gaps": False}
+DEFAULT_EFFECTS = {
+    "stop_profile": "mixed",
+    "cycle_multiplier_end": 1.0,
+    "reject_rate": 0.05,
+    "raw_material_delays": False,
+    "signal_gaps": False,
+}
 SCHEDULE_PRESETS = {
     "day": {
         "shifts_per_day": 1,
@@ -210,6 +218,8 @@ def validate(db: Session, ctx: OrgContext, spec: dict, *, for_publication: bool 
 
     effects = spec["effects"] if isinstance(spec["effects"], dict) else {}
     try:
+        if effects.get("stop_profile", "mixed") not in generator.STOP_PROFILES:
+            err("effects.stop_profile", "Выберите режим фоновых остановок из списка.")
         cycle_multiplier_end = effects["cycle_multiplier_end"]
         reject_rate = effects["reject_rate"]
         if any(type(value) not in (int, float) for value in (cycle_multiplier_end, reject_rate)):
@@ -330,7 +340,13 @@ def create_draft(
     return draft
 
 
-def generate(db: Session, ctx: OrgContext, draft_id: str, refresh_context: Callable[[], OrgContext]) -> ScenarioDraft:
+def generate(
+    db: Session,
+    ctx: OrgContext,
+    draft_id: str,
+    refresh_context: Callable[[], OrgContext],
+    intent: ai.GenerationIntent = "interpret",
+) -> ScenarioDraft:
     """Предлагает эффекты по описанию владельца и заново проверяет условия черновика.
 
     После вызова модели проверяем текущую сессию, право на станок и ревизию черновика.
@@ -344,11 +360,14 @@ def generate(db: Session, ctx: OrgContext, draft_id: str, refresh_context: Calla
     db.close()  # Пока модель отвечает, мастер может править черновик, а соединение свободно.
 
     error_message = None
+    error_code = None
     try:
-        result = ai.generate_scenario_effects(description, spec)
+        result = ai.generate_scenario_effects(description, spec, intent)
     except ModelError as exc:
         result = None
         error_message = exc.message
+        error_code = exc.code
+        outcome = "unchanged" if error_code == "no_alternative" else "provider_error"
 
     draft = get_draft(db, ctx, draft_id, for_update=True)
     active = refresh_context()
@@ -360,10 +379,21 @@ def generate(db: Session, ctx: OrgContext, draft_id: str, refresh_context: Calla
         draft.ai_explanation = result["explanation"]
         draft.ai_model = result["model"]
         draft.validation = validate(db, active, draft.spec)
+        outcome = "accepted" if draft.validation["ok"] else "invalid_conditions"
     draft.ai_error = error_message
     draft.revision += 1
     draft.updated_at = utcnow()
     db.commit()
+    log_event(
+        logging.getLogger(__name__),
+        logging.WARNING if error_code else logging.INFO,
+        "simulation.conditions_generated",
+        draft_id=draft.id,
+        revision=draft.revision,
+        intent=intent,
+        outcome=outcome,
+        error_code=error_code,
+    )
     return draft
 
 

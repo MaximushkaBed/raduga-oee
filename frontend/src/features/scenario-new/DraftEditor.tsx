@@ -70,16 +70,17 @@ export function DraftEditor({
     }
   }
 
-  /** Формирует условия заново по описанию (несохранённые правки сначала сохраняются). */
-  async function regenerate() {
-    setBusy('gen')
+  /** Модель получает сохранённые условия, в том числе ручные правки перед запросом варианта. */
+  async function generate(intent: 'interpret' | 'suggest') {
+    setBusy(intent)
     setError(null)
     try {
       const cur = dirty ? await save() : draft
       if (!cur) return
-      onChange(await api.post<Draft>(orgUrl(org, `/scenario-drafts/${draft.id}/generate`)))
+      const query = intent === 'suggest' ? '?intent=suggest' : ''
+      onChange(await api.post<Draft>(orgUrl(org, `/scenario-drafts/${cur.id}/generate${query}`)))
     } catch (err) {
-      setError(errorText(err, 'Не удалось сформировать заново.'))
+      setError(errorText(err, 'Не удалось получить условия от ИИ.'))
     } finally {
       setBusy(null)
     }
@@ -127,41 +128,46 @@ export function DraftEditor({
       </div>
       {draft.ai_error && (
         <div className="alert alert-warn">
-          ИИ не сформировал условия: {draft.ai_error} Задайте их ниже — это ручные условия, а не ответ модели.
+          ИИ не сформировал условия. {draft.ai_error} Текущие условия можно изменить вручную.
         </div>
       )}
       {draft.ai_explanation && draft.effects_origin === 'ai' && (
-        <div className="alert alert-info">ИИ понял описание так: {draft.ai_explanation}</div>
+        <div className="alert alert-info">
+          <strong>Пояснение ИИ</strong>
+          <div>{draft.ai_explanation}</div>
+        </div>
       )}
 
-      <label className="field">
-        Что моделируем
-        <textarea
-          className="big-text"
-          rows={2}
-          value={desc}
-          onChange={(ev) => setDesc(ev.target.value)}
-          maxLength={2000}
-        />
-      </label>
-
-      <h3>Условия сценария</h3>
-      <DraftConditions
-        idealCycleS={draft.spec.baseline.ideal_cycle_s}
-        eff={eff}
-        onEff={setEff}
-        target={target}
-        onTarget={setTarget}
-      />
-
-      <details className="history">
-        <summary>Дополнительные параметры</summary>
-        <label className="field narrow">
-          Seed (воспроизводимость; пусто — случайный, будет сохранён)
-          <input value={seed} onChange={(ev) => setSeed(sanitizeSeed(ev.target.value))} placeholder="например 42" />
+      <fieldset className="draft-fields" disabled={!!busy}>
+        <label className="field">
+          Что моделируем
+          <textarea
+            className="big-text"
+            rows={2}
+            value={desc}
+            onChange={(ev) => setDesc(ev.target.value)}
+            maxLength={2000}
+          />
         </label>
-        <p className="muted small">Один и тот же seed и версия условий дают одинаковые события при любой скорости.</p>
-      </details>
+
+        <h3>Условия сценария</h3>
+        <DraftConditions
+          idealCycleS={draft.spec.baseline.ideal_cycle_s}
+          eff={eff}
+          onEff={setEff}
+          target={target}
+          onTarget={setTarget}
+        />
+
+        <details className="history">
+          <summary>Дополнительные параметры</summary>
+          <label className="field narrow">
+            Seed (воспроизводимость; пусто — случайный, будет сохранён)
+            <input value={seed} onChange={(ev) => setSeed(sanitizeSeed(ev.target.value))} placeholder="например 42" />
+          </label>
+          <p className="muted small">Один и тот же seed и версия условий дают одинаковые события при любой скорости.</p>
+        </details>
+      </fieldset>
 
       {dirty && <div className="muted small">Изменения не сохранены — сохранятся при запуске или проверке.</div>}
       <DraftValidation validation={draft.validation} stale={dirty} />
@@ -172,14 +178,17 @@ export function DraftEditor({
             {busy === 'save' ? 'Сохраняем…' : 'Проверить условия'}
           </button>
         )}
-        <button type="button" className="btn btn-ghost" onClick={regenerate} disabled={!!busy}>
-          {busy === 'gen' ? 'Формирование…' : 'Сформировать заново по описанию'}
+        <button type="button" className="btn btn-ghost" onClick={() => void generate('interpret')} disabled={!!busy}>
+          {busy === 'interpret' ? 'Формирование…' : 'Сформировать заново по описанию'}
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => void generate('suggest')} disabled={!!busy}>
+          {busy === 'suggest' ? 'ИИ подбирает вариант…' : 'Предложить другой вариант'}
         </button>
         {/* с несохранёнными правками запуск доступен: сначала сохранение, затем проверка сервера */}
         <button type="button" className="btn btn-dark" onClick={launch} disabled={!canLaunch(draft, dirty, !!busy)}>
           {busy === 'run' ? 'Запуск…' : '▶ Запустить'}
         </button>
-        <button type="button" className="btn btn-ghost" onClick={onReset}>
+        <button type="button" className="btn btn-ghost" onClick={onReset} disabled={!!busy}>
           Новый черновик
         </button>
       </div>

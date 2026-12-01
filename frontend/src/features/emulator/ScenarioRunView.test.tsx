@@ -129,7 +129,13 @@ describe('ScenarioRunView: прогноз и данные прогона', () =>
           {
             spec: {
               ...makeScenarioRun().scenario!.spec,
-              effects: { cycle_multiplier_end: 1, reject_rate: 0.05, raw_material_delays: true, signal_gaps: false },
+              effects: {
+                cycle_multiplier_end: 1,
+                reject_rate: 0.05,
+                raw_material_delays: true,
+                signal_gaps: false,
+                stop_profile: 'none',
+              },
             },
           },
         ),
@@ -142,6 +148,7 @@ describe('ScenarioRunView: прогноз и данные прогона', () =>
     expect(kv('График')).toHaveTextContent('1 смена в день, 08:00')
     expect(kv('Норматив')).toHaveTextContent('30 с × 2, задание 1 500')
     expect(screen.getByText('Перебои сырья')).toBeInTheDocument()
+    expect(screen.getByText('Без фоновых остановок')).toBeInTheDocument()
     expect(screen.getByText('Брак 5%')).toBeInTheDocument()
     expect(screen.queryByText(/Замедление цикла/)).not.toBeInTheDocument()
     expect(screen.queryByText('Пропуски связи')).not.toBeInTheDocument()

@@ -54,6 +54,7 @@ EVENT_FIELDS = {
     "analytics.report_docx": {"source_id", "outcome"},
     # пояснение ИИ на экране: вид, исход и код ошибки, без текста модели и данных смены
     "ai.explanation": {"kind", "outcome", "error_code", "checks", "duration_ms"},
+    "simulation.conditions_generated": {"draft_id", "revision", "intent", "outcome", "error_code"},
     "simulation.created": {"run_id", "kind"},
     "simulation.command": {"run_id", "action", "status"},
     "simulation.transaction_failed": {"run_id"},

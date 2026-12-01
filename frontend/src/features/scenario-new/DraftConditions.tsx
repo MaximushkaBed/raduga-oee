@@ -2,7 +2,8 @@
  * Поля «Условия сценария» в редакторе черновика: рост цикла, доля брака, задание и события.
  * Границы полей — подсказка для ввода; окончательную проверку делает сервер (`validation`).
  */
-import type { ScenarioSpec } from '../../shared/types'
+import { STOP_PROFILE_LABELS } from '../../shared/stopProfiles'
+import type { ScenarioSpec, StopProfile } from '../../shared/types'
 import { cycleGrowthHint, rejectRateHint } from './draft'
 
 type Effects = ScenarioSpec['effects']
@@ -50,6 +51,19 @@ export function DraftConditions({
       <label className="field">
         Задание на смену, годных
         <input type="number" min={0} value={target} onChange={(ev) => onTarget(Number(ev.target.value))} />
+      </label>
+      <label className="field">
+        Фоновые остановки
+        <select
+          value={eff.stop_profile ?? 'mixed'}
+          onChange={(ev) => onEff({ ...eff, stop_profile: ev.target.value as StopProfile })}
+        >
+          {Object.entries(STOP_PROFILE_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
       </label>
       <div className="field">
         События

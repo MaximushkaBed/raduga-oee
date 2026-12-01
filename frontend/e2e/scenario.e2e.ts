@@ -30,9 +30,11 @@ test('05 → прогон → прогноз 07: ручные условия б�
   await expect(page).toHaveURL(/\/scenarios\/new\?draft=/)
   await expect(page.getByText('✓ Условия проверены')).toBeVisible()
 
+  await page.getByLabel('Фоновые остановки').selectOption('changeover')
   await page.getByRole('button', { name: /Запустить/ }).click()
   await expect(page).toHaveURL(/\/scenarios\/runs\/[0-9a-f-]{36}$/)
   await expect(page.getByRole('heading', { name: 'Симуляция 7 дн.' })).toBeVisible()
+  await expect(page.getByText('Длительная переналадка', { exact: true })).toBeVisible()
 
   // прогон идёт на ×5000 (сутки ≈ 17 с); прогноз появляется сам, когда закроется третья полная смена.
   // Здесь проверяем автоматический выпуск прогноза при закрытии смены.
