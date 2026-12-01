@@ -35,6 +35,24 @@ def test_machine_filter_and_access(as_user):
     assert [m["machine"] for m in own["machines"]] == ["TPA-01"]
 
 
+def test_outlook_query_count_is_independent_of_machine_and_shift_count(as_user, capture_sql):
+    client = as_user("anna")
+    params = {"source": "training-01"}
+    with capture_sql() as single_sql:
+        one = client.get(f"{ORG}/outlook", params={**params, "machine": "TPA-02"})
+    with capture_sql() as all_sql:
+        both = client.get(f"{ORG}/outlook", params=params)
+    one.raise_for_status()
+    both.raise_for_status()
+    selected = one.json()["machines"]
+    machines = both.json()["machines"]
+    assert selected == [machines[1]]
+    assert len(selected[0]["history"]) == 5
+    assert sum(len(row["history"]) for row in machines) == 10
+    assert len(single_sql) == len(all_sql)
+    assert not any("from cycles" in sql for sql in all_sql)
+
+
 @pytest.mark.parametrize(
     ("user", "params", "status"),
     [
@@ -70,5 +88,5 @@ def test_outlook_resets_samples_on_change_of_product():
         for i, product in enumerate(["А", "А", "А", "Б"])
     ]
     calcs = [dict(complete=True, good=10, open=False, incomplete_reasons=[]) for _ in shifts]
-    result = _machine_outlook("М", "Б", shifts, calcs)
+    result = _machine_outlook("М", list(zip(shifts, calcs, strict=True)))
     assert result["forecast"] is None and len(result["history"]) == 4

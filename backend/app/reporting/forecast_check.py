@@ -13,7 +13,7 @@ from app.forecasts.verification import ForecastSummary, PlanCheck, check_output
 from app.observability import log_event
 from app.reporting.machine_outlook import comparable_setup
 from app.shifts.metrics import compute
-from app.shifts.queries import archive_inputs
+from app.shifts.queries import shift_summary_inputs
 
 
 def archive_forecast_check(db: Session, machine: Machine, source: DataSource, limit: int) -> dict:
@@ -22,7 +22,7 @@ def archive_forecast_check(db: Session, machine: Machine, source: DataSource, li
     histories = defaultdict(list)
     checks = []
     evaluations = []
-    for shift, inp in archive_inputs(db, list(reversed(shifts))):
+    for shift, inp in shift_summary_inputs(db, source, list(reversed(shifts))):
         history = histories[comparable_setup(shift)]
         plan = ShiftPlan(shift.external_id, shift.start, shift.end, shift.target_good)
         prediction = predict(history, plan, shift.start)

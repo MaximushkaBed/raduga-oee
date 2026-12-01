@@ -62,17 +62,13 @@ def state_rows(states, horizon: datetime) -> list[dict]:
     ]
 
 
-def _stream_horizon(db: Session, shift: Shift, states: Sequence[StateObservation]) -> tuple[datetime, bool]:
-    """Граница смены внешнего станка определяется фактическими сообщениями в его собственном времени.
-
-    Объявление расписания не закрывает смену. После shift_end поздние факты относятся к закрытой
-    смене. Время доставки и заранее известный конец перерыва не двигают ленту вперёд.
-    """
-    closed = shifts_crud.shift_end_record(db, shift.source_id, f"{shift.machine.external_id}|{shift.external_id}")
-    if closed:
-        return shift.end, False
-    times = shifts_crud.observation_end_times(db, shift.id)
-    return max([shift.start, *(s.end or s.start for s in states), *(t for t in times if t is not None)]), True
+def _observation_limits(
+    db: Session, source: DataSource, shift_ids: list[str]
+) -> dict[str, tuple[datetime | None, bool]]:
+    if source.kind == "stream":
+        return shifts_crud.stream_observation_limits(db, source.id, shift_ids)
+    as_of = source_clock(db, source.id) if source.kind in {"replay", "simulation"} else None
+    return dict.fromkeys(shift_ids, (as_of, False))
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,12 +83,16 @@ class ShiftObservations:
     def read(cls, db: Session, shift: Shift, source: DataSource) -> ShiftObservations:
         """Для потока учитывает факты станка, для прогона — виртуальные часы."""
         rows = shifts_crud.states_for_shift(db, shift.id)
+        limit = _observation_limits(db, source, [shift.id])[shift.id]
+        return cls.from_rows(rows, *limit)
+
+    @classmethod
+    def from_rows(cls, rows: Sequence[StateObservation], as_of: datetime | None, awaiting: bool) -> ShiftObservations:
+        """В открытой потоковой смене принятые состояния тоже продвигают горизонт наблюдений."""
         states = [metrics.StateIn(st.record_id, st.start, st.end, st.state) for st in rows]
-        if source.kind == "stream":
-            as_of, awaiting = _stream_horizon(db, shift, rows)
-            return cls(states, as_of, awaiting)
-        as_of = source_clock(db, shift.source_id) if source.kind in {"replay", "simulation"} else None
-        return cls(states, as_of, False)
+        if awaiting and states:
+            as_of = max(as_of, max(st.end or st.start for st in states))
+        return cls(states, as_of, awaiting)
 
 
 def shift_cycles(db: Session, shift: Shift) -> list[metrics.CycleIn]:
@@ -117,20 +117,26 @@ def shift_input(db: Session, shift: Shift, with_cycles: bool = True) -> metrics.
     return _input_from_rows(shift, observations, breaks, quality, cycles, with_cycles)
 
 
-def archive_inputs(db: Session, shifts: Sequence[Shift]) -> Iterator[tuple[Shift, metrics.ShiftIn]]:
-    """Собирает факты импортированных смен без чтения отдельных циклов и обращения к БД в цикле."""
+def shift_summary_inputs(
+    db: Session, source: DataSource, shifts: Sequence[Shift]
+) -> Iterator[tuple[Shift, metrics.ShiftIn]]:
+    """Факты выбранных смен одного источника в переданном порядке, без загрузки отдельных циклов."""
     if not shifts:
         return
-    states, breaks, summaries = shifts_crud.archive_observations(db, [s.id for s in shifts])
+    if any(shift.source_id != source.id for shift in shifts):
+        raise ValueError("Смены подборки должны принадлежать выбранному источнику.")
+    shift_ids = [s.id for s in shifts]
+    states, breaks, summaries = shifts_crud.summary_observations(db, shift_ids)
     by_shift = defaultdict(list)
     for st in states:
-        by_shift[st.shift_id].append(metrics.StateIn(st.record_id, st.start, st.end, st.state))
+        by_shift[st.shift_id].append(st)
     pauses = defaultdict(list)
     for pause in breaks:
         pauses[pause.shift_id].append(pause)
     quality = {q.shift_id: q for q in summaries}
+    limits = _observation_limits(db, source, shift_ids)
     for shift in shifts:
-        observations = ShiftObservations(by_shift[shift.id], None, False)
+        observations = ShiftObservations.from_rows(by_shift[shift.id], *limits[shift.id])
         yield shift, _input_from_rows(shift, observations, pauses[shift.id], quality.get(shift.id), [], False)
 
 

@@ -63,6 +63,15 @@ def test_events_arrive_in_order_without_future(as_user):
     row = next(s for s in listed if s["id"] == r["replay_shift_id"])
     for key in ("open", "incomplete_reasons", "good", "oee", "fulfillment", "no_signal_seconds"):
         assert row[key] == a["metrics"][key]
+    params = {"source": r["source"]["slug"]}
+    dashboard = c.get(f"{ORG}/analytics/dashboard", params=params)
+    dashboard.raise_for_status()
+    (entry,) = dashboard.json()["shifts"]
+    assert entry["open"] and entry["oee"] is None and entry["stop_seconds"] == 20 * 60
+    assert sum(entry["stop_by_hour"]) == entry["stop_seconds"]
+    outlook = c.get(f"{ORG}/outlook", params=params)
+    outlook.raise_for_status()
+    assert outlook.json()["machines"][0]["history"] == []
     shifts_url = f"{ORG}/shifts/{r['replay_shift_id']}"
     episodes = c.get(shifts_url + "/episodes").json()["data"]
     assert len(episodes) == len(a["episodes"]) == 1

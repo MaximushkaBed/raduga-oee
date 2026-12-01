@@ -3,8 +3,8 @@
 from collections.abc import Collection, Sequence
 from datetime import datetime
 
-from sqlalchemy import Row, distinct, func, select, update
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import Row, String, and_, any_, case, distinct, func, literal, select, update
+from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
 from sqlalchemy.orm import Session, contains_eager
 
 from app.db.models.equipment import Machine
@@ -57,7 +57,9 @@ def shift_end_record(db: Session, source_id: str, record_key: str) -> str | None
 def states_for_shift(db: Session, shift_id: str) -> Sequence[StateObservation]:
     """Наблюдения состояния станка за смену в порядке начала."""
     return db.scalars(
-        select(StateObservation).where(StateObservation.shift_id == shift_id).order_by(StateObservation.start)
+        select(StateObservation)
+        .where(StateObservation.shift_id == shift_id)
+        .order_by(StateObservation.start, StateObservation.record_id)
     ).all()
 
 
@@ -80,14 +82,24 @@ def stop_windows(db: Session, shift_ids: Collection[str]) -> Sequence[Row]:
     ).all()
 
 
-def archive_observations(db: Session, shift_ids: Collection[str]):
+def _shift_ids_array(shift_ids: Collection[str]):
+    # История источника может превышать лимит числа параметров одного запроса PostgreSQL.
+    return any_(literal(list(shift_ids), ARRAY(String(36))))
+
+
+def summary_observations(db: Session, shift_ids: Collection[str]):
     """Читает ленты, перерывы и последнюю сводку каждой смены одним запросом на таблицу."""
-    states = db.scalars(select(StateObservation).where(StateObservation.shift_id.in_(shift_ids))).all()
-    breaks = db.scalars(select(PlannedBreak).where(PlannedBreak.shift_id.in_(shift_ids))).all()
+    selected_ids = _shift_ids_array(shift_ids)
+    states = db.scalars(
+        select(StateObservation)
+        .where(StateObservation.shift_id == selected_ids)
+        .order_by(StateObservation.shift_id, StateObservation.start, StateObservation.record_id)
+    ).all()
+    breaks = db.scalars(select(PlannedBreak).where(PlannedBreak.shift_id == selected_ids)).all()
     quality = db.scalars(
         select(QualitySummary)
         .ext(distinct_on(QualitySummary.shift_id))
-        .where(QualitySummary.shift_id.in_(shift_ids))
+        .where(QualitySummary.shift_id == selected_ids)
         .order_by(QualitySummary.shift_id, QualitySummary.revision.desc())
     ).all()
     return states, breaks, quality
@@ -161,17 +173,35 @@ def shift_events(db: Session, shift: Shift) -> list[StopEvent]:
     return list(db.scalars(select(StopEvent).where(StopEvent.shift_id == shift.id).order_by(StopEvent.start)))
 
 
-def observation_end_times(db: Session, shift_id: str) -> Row:
-    """Последние отметки цикла, сообщения и импортированной заметки для границы потока."""
-    return db.execute(
-        select(
-            select(func.max(Cycle.end)).where(Cycle.shift_id == shift_id).scalar_subquery(),
-            select(func.max(ControllerMessage.time)).where(ControllerMessage.shift_id == shift_id).scalar_subquery(),
-            select(func.max(MasterNote.end))
-            .where(MasterNote.shift_id == shift_id, MasterNote.origin == "import")
-            .scalar_subquery(),
+def stream_observation_limits(
+    db: Session, source_id: str, shift_ids: Collection[str]
+) -> dict[str, tuple[datetime, bool]]:
+    """Время последнего факта и ожидание shift_end для выбранных смен. Лента состояний учитывается отдельно."""
+    # Для закрытых смен PostgreSQL пропускает поиск последних наблюдений в ветви CASE.
+    open_shift = RawRecord.id.is_(None)
+    observed_until = func.greatest(
+        Shift.start,
+        select(func.max(Cycle.end)).where(Cycle.shift_id == Shift.id).scalar_subquery(),
+        select(func.max(ControllerMessage.time)).where(ControllerMessage.shift_id == Shift.id).scalar_subquery(),
+        select(func.max(MasterNote.end))
+        .where(MasterNote.shift_id == Shift.id, MasterNote.origin == "import")
+        .scalar_subquery(),
+    )
+    rows = db.execute(
+        select(Shift.id, case((open_shift, observed_until), else_=Shift.end), open_shift)
+        .join(Shift.machine)
+        .outerjoin(
+            RawRecord,
+            and_(
+                RawRecord.organization_id == Shift.organization_id,
+                RawRecord.source_id == Shift.source_id,
+                RawRecord.schema == "shift_end",
+                RawRecord.record_key == Machine.external_id + "|" + Shift.external_id,
+            ),
         )
-    ).one()
+        .where(Shift.source_id == source_id, Shift.id == _shift_ids_array(shift_ids))
+    )
+    return {shift_id: (as_of, awaiting) for shift_id, as_of, awaiting in rows}
 
 
 def visible_shifts(

@@ -23,7 +23,7 @@ from app.investigations.review import ShiftReview
 from app.observability import log_event
 from app.reporting.machine_history import DEFAULT_HOURS, visible_machine
 from app.shifts import analytics, history, metrics
-from app.shifts.queries import shift_input
+from app.shifts.queries import shift_summary_inputs
 
 log = logging.getLogger(__name__)
 # Предложение ИИ входит в Pareto только с выводом «предложено» и категорией; «недостаточно данных» —
@@ -62,7 +62,7 @@ def analytics_dashboard(
         shifts = [s for s in visible if s.machine_id == machine.id]
 
     # циклы для дашборда не нужны: количества задаёт сводка ОТК, время — состояния
-    inputs = [shift_input(db, s, with_cycles=False) for s in shifts]
+    inputs = [inp for _, inp in shift_summary_inputs(db, source, shifts)]
     calcs = [metrics.compute(i) for i in inputs]
     reviews = ShiftReview.for_shifts(db, [s.id for s in shifts])
     unconfirmed = {event_id for r in reviews.values() for event_id in r.unconfirmed_events().values()}

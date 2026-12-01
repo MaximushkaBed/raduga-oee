@@ -55,6 +55,44 @@ def test_episode_window_advances_with_machine_facts(as_user):
     assert client.get(url).json()["window"]["end"] == "2026-11-10T08:11:00+05:00"
 
 
+def test_dashboard_keeps_stream_horizons_separate_per_machine(as_user):
+    client = as_user("sergey")
+    code = uuid4().hex
+    opening = start(code)
+    begin, end = opening["row"]["start"], opening["row"]["end"]
+    state = event(code, "state_change", record_id="gap", start=begin, state="NO_SIGNAL")
+    finished = event(code, "shift_end", end=end)
+    # Один номер смены у двух станков. На первом уже получено закрытие, на втором — только факты начала.
+    closed_machine = [{**e, "row": {**e["row"], "machine_id": "TPA-01"}} for e in (opening, state, finished)]
+    client.post(STREAM, json={"events": closed_machine + [opening, state]}).raise_for_status()
+
+    def rows():
+        response = client.get(f"{ORG}/analytics/dashboard", params={"source": "stream-01"})
+        response.raise_for_status()
+        return {r["machine"]: r for r in response.json()["shifts"] if r["shift"] == code}
+
+    data = rows()
+    assert not data["TPA-01"]["open"] and data["TPA-01"]["no_signal_seconds"] == 8 * 3600
+    assert data["TPA-02"]["open"] and data["TPA-02"]["no_signal_seconds"] == 0
+    # Плановый перерыв и заметка сотрудника не означают доставку телеметрии из будущего.
+    client.post(
+        f"{ORG}/notes",
+        json={"shift_id": data["TPA-02"]["shift_id"], "start": begin, "end": end, "comment": "Сменное задание"},
+    ).raise_for_status()
+    pause = event(code, "planned_break", start="2026-11-10T12:00:00+05:00", end="2026-11-10T12:30:00+05:00")
+    packets = [
+        (pause, 0),
+        (event(code, "cycle", cycle_no=1, end="2026-11-10T08:01:00+05:00", duration_s=24, produced=4), 60),
+        (event(code, "message", record_id="m1", time="2026-11-10T08:03:00+05:00", message="Нет связи"), 180),
+        (event(code, "note", record_id="n1", start=begin, end="2026-11-10T08:06:00+05:00", comment="Осмотр"), 360),
+    ]
+    for packet, elapsed in packets:
+        client.post(STREAM, json={"events": [packet]}).raise_for_status()
+        row = rows()["TPA-02"]
+        assert row["open"] and row["no_signal_seconds"] == elapsed and row["stop_seconds"] == 0
+        assert row["oee"] is None
+
+
 def test_concurrent_gateways_receive_durable_receipts(as_user):
     shift = uuid4().hex
     clients = [as_user("sergey"), as_user("sergey")]

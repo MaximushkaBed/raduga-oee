@@ -135,9 +135,24 @@ def test_access_and_validation(as_user, user, params, status):
     assert r.json()["request_id"] == r.headers["X-Request-ID"]
 
 
-def test_operator_sees_only_own_machine(as_user):
-    d = as_user("dmitry").get(f"{ORG}/analytics/dashboard", params={"source": "training-01"}).json()
-    assert d["machines"] == ["TPA-01"] and {s["machine"] for s in d["shifts"]} == {"TPA-01"}
+def test_dashboard_reads_shift_facts_once_across_visible_machines(as_user, capture_sql):
+    operator, manager = as_user("dmitry"), as_user("anna")
+    url = f"{ORG}/analytics/dashboard"
+    with capture_sql() as five:
+        own = operator.get(url, params={"source": "training-01"})
+    with capture_sql() as ten:
+        all_machines = manager.get(url, params={"source": "training-01"})
+    own.raise_for_status()
+    all_machines.raise_for_status()
+    scoped, full = own.json(), all_machines.json()
+    assert scoped["machines"] == ["TPA-01"]
+    assert (len(scoped["shifts"]), len(full["shifts"])) == (5, 10)
+    assert scoped["shifts"] == [row for row in full["shifts"] if row["machine"] == "TPA-01"]
+    assert scoped["machine_cards"] == [card for card in full["machine_cards"] if card["machine"] == "TPA-01"]
+    assert len(five) == len(ten)
+    for table in ("state_observations", "planned_breaks", "quality_summaries"):
+        assert sum(f"from {table}" in sql for sql in ten) == 1
+    assert not any("from cycles" in sql for sql in ten)
 
 
 def test_hour_row_excludes_breaks_like_downtime():

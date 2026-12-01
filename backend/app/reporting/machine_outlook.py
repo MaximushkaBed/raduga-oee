@@ -20,6 +20,7 @@ from statistics import median
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
+from app.core.errors import not_found
 from app.core.timezone import iso, local_date
 from app.db.crud import shifts as shifts_crud
 from app.db.models.shifts import Shift
@@ -27,9 +28,8 @@ from app.db.models.sources import DataSource
 from app.forecasts.baseline import MIN_HISTORY, MODEL_VERSION, ShiftPlan, predict
 from app.forecasts.verification import PlanCheck
 from app.observability import log_event
-from app.reporting.machine_history import visible_machine
 from app.shifts import metrics
-from app.shifts.queries import shift_input
+from app.shifts.queries import shift_summary_inputs
 
 log = logging.getLogger(__name__)
 # Станок с одной сменой — интервал до следующей неизвестен; берём сутки, как у учебного набора (смена в день).
@@ -52,7 +52,18 @@ def _next_plan(shifts: list) -> ShiftPlan:
     )
 
 
-def _machine_outlook(name: str, product: str, shifts: list, calcs: list[dict]) -> dict:
+def _machine_outlook(name: str, samples: list[tuple[Shift, dict]]) -> dict:
+    # Текущая смена ещё не имеет итога. Для первого дня в ответе остаётся её изделие.
+    finished = [(shift, calc) for shift, calc in samples if not calc["open"]]
+    if not finished:
+        return {
+            "machine": name,
+            "product": samples[-1][0].product,
+            "history": [],
+            "next": None,
+            "forecast": None,
+            "reason": "У станка ещё нет закрытых смен.",
+        }
     hist = [
         {
             "shift": s.external_id,
@@ -64,10 +75,9 @@ def _machine_outlook(name: str, product: str, shifts: list, calcs: list[dict]) -
             "target_good": s.target_good,
             "incomplete_reasons": c["incomplete_reasons"],
         }
-        for s, c in zip(shifts, calcs, strict=True)
-        if not c["open"]  # идущая смена ещё не итог — в историю прогноза не входит
+        for s, c in finished
     ]
-    closed = [s for s, c in zip(shifts, calcs, strict=True) if not c["open"]]
+    closed = [s for s, _ in finished]
     rows = [
         {
             "shift": h["shift"],
@@ -79,15 +89,6 @@ def _machine_outlook(name: str, product: str, shifts: list, calcs: list[dict]) -
         }
         for h in hist
     ]
-    if not closed:
-        return {
-            "machine": name,
-            "product": product,
-            "history": rows,
-            "next": None,
-            "forecast": None,
-            "reason": "У станка ещё нет закрытых смен.",
-        }
     plan = _next_plan(closed)
     setup = comparable_setup(closed[-1])
     comparable = [row for row, s in zip(hist, closed, strict=True) if comparable_setup(s) == setup]
@@ -137,17 +138,15 @@ def _machine_outlook(name: str, product: str, shifts: list, calcs: list[dict]) -
 
 def machine_outlook(db: Session, ctx: OrgContext, source: DataSource, machine_external_id: str | None) -> dict:
     """Прогноз следующей смены для каждого доступного станка источника (или одного станка)."""
-    visible = shifts_crud.visible_shifts(db, ctx.org.id, source.id, ctx.machines_with("production.read"))
+    machine_ids = ctx.machines_with("production.read")
     if machine_external_id is not None:
-        machine = visible_machine(db, ctx, machine_external_id)
-        visible = [s for s in visible if s.machine_id == machine.id]
-    by_machine: dict[str, list] = {}
-    for s in visible:
-        by_machine.setdefault(s.machine.external_id, []).append(s)
-    machines = []
-    for name in sorted(by_machine):
-        shifts = sorted(by_machine[name], key=lambda s: s.start)
-        calcs = [metrics.compute(shift_input(db, s, with_cycles=False)) for s in shifts]
-        machines.append(_machine_outlook(name, shifts[-1].product, shifts, calcs))
+        if machine_external_id not in machine_ids:
+            raise not_found("Станок не найден.")
+        machine_ids = {machine_external_id}
+    visible = shifts_crud.visible_shifts(db, ctx.org.id, source.id, machine_ids)
+    by_machine: dict[str, list[tuple[Shift, dict]]] = {}
+    for shift, inputs in shift_summary_inputs(db, source, visible):
+        by_machine.setdefault(shift.machine.external_id, []).append((shift, metrics.compute(inputs)))
+    machines = [_machine_outlook(name, by_machine[name]) for name in sorted(by_machine)]
     log_event(log, logging.INFO, "forecast.outlook", source_id=source.id, machines=len(machines))
     return {"source": source.slug, "machine": machine_external_id, "machines": machines}
