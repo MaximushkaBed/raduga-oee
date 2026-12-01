@@ -22,21 +22,30 @@ import { OutputBar, StopsCell, TonePill } from './shifts/cells'
 import { hasResult, shiftTone } from './shifts/tone'
 import { ShiftCompareDialog } from './shifts/ShiftCompareDialog'
 import { dayNote, groupByDay } from './shifts/days'
+import { ShiftFilters } from './shifts/ShiftFilters'
+import { clearShiftFilters, filterShifts, hasShiftFilters, type ShiftFilter } from './shifts/filters'
 import { COMPARE_MAX, COMPARE_MIN, parseSelection, toggleSelection, withSelection } from './shifts/selection'
 
 /** Таблица смен источника; строка ведёт на обзор смены (экран 01) с тем же источником. */
 export function ShiftsPage() {
-  const { org } = useSession()
+  const { org, caps } = useSession()
   const [search, setSearch] = useSearchParams()
   const source = useSourceParam(search)
   const navigate = useNavigate()
   const until = search.get('until')
   const machine = search.get('machine')
-  const { data, error } = useAsync(
-    () => api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source, machine, until })}`)),
-    [org, source, machine, until],
-  )
-  const rows = data?.data ?? []
+  const from = search.get('from')
+  const to = search.get('to')
+  const listUrl = orgUrl(org!, `/shifts${qs({ source, machine, until })}`)
+  const { data, error, loading, reload } = useAsync(async () => {
+    const response = await api.get<{ data: ShiftSummary[] }>(listUrl)
+    return { url: listUrl, rows: response.data }
+  }, [listUrl])
+  const current = data?.url === listUrl && !error ? data.rows : null
+  const rows = filterShifts(current ?? [], search)
+  const machineOptions = [
+    ...new Set([...(caps?.permissions['production.read']?.machines ?? []), ...(current ?? []).map((r) => r.machine)]),
+  ].sort()
   const machines = new Set(rows.map((r) => r.machine))
   const days = groupByDay(rows)
   const incomplete = rows.filter((r) => !r.complete).length
@@ -50,10 +59,17 @@ export function ShiftsPage() {
   useEffect(() => {
     latest.current = search
   }, [search])
-  const select = (id: string) => {
-    const next = withSelection(latest.current, toggleSelection(parseSelection(latest.current), id))
+  const update = (next: URLSearchParams) => {
     latest.current = next
     setSearch(next, { replace: true })
+  }
+  const select = (id: string) =>
+    update(withSelection(latest.current, toggleSelection(parseSelection(latest.current), id)))
+  const setFilter = (key: ShiftFilter, value: string) => {
+    const next = new URLSearchParams(latest.current)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    update(next)
   }
   const openShift = (id: string) => navigate(`/shifts/${id}${qs({ source })}`)
 
@@ -64,18 +80,37 @@ export function ShiftsPage() {
           <h1>Смены</h1>
           <div className="subtitle">
             {/* подпись и итог «10 смен · 2 станка» — из ТЗ (screens_and_copy.md); пояснение дописано к ним */}
-            Производственные смены и их результаты · строка — смена одного станка{machine && ` · ${machine}`}
+            Производственные смены и их результаты · строка — смена одного станка
             {/* ДД.ММ ЧЧ:ММ прямо из ISO: сервер отдаёт отсечку уже в местном смещении +05:00 */}
             {until ? ` · история с отсечкой ${until.slice(8, 10)}.${until.slice(5, 7)} ${until.slice(11, 16)}` : ''}
           </div>
         </div>
+        {!!caps?.sources.length && (
+          <label className="select">
+            <span className="sr-only">Источник данных</span>
+            <select value={source} onChange={(e) => update(new URLSearchParams({ source: e.target.value }))}>
+              {!caps.sources.some((s) => s.slug === source) && <option value={source}>{source}</option>}
+              {caps.sources.map((s) => (
+                <option key={s.slug} value={s.slug}>
+                  {s.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
-      {error && <ErrorBox error={error} />}
-      {!data && !error && <Loading />}
-      {data && (
-        <section className="panel">
+      <ShiftFilters
+        params={search}
+        machines={machineOptions}
+        onChange={setFilter}
+        onReset={() => update(clearShiftFilters(latest.current))}
+      />
+      {error && !loading && <ErrorBox error={error} onRetry={() => void reload()} />}
+      {!current && (!error || loading) && <Loading />}
+      {current && (
+        <section className="panel shift-list">
           <div className="panel-head">
-            <div className="muted small summary-line">
+            <div className="muted small summary-line" aria-live="polite">
               {rows.length} {plural(rows.length, 'смена', 'смены', 'смен')} · {machines.size}{' '}
               {plural(machines.size, 'станок', 'станка', 'станков')} · {days.length}{' '}
               {plural(days.length, 'день', 'дня', 'дней')} · {incomplete} с неполными данными
@@ -95,7 +130,16 @@ export function ShiftsPage() {
               </button>
             </div>
           </div>
-          <div className="summary-scroll">
+          {rows.length === 0 && (
+            <p className="state-box muted" role="status">
+              {from && to && from > to
+                ? 'Начало периода позже окончания. Проверьте даты.'
+                : hasShiftFilters(search)
+                  ? 'По выбранным условиям смен нет.'
+                  : 'В этом источнике нет доступных смен.'}
+            </p>
+          )}
+          <div className="summary-scroll" hidden={!rows.length}>
             <table className="table clickable shift-table">
               <thead>
                 <tr>

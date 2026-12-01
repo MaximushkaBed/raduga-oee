@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { type Membership, useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
+import { ProductionSearch } from '../features/search/ProductionSearch'
 import { DemoRoleSwitch } from './DemoRoleSwitch'
 import { savedDemoOrg } from './demoSession'
 import { MACHINE_OWNERS } from './landing'
@@ -131,6 +132,11 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
             ))}
           </div>
           <div className="topbar-right" ref={profile}>
+            {org &&
+              caps &&
+              ['production.read', 'evidence.read', 'scenarios.read'].some((p) => caps.permissions[p]?.any) && (
+                <ProductionSearch key={org} org={org} caps={caps} />
+              )}
             {membership?.assignments.length ? (
               <span className="role-chip" title="Ваши роли в организации">
                 {/* одна роль может быть назначена на несколько областей — показываем её один раз */}
