@@ -136,6 +136,8 @@ def test_russian_word_forms_rank_and_current_note(as_user):
     filters = {"kind": "event", "source": "training-01", "machine": "TPA-01", "limit": 1}
     first = search(operator, "аварийный насос", **filters)
     assert first["counts"] == {"event": 2} and first["items"][0]["id"] == right["id"]
+    upper = search(operator, "АВАРИЙНЫЙ НАСОС", **filters)
+    assert upper == first
     second = search(operator, "аварийный насос", cursor=first["next_cursor"], **filters)
     assert second["items"][0]["id"] == left["id"] and "насоса" in second["items"][0]["snippet"]
     assert second["next_cursor"] is None

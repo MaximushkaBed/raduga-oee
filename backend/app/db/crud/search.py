@@ -15,22 +15,39 @@ from app.db.models.sources import DataSource
 # Константа в SQL совпадает с выражением GIN-индекса даже при использовании prepared statements.
 RUSSIAN = literal_column("'pg_catalog.russian'::regconfig")
 TEXT_FIELDS = {"title", "name", "product", "message", "note"}
+RU_UPPER = literal_column("'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'")
+RU_LOWER = literal_column("'абвгдеёжзийклмнопрстуфхцчшщъыьэюя'")
+NATIVE_LOWER = literal_column("lower('Ё') = 'ё'")
+NATIVE_FTS = literal_column(
+    "to_tsvector('pg_catalog.russian'::regconfig, 'НАСОСЫ') = to_tsvector('pg_catalog.russian'::regconfig, 'насосы')"
+)
+
+
+def _fold(value):
+    """В локали C lower() меняет только латиницу. В обычной базе остаётся выражение триграммного индекса."""
+    lowered = func.lower(value)
+    return case((NATIVE_LOWER, lowered), else_=func.translate(lowered, RU_UPPER, RU_LOWER))
+
+
+def _document(value):
+    """Словарь Windows может получать прописные буквы даже при включённой ICU-сортировке базы."""
+    return case((NATIVE_FTS, value), else_=_fold(value))
 
 
 def _field_hits(base, term, kind, object_id, title, machine, source, fields, *, offset=0, witness=None):
     """Отдельная ветвь на поле позволяет планировщику применить его индекс до объединения объектов."""
     pattern = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     for priority, (name, value) in enumerate(fields, start=offset):
-        folded = func.lower(value)
-        match = folded.like(func.lower("%" + pattern + "%"), escape="\\")
-        ranks = [(folded == func.lower(term), 0 if priority == 0 else 1)]
+        folded = _fold(value)
+        match = folded.like(_fold("%" + pattern + "%"), escape="\\")
+        ranks = [(folded == _fold(term), 0 if priority == 0 else 1)]
         if priority == 0:
-            ranks.append((folded.like(func.lower(pattern + "%"), escape="\\"), 2))
+            ranks.append((folded.like(_fold(pattern + "%"), escape="\\"), 2))
         ranks.append((match, 3))
         score = literal(0.0)
         if name in TEXT_FIELDS and all(word.isalpha() for word in term.split()):
-            vector = func.to_tsvector(RUSSIAN, value)
-            words = func.plainto_tsquery(RUSSIAN, term)
+            vector = func.to_tsvector(RUSSIAN, _document(value))
+            words = func.plainto_tsquery(RUSSIAN, _document(term))
             match = or_(match, vector.bool_op("@@")(words))
             score = func.ts_rank_cd(vector, words)
         yield base.with_only_columns(
@@ -203,17 +220,19 @@ def search_page(
     page = page.order_by(*order).limit(limit + 1).subquery("page")
     p = page.c
     # Выдержку формируем только для страницы. ts_headline выбирает фрагмент по словоформам.
-    start = func.greatest(1, func.strpos(func.lower(p.matched_text), func.lower(term)) - min(40, 200 - len(term)))
+    start = func.greatest(1, func.strpos(_fold(p.matched_text), _fold(term)) - min(40, 200 - len(term)))
+    fragment = func.ts_headline(
+        RUSSIAN,
+        _document(p.matched_text),
+        func.plainto_tsquery(RUSSIAN, _document(term)),
+        "StartSel=, StopSel=, MaxFragments=1, MaxWords=22, MinWords=4",
+    )
+    # Совпадение ищется без регистра, но в выдержке сохраняется исходное написание свидетельства.
+    fragment_start = func.nullif(func.strpos(_document(p.matched_text), fragment), 0)
     snippet = case(
         (p.rank < 4, func.substr(p.matched_text, start, 200)),
         else_=func.left(
-            func.ts_headline(
-                RUSSIAN,
-                p.matched_text,
-                func.plainto_tsquery(RUSSIAN, term),
-                "StartSel=, StopSel=, MaxFragments=1, MaxWords=22, MinWords=4",
-            ),
-            200,
+            func.coalesce(func.substr(p.matched_text, fragment_start, func.length(fragment)), fragment), 200
         ),
     )
     # Даже пустая страница несёт счётчики и результат проверки курсора из того же набора совпадений.
