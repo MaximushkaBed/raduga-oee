@@ -1,7 +1,7 @@
 /**
  * Экран 16 «Обзор производства за день» — `/overview?source=…&date=…[&a=…&b=…]`.
  * Отвечает на вопрос: какие станки не выполнили задание, по каким ещё нет итога и куда идти разбираться.
- * Сверху вниз: итог дня → схема участка с карточками станков → очередь проверки → смены по станкам (+ сравнение).
+ * Сверху вниз: итог дня → очередь проверки → схема участка с карточками станков → смены по станкам (+ сравнение).
  * Неполная смена — «нет итога», а не «плохо»; годные — в штуках своего изделия, общей суммы нет.
  * Пара для сравнения — в `?a=&b=`, чтобы «назад» со смены вернул раскрытое сравнение. Части — в `summary/`.
  */
@@ -71,6 +71,7 @@ export function SummaryPage() {
         onSource={setSource}
       />
       <SummaryKpis totals={o.totals} rows={o.machines} />
+      <PendingEventsPanel pending={o.pending_events} source={source} canDecide={o.permissions?.decide ?? true} />
       {/* пояснение дня: снимок той же сводки (`overview_summary`) по станкам с ai.ask, числа — сервера */}
       <ScreenExplain
         url={orgUrl(org!, `/overview/explanation${qs({ source, date: o.context.date })}`)}
@@ -78,7 +79,6 @@ export function SummaryPage() {
         ariaLabel="Пояснение ИИ по сводке дня"
       />
       <FloorPlan area={AREA_CRUMB} rows={o.machines} attention={o.attention} shiftUrl={open} source={source} />
-      <PendingEventsPanel pending={o.pending_events} source={source} canDecide={o.permissions?.decide ?? true} />
 
       <section className="panel" aria-labelledby="summary-shifts">
         <div className="panel-head">

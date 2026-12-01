@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
 import { date, fulfillmentPercent, minutes, pct } from '../../shared/format'
 import { plural } from '../../shared/plural'
+import { useChartWidth } from '../charts/useChartWidth'
 import { findingText } from '../machine/history'
 import {
   byMachine,
@@ -71,7 +72,7 @@ export function DashboardKpis({ totals: t }: { totals: DashboardTotals }) {
   )
 }
 
-/** Причины остановок по убыванию минут: что чинить первым. Длина полосы — доля от самой большой причины. */
+/** Причины по убыванию минут: полоса и процент показывают одну долю общего простоя из API. */
 export function CausePareto({
   items,
   source,
@@ -81,13 +82,10 @@ export function CausePareto({
   source: string
   machine: string | null
 }) {
-  const max = items[0]?.seconds ?? 0
   return (
     <section className="panel" aria-labelledby="dash-causes">
       <h2 id="dash-causes">{paretoHeadline(items)}</h2>
-      <p className="muted small">
-        Причины остановок в минутах простоя, а не в числе случаев: одна поломка на час важнее десяти коротких пауз.
-      </p>
+      <p className="muted small">Длина полосы показывает долю причины в общем простое за выбранный период.</p>
       {items.length === 0 ? (
         <p className="muted">За период остановок не было.</p>
       ) : (
@@ -99,7 +97,7 @@ export function CausePareto({
                 <span className="muted small">{ORIGIN_LABEL[c.origin]}</span>
               </span>
               <span className="dash-bar" aria-hidden="true">
-                <i style={{ width: `${max ? (100 * c.seconds) / max : 0}%` }} />
+                {c.share !== null && <i style={{ width: `${100 * c.share}%` }} />}
               </span>
               <span className="dash-cause-value">
                 <b>{minutes(c.seconds)}</b>
@@ -157,7 +155,9 @@ export function StopHeatmap({ board, source }: { board: AnalyticsDashboard; sour
                 {hours.map((h) => {
                   const stop = s.stop_by_hour[h - 1] ?? 0
                   const gap = (s.no_signal_by_hour[h - 1] ?? 0) > 0
-                  const title = `${s.shift}, ${h}-й час: ${stop > 0 ? `простой ${minutes(stop)}` : 'без простоя'}${
+                  const observed =
+                    stop > 0 ? `простой ${minutes(stop)}` : gap ? 'простой не зарегистрирован' : 'без простоя'
+                  const title = `${s.shift}, ${h}-й час: ${observed}${
                     gap ? `, без связи ${minutes(s.no_signal_by_hour[h - 1])}` : ''
                   }`
                   return (
@@ -185,13 +185,15 @@ export function StopHeatmap({ board, source }: { board: AnalyticsDashboard; sour
   )
 }
 
-const W = 720
 const H = 150
-const PAD = { l: 44, r: 12, t: 10, b: 26 }
+const PAD = { l: 44, r: 25, t: 10, b: 26 }
 
 /** Линии OEE и выполнения одного станка по его сменам. Смена без итога — разрыв, а не провал в ноль. */
 function TrendChart({ machine, shifts, top }: { machine: string; shifts: DashboardShift[]; top: number }) {
-  const x = (i: number) => PAD.l + (shifts.length < 2 ? 0.5 : i / (shifts.length - 1)) * (W - PAD.l - PAD.r)
+  const [chartRef, width] = useChartWidth(720)
+  const plotWidth = width - PAD.l - PAD.r
+  const labelStep = Math.max(1, Math.ceil((shifts.length - 1) / Math.max(1, Math.floor(plotWidth / 48))))
+  const x = (i: number) => PAD.l + (shifts.length < 2 ? 0.5 : i / (shifts.length - 1)) * plotWidth
   const y = (v: number) => PAD.t + (1 - v / top) * (H - PAD.t - PAD.b)
   const line = (key: 'oee' | 'fulfillment') => {
     let d = ''
@@ -214,30 +216,32 @@ function TrendChart({ machine, shifts, top }: { machine: string; shifts: Dashboa
       {/* картинка без интерактива: смены открываются из тепловой карты и карточек станков */}
       <svg
         className="dash-trend"
-        viewBox={`0 0 ${W} ${H}`}
+        ref={chartRef}
+        viewBox={`0 0 ${width} ${H}`}
         role="img"
         aria-label={`OEE и выполнение ${machine} по сменам`}
       >
         {ticks.map((t) => (
           <g key={t}>
-            <line className="dash-grid" x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} />
+            <line className="dash-grid" x1={PAD.l} x2={width - PAD.r} y1={y(t)} y2={y(t)} />
             <text className="dash-tick" x={PAD.l - 6} y={y(t) + 4} textAnchor="end">
               {pct(t)}
             </text>
           </g>
         ))}
-        <line className="dash-target" x1={PAD.l} x2={W - PAD.r} y1={y(1)} y2={y(1)} />
+        <line className="dash-target" x1={PAD.l} x2={width - PAD.r} y1={y(1)} y2={y(1)} />
         <path className="dash-line fulfillment" d={line('fulfillment')} />
         <path className="dash-line oee" d={line('oee')} />
         {shifts.map((s, i) => (
           <g key={s.shift_id}>
             <title>{`${shiftLabel(s)}: OEE ${pct(s.oee)}, выполнение ${fulfillmentPercent(s.fulfillment)}`}</title>
             {s.fulfillment !== null && (
-              <circle
+              <rect
                 className={`dash-dot fulfillment${s.fulfillment < 1 ? ' below' : ''}`}
-                cx={x(i)}
-                cy={y(s.fulfillment)}
-                r={4}
+                x={x(i) - 3.5}
+                y={y(s.fulfillment) - 3.5}
+                width={7}
+                height={7}
               />
             )}
             {s.oee !== null && <circle className="dash-dot oee" cx={x(i)} cy={y(s.oee)} r={4} />}
@@ -246,9 +250,11 @@ function TrendChart({ machine, shifts, top }: { machine: string; shifts: Dashboa
                 нет итога
               </text>
             )}
-            <text className="dash-xlabel" x={x(i)} y={H - 8} textAnchor="middle">
-              {s.shift}
-            </text>
+            {(i === shifts.length - 1 || (i % labelStep === 0 && shifts.length - 1 - i >= labelStep)) && (
+              <text className="dash-xlabel" x={x(i)} y={H - 8} textAnchor="middle">
+                {s.shift}
+              </text>
+            )}
           </g>
         ))}
       </svg>

@@ -4,8 +4,8 @@
  * Пункты меню фильтруются по `/capabilities` — это только отображение, сервер проверяет доступ сам
  * (ADR-0007).
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import { NavLink, useNavigate } from 'react-router-dom'
 import { type Membership, useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
 import { ProductionSearch } from '../features/search/ProductionSearch'
@@ -16,6 +16,7 @@ import { useDismiss } from '../shared/useDismiss'
 import {
   IconBell,
   IconCalendar,
+  IconChevronDown,
   IconDatabase,
   IconGrid,
   IconHelp,
@@ -76,22 +77,21 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
   const [menu, setMenu] = useState(false)
   const profile = useRef<HTMLDivElement>(null)
   useDismiss(profile, menu, () => setMenu(false))
-  const sidebar = useRef<HTMLElement>(null)
-  const { pathname } = useLocation()
-  // на телефоне меню — одна прокручиваемая строка: текущий раздел не должен остаться за краем экрана
-  useEffect(() => {
-    const bar = sidebar.current
-    const active = bar?.querySelector('.nav-item.active')
-    if (!bar || !active || bar.scrollWidth <= bar.clientWidth) return
-    bar.scrollLeft += active.getBoundingClientRect().left - bar.getBoundingClientRect().left - 16
-  }, [pathname, caps])
+  const [sectionsOpen, setSectionsOpen] = useState(false)
+  const sectionsId = useId()
+  const sectionsButton = useRef<HTMLButtonElement>(null)
   const allowed = (item: NavItem) => !item.needs || caps?.permissions[item.needs]?.any
   const labelOf = (item: NavItem) =>
     item.own?.roles.some((role) => caps?.roles.includes(role)) ? item.own.label : item.label
 
   // «Смены» подсвечены и на карточке смены `/shifts/:id`, и на замедлении `/shifts/:id/cycles`
   const renderItem = (item: NavItem) => (
-    <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+    <NavLink
+      key={item.to}
+      to={item.to}
+      onClick={() => setSectionsOpen(false)}
+      className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+    >
       {item.icon}
       <span>{labelOf(item)}</span>
     </NavLink>
@@ -107,18 +107,40 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
 
   return (
     <div className="shell">
-      <aside className="sidebar" ref={sidebar}>
-        <div className="brand">
-          <IconLogo />
-          <span>Радуга</span>
+      <aside
+        className="sidebar"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && sectionsOpen) {
+            setSectionsOpen(false)
+            sectionsButton.current?.focus()
+          }
+        }}
+      >
+        <div className="sidebar-head">
+          <div className="brand">
+            <IconLogo />
+            <span>Радуга</span>
+          </div>
+          <button
+            type="button"
+            className="sections-toggle"
+            ref={sectionsButton}
+            aria-expanded={sectionsOpen}
+            aria-controls={sectionsId}
+            onClick={() => setSectionsOpen((open) => !open)}
+          >
+            Разделы <IconChevronDown />
+          </button>
         </div>
         <OrgSwitcher />
-        <nav className="nav" aria-label="Основная навигация">
-          {MAIN.filter(allowed).map(renderItem)}
-        </nav>
-        <nav className="nav nav-bottom" aria-label="Служебные разделы">
-          {BOTTOM.filter(allowed).map(renderItem)}
-        </nav>
+        <div id={sectionsId} className="sidebar-sections" data-open={sectionsOpen}>
+          <nav className="nav" aria-label="Основная навигация">
+            {MAIN.filter(allowed).map(renderItem)}
+          </nav>
+          <nav className="nav nav-bottom" aria-label="Служебные разделы">
+            {BOTTOM.filter(allowed).map(renderItem)}
+          </nav>
+        </div>
       </aside>
       <div className="main">
         <header className="topbar">

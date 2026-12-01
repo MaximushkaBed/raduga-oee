@@ -162,6 +162,7 @@ describe('AnalyticsPage: дашборд', () => {
     renderApp('/analytics?source=training-01', { routes: routes() })
     const causes = await screen.findByRole('region', { name: 'Больше всего простоя — переналадка: 50%' })
     const rows = within(causes).getAllByRole('listitem')
+    expect(rows[0].querySelector('.dash-bar i')).toHaveStyle({ width: '50%' })
     expect(rows.map((r) => r.textContent)).toEqual([
       'Переналадкаподтвердил мастер60 мин50% · 2 случая',
       'Поломкапредложил ИИ, ждёт мастера30 мин25% · 1 случай',
@@ -183,7 +184,7 @@ describe('AnalyticsPage: дашборд', () => {
       'S02 · TPA-02',
     ])
     expect(within(rows[0]).getByText('S01, 2-й час: простой 60 мин')).toBeInTheDocument()
-    expect(within(rows[1]).getByText('S03, 1-й час: без простоя, без связи 15 мин')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('S03, 1-й час: простой не зарегистрирован, без связи 15 мин')).toBeInTheDocument()
   })
 
   it('тренд: у каждого станка своя линия, а не одна через смены разных станков', async () => {
