@@ -138,9 +138,9 @@ describe('EventsPage: шапка и разбор остановки', () => {
     expect(screen.getByText('OEE').nextElementSibling).toHaveTextContent('76%')
   })
 
-  it('«К обзору смены» ведёт на смену с тем же источником', async () => {
+  it('крошка «Смена S01» ведёт на смену с тем же источником', async () => {
     await openEvents(pageRoutes())
-    const back = screen.getAllByRole('link', { name: /К обзору смены/ })[0]
+    const back = screen.getAllByRole('link', { name: /Смена S01/ })[0]
     expect(back).toHaveAttribute('href', '/shifts/shift-s01?source=training-01')
   })
 

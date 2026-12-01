@@ -63,9 +63,16 @@
   background: var(--row-hover);
   text-decoration: none;
 }
-/* выбранная строка — фоном; кромка остаётся цветом статуса */
+/* выбранная строка — белой карточкой с рамкой; кромка остаётся цветом статуса. Не жёлтым: жёлтый на экране —
+   только «ждёт решения», иначе выбранная строка спорит с плашками статуса */
 .queue-item.active {
-  background: var(--cobalt-soft);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--divider);
+}
+.qi-where {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
 }
 .qi-body {
   display: grid;
@@ -165,10 +172,12 @@
 .raw th {
   width: 140px;
 }
+/* блок ИИ — белой карточкой с рамкой, как панели на других экранах; ИИ отмечен красной иконкой */
 .ai-block {
   display: flex;
   gap: 16px;
-  background: var(--cobalt-soft);
+  background: var(--surface);
+  border: 1px solid var(--divider);
   border-radius: var(--radius-panel);
   padding: 16px 20px;
   margin: 20px 0;
@@ -377,15 +386,18 @@
 }
 
 /* полоска «как работать» на разборе остановок (events/HowTo.tsx) — жёлтое выделение, как подсказки в 1С */
+/* подсказка «как работать» — спокойной строкой с номерами шагов, а не жёлтой плашкой: это справка, не тревога */
 .howto {
   display: flex;
   align-items: center;
   gap: 16px;
-  background: var(--lime-soft);
-  border-left: 4px solid var(--lime-strong);
-  border-radius: var(--radius-panel);
-  padding: 10px 16px;
-  margin: 0 0 16px;
+  border-top: 1px solid var(--divider);
+  padding: 12px 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.howto b {
+  color: var(--ink);
 }
 .howto ol {
   flex: 1;
@@ -393,7 +405,27 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin: 0;
-  padding-left: 18px;
+  padding: 0;
+  list-style: none;
+  counter-reset: howto;
+}
+.howto li {
+  counter-increment: howto;
+  display: flex;
+  gap: 8px;
+}
+.howto li::before {
+  content: counter(howto);
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--chip);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
 }
 .queue-title {
   font-size: 16px;
@@ -416,7 +448,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin: 0 0 14px;
 }
 .shift-switcher select {
   max-width: 100%;

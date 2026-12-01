@@ -61,8 +61,13 @@ export function EventQueue({
             >
               <IconSpark width={18} height={18} className="muted" />
               <span className="qi-body">
+                {/* в очереди дня станок и смена — отдельной строкой: в одной строке с временем она переносилась */}
+                {showShift && (
+                  <span className="qi-where">
+                    {q.machine} · {q.shift}
+                  </span>
+                )}
                 <b>
-                  {showShift && `${q.machine} · ${q.shift} · `}
                   {range(q.start, q.end)} · {minutes(q.duration_seconds)}
                   {queueCategorySuffix(q)}
                 </b>
