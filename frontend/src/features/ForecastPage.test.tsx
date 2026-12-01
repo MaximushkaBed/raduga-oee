@@ -3,7 +3,7 @@
  * показывается как есть, факт и ошибка до проверки неизвестны («—», не 0), неполная целевая смена —
  * «Проверка отложена», а не ошибка, посчитанная по нулю; «Исходные наблюдения» — с отсечкой на момент выпуска.
  */
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { renderApp } from '../test/render-app'
 import { errorReply, makeCaps, reply, type MockReply } from '../test/test-utils'
@@ -226,13 +226,22 @@ describe('ForecastsPage: прогноз последнего прогона и �
       'href',
       '/machines/TPA-01?source=training-01',
     )
+    fireEvent.click(screen.getByText('Подробный прогноз по сменам'))
+    const table = await screen.findByRole('table', { name: 'Прогноз выпуска по станкам' })
+    expect(table).toHaveTextContent('1 420')
+    expect(table).toHaveTextContent('1 380–1 460')
+    expect(table).toHaveTextContent('Ниже задания')
+    expect(screen.getByText(/принято задание последней смены/)).toBeVisible()
+    const chart = screen.getByRole('region', { name: 'Выпуск по сменам TPA-01' })
+    fireEvent.focus(within(chart).getByRole('button', { name: /S03/ }))
+    expect(chart).toHaveTextContent('Только учтённая часть выпуска')
     // сценарии — отдельно и с пояснением, что это не прогноз станка
     expect(screen.getByRole('heading', { name: 'Что если: сценарии' })).toBeInTheDocument()
   })
 
   it('показывает причину при нехватке смен и историю станка', async () => {
     const machine = { ...OUTLOOK.machines[0], forecast: null, reason: 'Мало полных смен.' }
-    renderList(reply({ data: [] }), { [`GET ${ORG}/outlook`]: reply({ machines: [machine] }) })
+    renderList(reply({ data: [] }), { [`GET ${ORG}/outlook`]: reply({ ...OUTLOOK, machines: [machine] }) })
     const card = await screen.findByRole('article', { name: 'Прогноз TPA-01' })
     expect(card).toHaveTextContent('Мало полных смен.')
     expect(within(card).queryByText('Ожидаемый выпуск годных')).toBeNull()
@@ -246,7 +255,7 @@ describe('ForecastsPage: прогноз последнего прогона и �
       next: { ...base.next, target_good: 0 },
       forecast: { ...base.forecast, plan_delta_good: null, fulfillment: null },
     }
-    renderList(reply({ data: [] }), { [`GET ${ORG}/outlook`]: reply({ machines: [machine] }) })
+    renderList(reply({ data: [] }), { [`GET ${ORG}/outlook`]: reply({ ...OUTLOOK, machines: [machine] }) })
     const card = await screen.findByRole('article', { name: 'Прогноз TPA-01' })
     expect(card).toHaveTextContent('1 420 шт.')
     expect(card).toHaveTextContent('План 0 шт. · сравнение недоступно')
