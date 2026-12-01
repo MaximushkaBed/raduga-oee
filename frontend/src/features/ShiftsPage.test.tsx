@@ -36,7 +36,8 @@ describe('ShiftsPage: таблица смен', () => {
     const row = await screen.findByRole('row', { name: /S01/ })
     expect(row).toHaveClass('tone-row', 'below')
     expect(cells('S01')).toEqual([
-      'TPA-01Крышка 38 мм · смена S01Не выполнено',
+      'Открыть смену S01Крышка 38 ммНе выполнено',
+      'TPA-01История станка',
       `1${NBSP}368 из 1${NBSP}50091,2%`,
       '76,0%',
       'Полные',
@@ -47,7 +48,7 @@ describe('ShiftsPage: таблица смен', () => {
   it('неполная смена: «нет итога», выпуск «по учтённой части», без связи — плашкой; на проверке — ссылка', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [makeShift(), incompleteShift()] }))
     await screen.findByRole('row', { name: /S03/ })
-    const [shift, output, oee, data, events] = cells('S03')
+    const [shift, , output, oee, data, events] = cells('S03')
     expect(shift).toContain('Нет итога')
     expect(output).toBe(`1${NBSP}102 из 1${NBSP}500по учтённой части`)
     expect(oee).toBe('нет итога')
@@ -61,7 +62,7 @@ describe('ShiftsPage: таблица смен', () => {
   it('неизвестные годные — «—», а не 0', async () => {
     renderShifts('/shifts?source=training-01', reply({ data: [incompleteShift({ good: null })] }))
     await screen.findByRole('row', { name: /S03/ })
-    expect(cells('S03')[1]).toBe(`— из 1${NBSP}500по учтённой части`)
+    expect(cells('S03')[2]).toBe(`— из 1${NBSP}500по учтённой части`)
   })
 
   it('итоги: число смен, станков и дней с правильным окончанием, сколько с неполными данными', async () => {
@@ -107,18 +108,20 @@ describe('ShiftsPage: таблица смен', () => {
     await waitFor(() => expect(fetch.callsTo('GET', SHIFTS)[0]?.search.get('until')).toBe(until))
   })
 
-  it('клик по строке ведёт на обзор смены с тем же источником', async () => {
+  it('свободное место строки сохраняет список, ссылка истории открывает станок', async () => {
     const { user } = renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
-    const link = await screen.findByRole('link', { name: 'S01' })
+    const link = await screen.findByRole('link', { name: 'Открыть смену S01' })
     // настоящий адрес у ссылки — для «открыть в новой вкладке»
     expect(link).toHaveAttribute('href', '/shifts/shift-s01?source=training-01')
     await user.click(screen.getByRole('row', { name: /S01/ }))
-    expect(screen.getByTestId('location')).toHaveTextContent('/shifts/shift-s01?source=training-01')
+    expect(screen.getByTestId('location')).toHaveTextContent('/shifts?source=training-01')
+    await user.click(screen.getByRole('link', { name: 'История станка' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/machines/TPA-01?source=training-01')
   })
 
   it('клик по самой ссылке тоже переходит внутри приложения, без перезагрузки страницы', async () => {
     const { user } = renderShifts('/shifts?source=training-01', reply({ data: [makeShift()] }))
-    await user.click(await screen.findByRole('link', { name: 'S01' }))
+    await user.click(await screen.findByRole('link', { name: 'Открыть смену S01' }))
     expect(screen.getByTestId('location')).toHaveTextContent('/shifts/shift-s01?source=training-01')
   })
 
@@ -145,10 +148,10 @@ describe('ShiftsPage: группировка по дням', () => {
     const groups = screen.getAllByRole('rowgroup').slice(1)
     expect(
       within(groups[0])
-        .getAllByRole('link', { name: /^S0/ })
+        .getAllByRole('link', { name: /^Открыть смену S0/ })
         .map((a) => a.textContent),
-    ).toEqual(['S01', 'S02'])
-    expect(within(groups[1]).getByRole('link', { name: 'S03' })).toBeInTheDocument()
+    ).toEqual(['Открыть смену S01', 'Открыть смену S02'])
+    expect(within(groups[1]).getByRole('link', { name: 'Открыть смену S03' })).toBeInTheDocument()
   })
 })
 

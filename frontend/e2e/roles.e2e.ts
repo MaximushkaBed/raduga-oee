@@ -27,7 +27,7 @@ const ROLES: { user: Username; roles: string; landing: RegExp; menu: string[] }[
   {
     user: 'sergey',
     roles: 'Владелец · Мастер',
-    landing: /\/events\/[0-9a-f-]{36}\?.*status=pending/,
+    landing: /\/events\?status=pending$/,
     menu: [
       'Обзор',
       'Смены',

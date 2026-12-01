@@ -169,7 +169,7 @@ describe('AnalyticsPage: дашборд', () => {
     ])
     expect(within(causes).getByRole('link', { name: 'Разобрать остановки' })).toHaveAttribute(
       'href',
-      '/events?source=training-01&status=pending',
+      '/events?source=training-01&view=unreviewed',
     )
   })
 

@@ -4,7 +4,8 @@
  * Список — `GET /shifts?source=` (поле `pending_events` считает сервер); «Следующая на проверке» ведёт
  * к ближайшей по времени смене после текущей, где остались неразобранные остановки.
  */
-import { useNavigate } from 'react-router-dom'
+import { listContext } from './scope'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, orgUrl, qs } from '../../shared/api'
 import { date } from '../../shared/format'
 import type { ShiftSummary } from '../../shared/types'
@@ -18,6 +19,7 @@ export function nextPending(shifts: ShiftSummary[], current: string | null): Shi
 }
 
 export function ShiftSwitcher({ org, source, shiftId }: { org: string; source: string; shiftId: string | null }) {
+  const [search] = useSearchParams()
   const navigate = useNavigate()
   const { data } = useAsync(
     () => api.get<{ data: ShiftSummary[] }>(orgUrl(org, `/shifts${qs({ source })}`)),
@@ -25,7 +27,8 @@ export function ShiftSwitcher({ org, source, shiftId }: { org: string; source: s
   )
   const shifts = data?.data ?? []
   if (shifts.length < 2) return null
-  const open = (id: string) => navigate(`/events${qs({ source, shift: id, status: 'pending' })}`)
+  const open = (id: string) =>
+    navigate(`/events${qs({ source, shift: id, status: 'pending', ...listContext(search) })}`)
   const next = nextPending(shifts, shiftId)
   return (
     <div className="shift-switcher">

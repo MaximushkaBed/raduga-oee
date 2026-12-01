@@ -176,7 +176,7 @@ export function ReportDialog({
             <section className="report-section">
               <h3>Причины остановок</h3>
               <AiText text={report.narrative.causes} />
-              <CausePareto items={board.pareto.items} source={source} />
+              <CausePareto machine={machine} items={board.pareto.items} source={source} />
             </section>
             <section className="report-section">
               <h3>Когда случаются остановки</h3>

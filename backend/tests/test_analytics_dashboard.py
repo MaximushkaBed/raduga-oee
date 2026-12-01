@@ -172,3 +172,18 @@ def test_ai_only_minutes_are_reported_apart():
     ]
     t = analytics.totals(calcs, parts)
     assert (t["ai_stop_seconds"], t["unreviewed_stop_seconds"]) == (300, 60)
+
+
+def test_unreviewed_stops_match_filtered_pareto(as_user):
+    client = as_user("sergey")
+    params = {"source": "training-01", "machine": "TPA-02", "include_unreviewed": "true"}
+    board = client.get(f"{ORG}/analytics/dashboard", params=params).json()
+    rows = board["unreviewed_stops"]
+    item = next(i for i in board["pareto"]["items"] if i["origin"] == "unreviewed")
+    assert len(rows) == item["events"]
+    assert sum(r["planned_seconds"] for r in rows) == item["seconds"]
+    assert {r["machine"] for r in rows} == {"TPA-02"}
+    assert {r["shift_id"] for r in rows} == set(item["shift_ids"])
+    event = next(r for r in rows if r["event_id"])
+    detail = client.get(f"{ORG}/events/{event['event_id']}").json()
+    assert (detail["start"], detail["shift_id"]) == (event["start"], event["shift_id"])

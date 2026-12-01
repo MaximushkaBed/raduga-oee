@@ -11,7 +11,7 @@ test.describe('Вход и выход', () => {
     await expect(page).toHaveURL(/\/overview$/)
     await expect(page.getByRole('heading', { name: 'Обзор производства за день' })).toBeVisible()
     await page.getByRole('link', { name: 'Смены', exact: true }).click()
-    await expect(page.getByText('S01', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Открыть смену S01' })).toBeVisible()
     await page.getByRole('link', { name: 'Аналитика', exact: true }).click()
     await expect(page).toHaveURL(/\/analytics/)
     await expect(page.getByRole('link', { name: 'Настройки', exact: true })).toHaveCount(0)

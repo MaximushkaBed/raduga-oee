@@ -139,6 +139,3 @@
   background: var(--surface-muted);
   border-bottom: 1px solid var(--divider);
 }
-.shift-machine {
-  font-weight: 650;
-}

@@ -466,6 +466,18 @@ class DashboardMachine(DashboardTotals):
     findings: list[HistoryFinding]
 
 
+class UnreviewedStop(BaseModel):
+    """Слагаемое неразобранного простоя. Без доступной карточки можно открыть смену."""
+
+    shift_id: str
+    shift: str
+    machine: str
+    start: AwareDatetime
+    end: AwareDatetime | None
+    planned_seconds: float
+    event_id: str | None
+
+
 class AnalyticsDashboard(BaseModel):
     """Дашборд «Аналитика» по источнику (и станку): итоги, причины, часы, тренд, станки."""
 
@@ -474,6 +486,9 @@ class AnalyticsDashboard(BaseModel):
     machines: list[str] = Field(description="Станки источника в области пользователя — для выбора фильтра.")
     hours: int = Field(description="Число часов смены — ширина тепловой карты.")
     totals: DashboardTotals
+    unreviewed_stops: list[UnreviewedStop] | None = Field(
+        default=None, description="При include_unreviewed — интервалы строки «Не разобрано»."
+    )
     pareto: DashboardPareto
     shifts: list[DashboardShift]
     machine_cards: list[DashboardMachine]

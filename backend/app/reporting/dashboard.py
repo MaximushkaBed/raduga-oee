@@ -14,7 +14,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
-from app.core.timezone import local_date
+from app.core.timezone import iso, local_date
 from app.db.crud import assessments as assessments_crud
 from app.db.crud import shifts as shifts_crud
 from app.db.models.sources import DataSource
@@ -45,7 +45,14 @@ def _titled(items: list[dict]) -> list[dict]:
     return [{**i, "title": TITLES.get(i["category"], i["category"])} for i in items]
 
 
-def analytics_dashboard(db: Session, ctx: OrgContext, source: DataSource, machine_external_id: str | None) -> dict:
+def analytics_dashboard(
+    db: Session,
+    ctx: OrgContext,
+    source: DataSource,
+    machine_external_id: str | None,
+    *,
+    include_unreviewed: bool = False,
+) -> dict:
     """Итоги, Pareto причин, остановки по часам смены, тренд по сменам и карточки станков источника."""
     visible = shifts_crud.visible_shifts(db, ctx.org.id, source.id, ctx.machines_with("production.read"))
     machines = sorted({s.machine.external_id for s in visible})
@@ -65,6 +72,29 @@ def analytics_dashboard(db: Session, ctx: OrgContext, source: DataSource, machin
         if a.status == AI_ACCEPTED_STATUS and a.category in CATEGORY_TITLES
     }
     parts = [analytics.stop_parts(i, _causes(reviews[s.id], ai)) for s, i in zip(shifts, inputs, strict=True)]
+
+    unreviewed_stops = None
+    if include_unreviewed:
+        unreviewed_stops = []
+        for shift, inp, shift_parts in zip(shifts, inputs, parts, strict=True):
+            events = reviews[shift.id].unconfirmed_events()
+            states = {st.record_id: st for st in inp.states}
+            can_open = ctx.can("evidence.read", shift.machine.external_id)
+            for part in shift_parts:
+                if part["origin"] != analytics.UNREVIEWED:
+                    continue
+                state = states[part["record_id"]]
+                unreviewed_stops.append(
+                    {
+                        "shift_id": shift.id,
+                        "shift": shift.external_id,
+                        "machine": shift.machine.external_id,
+                        "start": iso(state.start),
+                        "end": iso(state.end),
+                        "planned_seconds": part["seconds"],
+                        "event_id": events.get(state.record_id) if can_open else None,
+                    }
+                )
 
     hours = max((history.hours_in_shift(i) for i in inputs), default=DEFAULT_HOURS)
     timelines = [history.timeline_offsets(i) for i in inputs]
@@ -115,6 +145,7 @@ def analytics_dashboard(db: Session, ctx: OrgContext, source: DataSource, machin
         "machines": machines,
         "hours": hours,
         "totals": analytics.totals(calcs, parts),
+        "unreviewed_stops": unreviewed_stops,
         "pareto": {"total_seconds": board["total_seconds"], "items": _titled(board["items"])},
         "shifts": rows,
         "machine_cards": cards,

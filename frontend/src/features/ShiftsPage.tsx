@@ -1,12 +1,9 @@
 /**
  * Экран 02 «Смены» — `/shifts?source=…[&until=…][&cmp=…]`.
- * Строки собраны по дням (`shifts/days.ts`): строка — смена одного станка, поэтому в ней сначала станок,
- * а номер смены мелко — иначе «10 смен» читались как 10 рабочих дней.
+ * Строки собраны по дням (`shifts/days.ts`): строка — смена одного станка.
  * Итог смены — плашкой и цветной кромкой (`shifts/cells.tsx`, как на обзоре); неполная смена — «нет итога»,
  * годные «по учтённой части», а не 0 и не «*».
- * `until` — отсечка истории для ссылки «Исходные наблюдения» с экрана 07. От двух до четырёх смен можно отметить
- * флажками и сравнить в окне (`shifts/selection.ts`, `shifts/ShiftCompareDialog.tsx`); клик по строке
- * по-прежнему открывает смену.
+ * От двух до четырёх смен можно сравнить в окне. Ссылки на смену и историю станка подписаны отдельно.
  */
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -24,7 +21,7 @@ import { ShiftCompareDialog } from './shifts/ShiftCompareDialog'
 import { dayNote, groupByDay } from './shifts/days'
 import { COMPARE_MAX, COMPARE_MIN, parseSelection, toggleSelection, withSelection } from './shifts/selection'
 
-/** Таблица смен источника; строка ведёт на обзор смены (экран 01) с тем же источником. */
+/** Таблица смен источника; ссылка смены ведёт на обзор (экран 01) с тем же источником. */
 export function ShiftsPage() {
   const { org } = useSession()
   const [search, setSearch] = useSearchParams()
@@ -55,7 +52,6 @@ export function ShiftsPage() {
     latest.current = next
     setSearch(next, { replace: true })
   }
-  const openShift = (id: string) => navigate(`/shifts/${id}${qs({ source })}`)
 
   return (
     <Shell crumbs={['Смены']}>
@@ -96,13 +92,14 @@ export function ShiftsPage() {
             </div>
           </div>
           <div className="summary-scroll">
-            <table className="table clickable shift-table">
+            <table className="table shift-table">
               <thead>
                 <tr>
                   <th>
                     <span className="sr-only">Выбор для сравнения</span>
                   </th>
-                  <th>Станок и смена</th>
+                  <th>Смена</th>
+                  <th>Станок</th>
                   <th>Выпуск к заданию</th>
                   <th className="num">OEE</th>
                   <th>Данные</th>
@@ -113,7 +110,7 @@ export function ShiftsPage() {
                 <tbody key={day.date}>
                   {/* заголовок дня: дата и итог — две смены ниже задания в один день видны без подсчёта строк */}
                   <tr className="day-row">
-                    <th colSpan={6} scope="rowgroup">
+                    <th colSpan={7} scope="rowgroup">
                       {date(day.date)}
                       <span className="muted small"> · {dayNote(day.shifts)}</span>
                     </th>
@@ -121,9 +118,8 @@ export function ShiftsPage() {
                   {day.shifts.map((s) => {
                     const tone = shiftTone(s)
                     return (
-                      <tr key={s.id} className={`tone-row ${tone}`} onClick={() => openShift(s.id)}>
-                        {/* отметка для сравнения не открывает смену: клик по флажку не всплывает до строки */}
-                        <td className="pick" onClick={(e) => e.stopPropagation()}>
+                      <tr key={s.id} className={`tone-row ${tone}`}>
+                        <td className="pick">
                           {/* label на всю ячейку — зона клика больше самого флажка */}
                           <label>
                             <input
@@ -136,22 +132,22 @@ export function ShiftsPage() {
                           </label>
                         </td>
                         <td>
-                          <Link
-                            className="nowrap shift-machine"
-                            to={`/machines/${encodeURIComponent(s.machine)}${qs({ source })}`}
-                            onClick={(e) => e.stopPropagation()}
-                            title="История станка"
-                          >
-                            {s.machine}
+                          <Link className="link nowrap" to={`/shifts/${s.id}${qs({ source })}`}>
+                            Открыть смену {s.external_id}
                           </Link>
-                          <div className="muted small nowrap">
-                            {s.product} · смена{' '}
-                            {/* настоящая ссылка — для клавиатуры и «открыть в новой вкладке»; клик обрабатывает строка */}
-                            <a href={`/shifts/${s.id}${qs({ source })}`} onClick={(e) => e.preventDefault()}>
-                              {s.external_id}
-                            </a>
-                          </div>
+                          <div className="muted small">{s.product}</div>
                           <TonePill tone={tone} />
+                        </td>
+                        <td>
+                          <b>{s.machine}</b>
+                          <div>
+                            <Link
+                              className="link small nowrap"
+                              to={`/machines/${encodeURIComponent(s.machine)}${qs({ source })}`}
+                            >
+                              История станка
+                            </Link>
+                          </div>
                         </td>
                         <td className="output-cell">
                           <OutputBar good={s.good} target={s.target_good} fulfillment={s.fulfillment} tone={tone} />
@@ -188,7 +184,7 @@ export function ShiftsPage() {
           org={org!}
           ids={selected}
           source={source}
-          onOpen={openShift}
+          onOpen={(id) => navigate(`/shifts/${id}${qs({ source })}`)}
           onClose={() => setComparing(null)}
         />
       )}

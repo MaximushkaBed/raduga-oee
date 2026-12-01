@@ -352,6 +352,7 @@ def explain_analytics(
 @router.get("/organizations/{org_slug}/analytics/dashboard", response_model=AnalyticsDashboard)
 def dashboard(
     source: str,
+    include_unreviewed: bool = False,
     machine: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     ctx: OrgContext = Depends(org_context),
     db: Session = Depends(get_db),
@@ -360,7 +361,7 @@ def dashboard(
     if not ctx.can_any("production.read"):
         raise forbidden("Нет доступа к производственным данным.")
     src = source_queries.get_source(db, ctx, source)
-    return analytics_dashboard(db, ctx, src, machine)
+    return analytics_dashboard(db, ctx, src, machine, include_unreviewed=include_unreviewed)
 
 
 @router.get("/organizations/{org_slug}/analytics/correlations", response_model=CorrelationReport)

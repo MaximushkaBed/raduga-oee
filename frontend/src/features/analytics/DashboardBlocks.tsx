@@ -72,7 +72,15 @@ export function DashboardKpis({ totals: t }: { totals: DashboardTotals }) {
 }
 
 /** Причины остановок по убыванию минут: что чинить первым. Длина полосы — доля от самой большой причины. */
-export function CausePareto({ items, source }: { items: DashboardCause[]; source: string }) {
+export function CausePareto({
+  items,
+  source,
+  machine,
+}: {
+  items: DashboardCause[]
+  source: string
+  machine: string | null
+}) {
   const max = items[0]?.seconds ?? 0
   return (
     <section className="panel" aria-labelledby="dash-causes">
@@ -105,7 +113,7 @@ export function CausePareto({ items, source }: { items: DashboardCause[]; source
       )}
       {/* неразобранный простой — повод к действию: ведём в очередь мастера */}
       {items.some((c) => c.origin === 'unreviewed') && (
-        <Link className="btn btn-primary dash-cta" to={`/events${qs({ source, status: 'pending' })}`}>
+        <Link className="btn btn-primary dash-cta" to={`/events${qs({ source, machine, view: 'unreviewed' })}`}>
           Разобрать остановки
         </Link>
       )}

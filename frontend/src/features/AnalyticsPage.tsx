@@ -134,7 +134,7 @@ export function AnalyticsPage() {
             />
           )}
           <div className="dash-row">
-            <CausePareto items={board.data.pareto.items} source={source} />
+            <CausePareto machine={machine} items={board.data.pareto.items} source={source} />
             <ShiftTrend shifts={board.data.shifts} />
           </div>
           <StopHeatmap board={board.data} source={source} />
