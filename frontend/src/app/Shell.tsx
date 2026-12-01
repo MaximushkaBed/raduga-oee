@@ -10,6 +10,7 @@ import { type Membership, useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
 import { DemoRoleSwitch } from './DemoRoleSwitch'
 import { savedDemoOrg } from './demoSession'
+import { MACHINE_OWNERS } from './landing'
 import { useDismiss } from '../shared/useDismiss'
 import {
   IconBell,
@@ -30,16 +31,18 @@ interface NavItem {
   icon: ReactNode
   /** Разрешение, без которого пункт скрыт (достаточно иметь его хотя бы на одном станке). */
   needs?: string
-  roles?: string[]
+  /** Подпись для ролей, у которых это свой рабочий экран (оператор и технолог видят «Мои станки»). */
+  own?: { roles: string[]; label: string }
 }
 
 const MAIN: NavItem[] = [
   {
     to: '/machines',
-    label: 'Мои станки',
+    // история станка (все смены, причины, ремонты) нужна не только оператору: мастеру и руководителю тоже
+    label: 'Станки',
     icon: <IconLayers />,
     needs: 'production.read',
-    roles: ['operator', 'analyst'],
+    own: { roles: MACHINE_OWNERS, label: 'Мои станки' },
   },
   { to: '/overview', label: 'Обзор', icon: <IconOverview />, needs: 'production.read' },
   { to: '/shifts', label: 'Смены', icon: <IconCalendar />, needs: 'production.read' },
@@ -80,15 +83,15 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
     if (!bar || !active || bar.scrollWidth <= bar.clientWidth) return
     bar.scrollLeft += active.getBoundingClientRect().left - bar.getBoundingClientRect().left - 16
   }, [pathname, caps])
-  const allowed = (item: NavItem) =>
-    (!item.needs || caps?.permissions[item.needs]?.any) &&
-    (!item.roles || item.roles.some((role) => caps?.roles.includes(role)))
+  const allowed = (item: NavItem) => !item.needs || caps?.permissions[item.needs]?.any
+  const labelOf = (item: NavItem) =>
+    item.own?.roles.some((role) => caps?.roles.includes(role)) ? item.own.label : item.label
 
   // «Смены» подсвечены и на карточке смены `/shifts/:id`, и на замедлении `/shifts/:id/cycles`
   const renderItem = (item: NavItem) => (
     <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
       {item.icon}
-      <span>{item.label}</span>
+      <span>{labelOf(item)}</span>
     </NavLink>
   )
 

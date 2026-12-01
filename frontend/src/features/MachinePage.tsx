@@ -7,6 +7,7 @@
  * и история смен со ссылками в разбор. Находка — закономерность, а не причина: так и подписано.
  */
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { machinesTitle } from '../app/landing'
 import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
@@ -32,7 +33,13 @@ export function MachinePage() {
     () => api.get<MachineHistory>(orgUrl(org!, `/machines/${encodeURIComponent(machine)}/history${qs({ source })}`)),
     [org, machine, source],
   )
-  const crumbs = ['Станки', machine]
+  // крошка ведёт к списку станков: экран «Станки» есть в меню у всех ролей с production.read
+  const crumbs = [
+    <Link key="m" to={`/machines${qs({ source, machine })}`}>
+      {machinesTitle(caps?.roles)}
+    </Link>,
+    machine,
+  ]
   const shiftUrl = (id: string) => `/shifts/${id}${qs({ source })}`
   const go = (m: string, s: string) => navigate(`/machines/${encodeURIComponent(m)}${qs({ source: s })}`)
 

@@ -16,6 +16,14 @@ interface Start {
   needs: string
 }
 
+/** Роли, для которых экран станков — свой стартовый рабочий экран: у них он называется «Мои станки». */
+export const MACHINE_OWNERS = ['operator', 'analyst']
+
+/** Заголовок экрана станков: «Мои станки» у оператора и технолога, «Станки» у остальных ролей. */
+export function machinesTitle(roles: readonly string[] | undefined): string {
+  return roles?.some((role) => MACHINE_OWNERS.includes(role)) ? 'Мои станки' : 'Станки'
+}
+
 export const ROLE_START: Start[] = [
   { role: 'master', path: '/events?status=pending', needs: 'decisions.confirm' },
   { role: 'manager', path: '/overview', needs: 'production.read' },
