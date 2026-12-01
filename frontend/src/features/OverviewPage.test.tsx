@@ -1,7 +1,7 @@
 /**
  * Экран 01 «Обзор смены» — `/shifts/:shiftId`. Правила экрана:
  * - числа берутся с сервера, неизвестное — «—», а не 0 (D08, D13);
- * - идущая смена без SSE (в jsdom его нет) — запасной опрос раз в 2 с, закрытая загружается один раз (ADR-0014);
+ * - идущая смена без SSE (в jsdom его нет) перечитывается каждые 2 с, импортированная ждёт фонового разбора (ADR-0014);
  * - вкладка и эпизод живут в адресе; янтарный участок ведёт на 04, строка остановки — на 03;
  * - объект вне области — общий текст 404 (ADR-0007).
  */
@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderApp } from '../test/render-app'
 import { errorReply, makeCaps, reply, sequence, type MockHandler } from '../test/test-utils'
 import { at, makeAnalysis, makeEpisode, makeMetrics, state } from '../test/fixtures'
-import { makeAssessment, makeDecision, makeEventRow, runningAssessment } from '../test/data/events'
+import { makeAssessment, makeDecision, makeEventDetail, makeEventRow, runningAssessment } from '../test/data/events'
 import { makeShift } from '../test/data/shifts'
 import type { Analysis } from '../shared/types'
 
@@ -69,7 +69,7 @@ const s10 = () =>
 function renderOverview(route = '/shifts/shift-s01?source=training-01', analysis: MockHandler = reply(s01())) {
   const user = userEvent.setup()
   const view = renderApp(route, {
-    caps: makeCaps(['production.read']),
+    caps: makeCaps(['production.read'], { sources: [{ slug: 'training-01', title: 'Учебный набор', kind: 'import' }] }),
     routes: {
       [ANALYSIS]: analysis,
       [`GET ${ORG}/shifts`]: reply({
@@ -347,6 +347,51 @@ describe('OverviewPage: вкладки и переходы', () => {
   })
 })
 
+describe('Боковая панель остановки', () => {
+  const path = `${ORG}/events/S01-D0`
+  function openPanel(kind: string | undefined, askAi = true) {
+    const stop = makeEventDetail()
+    stop.permissions.ask_ai = askAi
+    const sources = kind ? [{ slug: stop.source, title: 'Источник', kind }] : []
+    return renderApp('/shifts/shift-s01?source=training-01&panel=event:S01-D0', {
+      caps: makeCaps(['production.read'], { sources }),
+      routes: {
+        [ANALYSIS]: reply(s01()),
+        [`GET ${path}`]: sequence(reply(stop), reply({ ...stop, assessment: makeAssessment() })),
+        [`POST ${path}/assessments`]: reply({ assessment_id: 'as-1', status: 'running' }, 202),
+      },
+    })
+  }
+
+  it.each([
+    ['import', true],
+    ['stream', true],
+    ['import', false],
+    [undefined, true],
+  ] as const)('вид источника %s, право ask_ai %s: панель получает первую оценку без POST', async (kind, askAi) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { fetch } = openPanel(kind, askAi)
+      const panel = within(await screen.findByRole('dialog', { name: 'Разбор остановки' }))
+      expect(await panel.findByText('Анализ ИИ ещё не выполнялся')).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(10000))
+      expect(await panel.findByText('Предложение ИИ: Поломка')).toBeInTheDocument()
+      expect(fetch.callsTo('POST', `${path}/assessments`)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('в симуляции открытие панели сохраняет запуск с if_missing', async () => {
+    const { fetch } = openPanel('simulation')
+    const panel = within(await screen.findByRole('dialog', { name: 'Разбор остановки' }))
+    expect(await panel.findByText('Предложение ИИ: Поломка')).toBeInTheDocument()
+    const calls = fetch.callsTo('POST', `${path}/assessments`)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].search.get('if_missing')).toBe('true')
+  })
+})
+
 describe('OverviewPage: загрузка, ошибки и запасной опрос', () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -365,12 +410,33 @@ describe('OverviewPage: загрузка, ошибки и запасной оп�
     expect(alert).not.toHaveTextContent('shift-s01')
   })
 
-  it('закрытая смена загружается один раз — ни потока, ни опроса', async () => {
+  it('закрытая смена без ожидающих разбора остановок загружается один раз', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    const { fetch } = renderOverview()
+    const { fetch } = renderOverview(undefined, reply(s01({ events: [makeEventRow({ decision: makeDecision() })] })))
     await loaded()
     await act(() => vi.advanceTimersByTimeAsync(10_000))
     expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`)).toHaveLength(1)
+  })
+
+  it.each([
+    { status: 'Анализ не выполнен', stop: makeEventRow() },
+    {
+      status: 'Анализ выполняется…',
+      stop: makeEventRow({ assessment: runningAssessment(), decision: makeDecision() }),
+    },
+  ])('обзор импорта обновляет «$status» без открытия карточки', async ({ status, stop }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { fetch } = renderOverview(
+      undefined,
+      sequence(reply(s01({ events: [stop] })), reply(s01({ events: [{ ...stop, assessment: makeAssessment() }] }))),
+    )
+    await loaded()
+    expect(screen.getByText(status)).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(10000))
+    expect(await screen.findByText('Поломка', { selector: '.ai-cell' })).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(10000))
+    expect(fetch.callsTo('GET', `${ORG}/shifts/shift-s01/analysis`)).toHaveLength(2)
+    expect(fetch.callsTo('POST', `${ORG}/events/${stop.id}/assessments`)).toHaveLength(0)
   })
 
   it('идущая смена без SSE — запасной опрос раз в 2 с без мигания индикатора; после закрытия опрос прекращается', async () => {
@@ -401,7 +467,10 @@ describe('OverviewPage: загрузка, ошибки и запасной оп�
           losses: null,
         }),
       })
-    const { fetch } = renderOverview(undefined, sequence(reply(live(500)), reply(live(520)), reply(s01())))
+    const { fetch } = renderOverview(
+      undefined,
+      sequence(reply(live(500)), reply(live(520)), reply(s01({ events: [] }))),
+    )
     await loaded()
     const info = screen.getByText('Смена идёт.').closest('[role="status"]')!
     expect(info).toHaveTextContent('Данные на 10:30:15 (Учебный набор)')

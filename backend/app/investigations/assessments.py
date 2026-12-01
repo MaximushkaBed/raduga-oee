@@ -47,6 +47,7 @@ ASSESSMENT_LEASE = timedelta(minutes=5)
 MAX_ATTEMPTS = 3
 # Выдержка перед повтором после временного отказа провайдера; растёт с номером попытки.
 RETRY_DELAY = timedelta(seconds=15)
+IMPORT_BATCH_SIZE = 20
 # Отказы, после которых повтор имеет смысл. Остальные коды (нет ключа, отказ модели, неверный ответ)
 # повтор не исправит — они сразу становятся итогом.
 RETRYABLE_CODES = frozenset({"connection_error", "rate_limited", "provider_error"})
@@ -121,7 +122,9 @@ def start_assessment(
     return assessment
 
 
-def _enqueue(attempts: EventAssessments, inp: ai.AssessmentInput, settings: Settings, actor_id: str) -> CauseAssessment:
+def _enqueue(
+    attempts: EventAssessments, inp: ai.AssessmentInput, settings: Settings, actor_id: str | None
+) -> CauseAssessment:
     return attempts.enqueue(
         provider=settings.ai_provider,
         model=settings.ai_model,
@@ -153,12 +156,38 @@ def enqueue_stream_assessments(
     active = refresh_context()
     allowed = active.machines_with("ai.ask") & active.machines_with("production.read")
     events = [e for e in assessment_crud.unassessed_stops_by_id(db, locked) if e.shift.machine.external_id in allowed]
+    return _enqueue_with_evidence(db, events, settings, active.user.id)
+
+
+def _enqueue_with_evidence(
+    db: Session, events: list[StopEvent], settings: Settings, actor_id: str | None
+) -> list[CauseAssessment]:
     records = evidence_for_events(db, [e.id for e in events])
     return [
-        _enqueue(EventAssessments(db, e.id), assessment_input(e, records[e.id]), settings, active.user.id)
+        _enqueue(EventAssessments(db, e.id), assessment_input(e, records[e.id]), settings, actor_id)
         for e in events
         if records.get(e.id)
     ]
+
+
+def enqueue_import_assessments(*, limit: int = IMPORT_BATCH_SIZE) -> int:
+    """Ставит в очередь первичный разбор принятых CSV, включая архив до запуска исполнителя.
+
+    Настройка стенда действует для файловых источников. Снимок относится к одной остановке,
+    системное задание не приписывается сотруднику и не меняет решение мастера.
+    """
+    settings = get_settings()
+    if limit <= 0 or not settings.import_auto_assess or not provider.is_configured():
+        return 0
+    with session_factory().begin() as db:
+        locked = assessment_crud.lock_unassessed_import_stops(db, limit)
+        events = assessment_crud.unassessed_stops_by_id(db, locked)
+        queued = _enqueue_with_evidence(db, events, settings, None)
+    for assessment in queued:
+        log_event(
+            log, logging.INFO, "assessment.import_queued", assessment_id=assessment.id, event_id=assessment.event_id
+        )
+    return len(queued)
 
 
 @dataclass(frozen=True)

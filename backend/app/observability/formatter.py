@@ -60,6 +60,7 @@ EVENT_FIELDS = {
     "simulation.transaction_failed": {"run_id"},
     "worker.step_failed": {"component"},
     "assessment.stream_queued": {"assessment_id", "event_id", "source_id"},
+    "assessment.import_queued": {"assessment_id", "event_id"},
     "assessment.queued": {"assessment_id"},
     "assessment.reused": {"assessment_id"},
     "assessment.evaluated": {"case_id", "outcome", "duration_ms", "error_code"},

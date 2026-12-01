@@ -4,10 +4,12 @@ import { api, errorText, orgUrl } from '../../shared/api'
 import type { EventDetail } from '../../shared/types'
 import { useLiveUpdates } from '../../shared/useLiveUpdates'
 
+export type PanelAssessmentMode = 'observe' | 'request'
+
 export function useEventAssessment(
   org: string,
   event: EventDetail,
-  explainOnOpen: boolean,
+  panelAssessment: PanelAssessmentMode | undefined,
   onChanged: () => Promise<void>,
   refreshAssessment: () => unknown,
 ) {
@@ -15,7 +17,10 @@ export function useEventAssessment(
   const [askError, setAskError] = useState<string | null>(null)
   const attempted = useRef(false)
   const url = orgUrl(org, `/events/${event.id}/assessments`)
-  useLiveUpdates(org, { event_id: event.id }, event.assessment?.status === 'running', 1500, refreshAssessment)
+  const running = event.assessment?.status === 'running'
+  // В боковой панели читатель также получает результат разбора, запущенного исполнителем.
+  const waiting = panelAssessment === 'observe' && !event.assessment && !event.decision && event.evidence.length > 0
+  useLiveUpdates(org, { event_id: event.id }, running || waiting, running ? 1500 : 10000, refreshAssessment)
 
   const ask = useCallback(
     async (onlyMissing = false) => {
@@ -34,9 +39,9 @@ export function useEventAssessment(
   )
 
   useEffect(() => {
-    if (!explainOnOpen || !event.permissions.ask_ai || event.assessment || attempted.current) return
+    if (panelAssessment !== 'request' || !event.permissions.ask_ai || event.assessment || attempted.current) return
     attempted.current = true
     void ask(true)
-  }, [explainOnOpen, event.permissions.ask_ai, event.assessment, ask])
+  }, [panelAssessment, event.permissions.ask_ai, event.assessment, ask])
   return { asking, askError, onAsk: () => void ask() }
 }

@@ -123,21 +123,34 @@ def test_finished_assessment_updates_its_event_card(as_user, live_server, assess
         )
     owner = as_user("sergey")
     events = owner.get(f"{ORG}/events", params={"source": "training-01"}).json()["data"]
-    event_id = next(e["id"] for e in events if e["machine"] == "TPA-02")
+    event = next(e for e in events if e["machine"] == "TPA-02")
+    event_id = event["id"]
+    scope = {"queue_source": "training-01", "queue_shift": event["shift_id"]}
     url = f"{ORG}/stream?event_id={event_id}"
     href = f"{ORG}/events/{event_id}"
     with httpx.Client(base_url=live_server, cookies=dict(as_user("dmitry").cookies)) as limited:
         with limited.stream("GET", url) as connection:
             assert connection.status_code == 404
     with httpx.Client(base_url=live_server, cookies=dict(owner.cookies), timeout=12) as client:
-        with client.stream("GET", url) as connection:
+        with (
+            client.stream("GET", url) as connection,
+            client.stream("GET", f"{ORG}/stream", params=scope) as queue,
+        ):
+            queue.raise_for_status()
+            queue_lines = queue.iter_lines()
+            queue_version, kind, queue_href = next_frame(queue_lines)
+            assert kind == "snapshot"
             connection.raise_for_status()
             lines = connection.iter_lines()
             before, kind, target = next_frame(lines)
             assert (kind, target) == ("snapshot", href)
             queued = owner.post(href + "/assessments")
             assert queued.status_code == 202
+            assert next_frame(queue_lines) == (queue_version + 1, "proposals.changed", queue_href)
             assert assessment_worker() == 1
+            assert next_frame(queue_lines) == (queue_version + 2, "proposals.changed", queue_href)
+            rows = client.get(queue_href).json()["data"]
+            assert next(row["assessment"]["status"] for row in rows if row["id"] == event_id) == outcome
             assert next_frame(lines) == (before + 1, "assessment.finished", href)
             result = client.get(href).json()["assessment"]
             assert (result["id"], result["status"]) == (queued.json()["assessment_id"], outcome)

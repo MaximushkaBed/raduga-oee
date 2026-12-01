@@ -31,7 +31,7 @@ import { ShiftPicker } from './overview/ShiftPicker'
 /** Обзор одной смены: показатели OEE, графики, структура потерь и список остановок. */
 export function OverviewPage() {
   const { shiftId } = useParams()
-  const { org } = useSession()
+  const { org, caps } = useSession()
   const [search, setSearch] = useSearchParams()
   const source = useSourceParam(search)
   const navigate = useNavigate()
@@ -47,6 +47,19 @@ export function OverviewPage() {
   const isOpen = a?.status === 'open'
   // идущая смена (эмулятор или поток): перечитываем по `telemetry.changed` из SSE, без потока — опросом (ADR-0014)
   useLiveUpdates(org, { shift_id: shiftId! }, isOpen, LIVE_POLL_MS, () => reload(true))
+
+  // После закрытия смены телеметрия больше не меняется, но причина может появиться после фонового разбора.
+  const sourceKind = caps?.sources.find((s) => s.slug === a?.context.source)?.kind
+  const waitingForAssessment =
+    (sourceKind === 'import' || sourceKind === 'stream') &&
+    a?.events.some((e) => e.assessment?.status === 'running' || (!e.assessment && !e.decision))
+  useLiveUpdates(
+    org,
+    { queue_source: a?.context.source ?? source, queue_shift: shiftId },
+    Boolean(!error && waitingForAssessment),
+    10000,
+    () => reload(true),
+  )
 
   // replace: переключение вкладок не засоряет историю браузера
   const setTab = (nextTab: Tab) => setSearch(withTab(search, nextTab), { replace: true })

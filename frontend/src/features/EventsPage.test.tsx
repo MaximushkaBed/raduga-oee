@@ -829,7 +829,7 @@ describe('EventsPage: очередь событий', () => {
 describe('EventsIndex: /events без выбранного события', () => {
   const streamCaps = makeCaps(['production.read'], { sources: [{ slug: 'line', title: 'Линия', kind: 'stream' }] })
 
-  it('из пустой очереди потока открывает первую остановку новой смены по уведомлению источника', async () => {
+  it.each(['stream', 'import'])('%s: пустая очередь принимает первую остановку', async (kind) => {
     const streams = new Map<string, EventTarget>()
     vi.stubGlobal(
       'EventSource',
@@ -844,7 +844,7 @@ describe('EventsIndex: /events без выбранного события', () =
     let newShift = false
     const old = makeShiftSummary({ id: 'shift-old', pending_events: 0 })
     renderApp('/events?source=line', {
-      caps: streamCaps,
+      caps: makeCaps(['production.read'], { sources: [{ slug: 'line', title: 'Линия', kind }] }),
       routes: {
         ...pageRoutes(),
         [`GET ${ORG}/shifts`]: () => reply({ data: newShift ? [old, makeShiftSummary({ pending_events: 1 })] : [old] }),

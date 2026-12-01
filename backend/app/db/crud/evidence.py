@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Self
 
-from sqlalchemy import Result, Select, Subquery, and_, func, literal, select
+from sqlalchemy import ColumnCollection, ColumnElement, Result, Select, Subquery, and_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session, aliased
 
@@ -13,6 +13,44 @@ from app.db.models.accounts import User
 from app.db.models.investigations import MasterNote
 from app.db.models.shifts import ControllerMessage, StopEvent
 from app.db.types import UTCDateTime
+
+
+def _message_in_window(window: ColumnCollection) -> ColumnElement[bool]:
+    return and_(
+        ControllerMessage.shift_id == window.shift_id,
+        ControllerMessage.time >= window.start,
+        ControllerMessage.time < window.end,
+    )
+
+
+def _current_note_in_window(window: ColumnCollection) -> ColumnElement[bool]:
+    # Новая версия заметки вне окна тоже исключает прежнюю из свидетельств.
+    newer = aliased(MasterNote)
+    superseded = (
+        select(newer.id)
+        .where(
+            newer.shift_id == MasterNote.shift_id,
+            newer.record_id == MasterNote.record_id,
+            newer.revision > MasterNote.revision,
+        )
+        .correlate(MasterNote)
+        .exists()
+    )
+    return and_(
+        MasterNote.shift_id == window.shift_id,
+        MasterNote.start < window.end,
+        MasterNote.end > window.start,
+        ~superseded,
+    )
+
+
+def stop_has_evidence() -> ColumnElement[bool]:
+    """Проверяет наличие тех же свидетельств, которые войдут в снимок оценки остановки."""
+    window = StopEvent.__table__.c
+    return or_(
+        select(ControllerMessage.id).where(_message_in_window(window)).correlate(StopEvent).exists(),
+        select(MasterNote.id).where(_current_note_in_window(window)).correlate(StopEvent).exists(),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,14 +115,7 @@ class EvidenceWindows:
         return (
             select(window.id, ControllerMessage)
             .select_from(self.windows)
-            .join(
-                ControllerMessage,
-                and_(
-                    ControllerMessage.shift_id == window.shift_id,
-                    ControllerMessage.time >= window.start,
-                    ControllerMessage.time < window.end,
-                ),
-            )
+            .join(ControllerMessage, _message_in_window(window))
             .order_by(window.id, ControllerMessage.time, ControllerMessage.record_id)
         )
 
@@ -94,27 +125,10 @@ class EvidenceWindows:
         return self.db.execute(query)
 
     def _note_query(self) -> Select:
-        """Новая версия вне окна тоже исключает прежнюю из результата."""
         window = self.windows.c
-        newer = aliased(MasterNote)
-        superseded = (
-            select(newer.id)
-            .where(
-                newer.shift_id == MasterNote.shift_id,
-                newer.record_id == MasterNote.record_id,
-                newer.revision > MasterNote.revision,
-            )
-            .exists()
-        )
         return (
             select(window.id, MasterNote)
             .select_from(self.windows)
-            .join(
-                MasterNote,
-                and_(
-                    MasterNote.shift_id == window.shift_id, MasterNote.start < window.end, MasterNote.end > window.start
-                ),
-            )
-            .where(~superseded)
+            .join(MasterNote, _current_note_in_window(window))
             .order_by(window.id, MasterNote.start, MasterNote.record_id)
         )

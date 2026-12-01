@@ -77,6 +77,8 @@ def pytest_configure(config):
     # Приложение и Alembic берут адрес из DATABASE_URL; здесь он всегда указывает на схему прогона.
     os.environ["DATABASE_URL"] = _schema_url(RUN_SCHEMA).render_as_string(hide_password=False)
     os.environ["AI_PROVIDER"] = "disabled"
+    # У общей схемы есть архив учебных смен. Тесты ручной очереди запускают только свои задания.
+    os.environ["IMPORT_AUTO_ASSESS"] = "false"
     # Фоновых исполнителей в тестах нет: оценки выполняет фикстура assessment_worker, часы прогонов
     # двигаются вручную (emulator.advance) или шагом SimulationRunner — детерминированно.
     os.environ["DEMO_PASSWORD"] = PASSWORD

@@ -15,7 +15,7 @@ import { EvidenceList } from './EvidenceList'
 import { ProposalsBlock } from './ProposalsBlock'
 import { reviewTitle, reviewTone } from './labels'
 import { RawRecordDialog } from './RawRecordDialog'
-import { useEventAssessment } from './useEventAssessment'
+import { type PanelAssessmentMode, useEventAssessment } from './useEventAssessment'
 import { useRawRecord } from './useRawRecord'
 
 /**
@@ -28,7 +28,7 @@ export function EventDetailView({
   source,
   onChanged,
   refreshAssessment = onChanged,
-  explainOnOpen = false,
+  panelAssessment,
   queue,
   onNext,
 }: {
@@ -37,17 +37,17 @@ export function EventDetailView({
   source: string
   onChanged: () => Promise<void>
   refreshAssessment?: () => unknown
-  explainOnOpen?: boolean
+  panelAssessment?: PanelAssessmentMode
   queue: EventRow[]
   onNext: (id: string) => void
 }) {
   const { raw, open: openRaw, close: closeRaw } = useRawRecord(org, source, event.shift, event.machine)
-  const assessment = useEventAssessment(org, event, explainOnOpen, onChanged, refreshAssessment)
+  const assessment = useEventAssessment(org, event, panelAssessment, onChanged, refreshAssessment)
   // На полном экране очередь уже перечитывает карточку при переходах ремонта. Панель смены подписана отдельно.
   useLiveUpdates(
     org,
     { repair_event_id: event.id },
-    explainOnOpen && event.repairs !== undefined,
+    panelAssessment !== undefined && event.repairs !== undefined,
     10000,
     refreshAssessment,
   )

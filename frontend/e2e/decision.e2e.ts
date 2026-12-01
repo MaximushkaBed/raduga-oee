@@ -25,6 +25,12 @@ test.describe('Экран 03: решение мастера', () => {
     // У мастера B отдельная S01: исправление не затрагивает учебную смену других сценариев.
     const api = await loginAs('bob')
     const shift = await api.shiftId('S01')
+    const analysisRequests: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/assessments')) {
+        analysisRequests.push(request.url())
+      }
+    })
     await page.goto(`/shifts/${shift}?source=${SOURCE}`)
     const bar = page.getByRole('group', { name: 'Ход смены по состояниям' })
     await bar.getByRole('link', { name: /09:40–10:10/ }).click()
@@ -36,7 +42,7 @@ test.describe('Экран 03: решение мастера', () => {
     await expect(timeline.locator('rect.hl title')).toHaveText('Остановка 09:40–10:10')
     await expect(panel.getByText('S01-A0', { exact: true })).toBeVisible()
     await expect(panel.getByText('S01-N0', { exact: true })).toBeVisible()
-    await expect(panel.getByText('Не удалось выполнить анализ')).toBeVisible({ timeout: 20_000 })
+    await expect(panel.getByText('Анализ ИИ ещё не выполнялся')).toBeVisible()
 
     const result = panel.getByRole('region', { name: 'Результат сохранения' })
     await panel.getByRole('radio', { name: 'Поломка' }).check()
@@ -50,6 +56,7 @@ test.describe('Экран 03: решение мастера', () => {
     await expect(result).toBeInViewport()
     await expect(result).toContainText('Общий простой50 мин')
     await expect(result).toContainText('OEE76%')
+    expect(analysisRequests).toHaveLength(0)
     await expect(page).toHaveURL(new RegExp(`/shifts/${shift}\\?`))
   })
 

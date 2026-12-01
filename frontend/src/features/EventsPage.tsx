@@ -82,13 +82,13 @@ function StopIndex() {
     if (!shift) return { shift: null, events: [] as EventRow[] }
     return { shift, events: await queueOrAll(org!, { source, shift }, status) }
   }, [org, source, machine, shiftParam, day, status])
-  const isStream = caps?.sources.some((s) => s.slug === source && s.kind === 'stream')
+  const kind = caps?.sources.find((s) => s.slug === source)?.kind
   // Без явной смены подписываемся на весь источник: первая остановка может появиться в следующей смене.
   const explicitScope = scopeParams(queueScope(search, null))
   useLiveUpdates(
     org,
     { queue_source: source, queue_shift: explicitScope.shift, queue_date: explicitScope.date },
-    Boolean(isStream && !error && data?.events.length === 0),
+    Boolean((kind === 'stream' || kind === 'import') && !error && data?.events.length === 0),
     10000,
     () => reload(true),
   )

@@ -7,6 +7,7 @@
  * После решения панель сообщает обзору (`onChanged`), чтобы таблица остановок обновилась.
  */
 import { useState } from 'react'
+import { useSession } from '../../app/session'
 import { api, orgUrl } from '../../shared/api'
 import type { EventDetail } from '../../shared/types'
 import { useAsync } from '../../shared/useAsync'
@@ -20,6 +21,9 @@ import type { EpisodeDetail } from '../episode/types'
 import { EventDetailView } from '../events/EventDetailView'
 import { episodeUrl, eventUrl } from '../overview/shiftView'
 import { SidePanel } from './SidePanel'
+
+// В воспроизведениях и учебных сценариях разбор начинается при первом открытии панели.
+const ON_OPEN_SOURCES = new Set(['replay', 'simulation', 'demo', 'showcase'])
 
 export function EventPanel({
   org,
@@ -36,8 +40,10 @@ export function EventPanel({
   onClose: () => void
   onChanged: () => void
 }) {
+  const { caps } = useSession()
   const ev = useAsync(() => api.get<EventDetail>(orgUrl(org, `/events/${eventId}`)), [org, eventId])
   const e = ev.data?.id === eventId ? ev.data : null
+  const sourceKind = caps?.sources.find((s) => s.slug === e?.source)?.kind
   return (
     <SidePanel title="Разбор остановки" fullUrl={eventUrl(eventId, source, shiftId)} onClose={onClose}>
       {e ? (
@@ -48,7 +54,7 @@ export function EventPanel({
           source={source}
           queue={[]}
           onNext={() => undefined}
-          explainOnOpen
+          panelAssessment={sourceKind && ON_OPEN_SOURCES.has(sourceKind) ? 'request' : 'observe'}
           refreshAssessment={() => ev.reload(true)}
           onChanged={async () => {
             await ev.reload(true)

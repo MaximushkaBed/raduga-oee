@@ -81,7 +81,9 @@ services:
 
   assessment-worker:
     <<: *worker
-    environment: *model-client
+    environment:
+      <<: *model-client
+      IMPORT_AUTO_ASSESS: ${IMPORT_AUTO_ASSESS:-true}
     command: ["python", "-m", "app.investigations.worker"]
     stop_grace_period: 60s
 

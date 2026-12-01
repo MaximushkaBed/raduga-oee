@@ -9,9 +9,11 @@ from sqlalchemy import Select, String, and_, any_, cast, column, func, literal, 
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import InstrumentedAttribute, Session, defer
 
+from app.db.crud.evidence import stop_has_evidence
 from app.db.models.equipment import Machine
 from app.db.models.investigations import CauseAssessment, MasterDecision
 from app.db.models.shifts import Shift, StopEvent
+from app.db.models.sources import DataSource
 from app.db.types import UTCDateTime
 
 
@@ -39,8 +41,8 @@ def latest_assessments(db: Session, event_ids: Collection[str]) -> dict[str, Cau
     return {row.event_id: row for row in rows}
 
 
-def stream_queue_revision(db: Session, events: Select[tuple[StopEvent]]) -> int:
-    """Версия видимых остановок потока: закрытие STOP, каждая постановка и завершение оценки."""
+def assessment_queue_revision(db: Session, events: Select[tuple[StopEvent]]) -> int:
+    """Версия доступной очереди учитывает появление остановки, постановку и завершение оценки."""
     stops = events.with_only_columns(StopEvent.id).subquery()
     # Остановка остаётся одной строкой очереди при любом числе попыток ручного разбора.
     revision = (
@@ -57,6 +59,29 @@ def _unassessed_stops() -> Select[tuple[StopEvent]]:
     has_attempt = select(CauseAssessment.id).where(CauseAssessment.event_id == StopEvent.id).exists()
     has_decision = select(MasterDecision.id).where(MasterDecision.event_id == StopEvent.id).exists()
     return select(StopEvent).where(~has_attempt, ~has_decision)
+
+
+def lock_unassessed_import_stops(db: Session, limit: int) -> list[str]:
+    """Выбирает порцию импортированных остановок с основаниями для первого фонового разбора.
+
+    Отбор свидетельств до LIMIT позволяет пройти мимо старых остановок без данных. Несколько
+    исполнителей пропускают занятые строки, включая остановки, по которым мастер сохраняет решение.
+    """
+    if limit <= 0:
+        return []
+    query = (
+        _unassessed_stops()
+        .with_only_columns(StopEvent.id)
+        .join(
+            DataSource,
+            and_(DataSource.id == StopEvent.source_id, DataSource.organization_id == StopEvent.organization_id),
+        )
+        .where(DataSource.kind == "import", stop_has_evidence())
+        .order_by(StopEvent.start, StopEvent.id)
+        .limit(limit)
+        .with_for_update(of=StopEvent, skip_locked=True)
+    )
+    return list(db.scalars(query))
 
 
 class AssessmentWindow(NamedTuple):
@@ -176,7 +201,7 @@ class EventAssessments:
         input_snapshot: dict,
         input_hash: str,
         input_record_ids: list[str],
-        created_by: str,
+        created_by: str | None,
     ) -> CauseAssessment:
         """Ставит оценку в очередь вместе со снимком входных данных."""
         row = CauseAssessment(
