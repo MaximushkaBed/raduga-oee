@@ -25,6 +25,5 @@ export function scopeParams(scope: QueueScope): { shift?: string; date?: string 
 export function listContext(search: URLSearchParams) {
   const from = search.get('from')
   if (from === 'unreviewed') return { from, machine: search.get('machine') }
-  if (from === 'period') return { from, list_status: search.get('list_status') }
   return {}
 }

@@ -23,7 +23,7 @@ test.describe('Вход и выход', () => {
     await expect(page.getByRole('button', { name: /Пригласить участника/ })).toBeVisible()
     await page.getByRole('button', { name: /Меню профиля/ }).click()
     await page.getByRole('button', { name: 'Мастер', exact: true }).click()
-    await expect(page).toHaveURL(/\/events\?status=pending$/)
+    await expect(page).toHaveURL(/\/events\/[0-9a-f-]{36}\?.*status=pending/)
   })
 
   test('вход по логину и паролю, затем выход возвращает на экран входа (ADR-0007)', async ({ page }) => {

@@ -12,7 +12,7 @@ import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { date as fmtDate, minutes, pct } from '../shared/format'
 import { IconBack } from '../shared/icons'
-import type { Analysis, EventDetail, EventRow } from '../shared/types'
+import type { Analysis, EventDetail, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
 import { Empty, ErrorBox, Loading, PageState } from './common'
@@ -45,7 +45,8 @@ async function queueOrAll(org: string, scope: Record<string, string | null>, sta
 }
 
 /**
- * `/events` без выбранного события: перенаправляет на первое событие очереди. Область задана сменой или днём. Если с текущим
+ * `/events` без выбранного события: перенаправляет на первое событие очереди. Смена — из `?shift=`,
+ * иначе первая смена источника с остановками на проверке (иначе просто первая). Если с текущим
  * фильтром очередь пуста, открывается первое событие смены с любым статусом, а не пустой экран.
  */
 export function EventsIndex() {
@@ -61,7 +62,7 @@ export function EventsIndex() {
     !search.has('status')
   )
     return <RepairQueue key={org + source} org={org} source={source} />
-  if (org && !search.get('date') && !search.get('shift'))
+  if (org && search.get('view') === 'unreviewed' && !search.get('date') && !search.get('shift'))
     return <PeriodStops key={JSON.stringify([org, source, search.toString()])} org={org} source={source} />
   return <StopIndex />
 }
@@ -76,7 +77,13 @@ function StopIndex() {
   const { data, error } = useAsync(async () => {
     // очередь за день (из сводки руководителя): все доступные смены дня, смена не нужна
     if (day) return { shift: null, events: await queueOrAll(org!, { source, date: day }, status) }
-    return { shift: shiftParam, events: await queueOrAll(org!, { source, shift: shiftParam }, status) }
+    let shift = shiftParam
+    if (!shift) {
+      const shifts = await api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source })}`))
+      shift = (shifts.data.find((s) => s.pending_events > 0) ?? shifts.data[0])?.id ?? null
+    }
+    if (!shift) return { shift: null, events: [] as EventRow[] }
+    return { shift, events: await queueOrAll(org!, { source, shift }, status) }
   }, [org, source, shiftParam, day, status])
   if (error || !data)
     return (
@@ -174,11 +181,7 @@ export function EventsPage() {
   const isDay = scope.kind === 'day'
   const origin = listContext(search)
   const listUrl =
-    origin.from === 'unreviewed'
-      ? `/events${qs({ source, machine: origin.machine, view: 'unreviewed' })}`
-      : origin.from === 'period'
-        ? `/events${qs({ source, status: origin.list_status })}`
-        : null
+    origin.from === 'unreviewed' ? `/events${qs({ source, machine: origin.machine, view: 'unreviewed' })}` : null
   const back = backUrl(isDay ? scope.date : null, shiftId, source)
   const crumbs = [
     <Link key="s" to={back}>

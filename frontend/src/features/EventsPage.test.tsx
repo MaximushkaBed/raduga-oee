@@ -16,6 +16,7 @@ import {
   makeEventRow,
   makeProposal,
   makeRawRecord,
+  makeShiftSummary,
   masterNote,
   runningAssessment,
 } from '../test/data/events'
@@ -817,17 +818,35 @@ describe('EventsPage: очередь событий', () => {
 })
 
 describe('EventsIndex: /events без выбранного события', () => {
-  it('показывает остановки всех смен источника до выбора карточки', async () => {
-    const rows = [makeEventRow(), makeEventRow({ id: 's2-stop', shift_id: 'shift2', shift: 'S02', machine: 'TPA-02' })]
+  it('без ?shift= берёт первую смену с остановками на проверке и открывает первое событие', async () => {
     const { fetch } = renderApp('/events?source=training-01', {
       caps: MASTER,
-      routes: pageRoutes(makeEventDetail(), rows),
+      routes: {
+        ...pageRoutes(),
+        [`GET ${ORG}/shifts`]: reply({
+          data: [makeShiftSummary({ id: 'shift-s00', pending_events: 0 }), makeShiftSummary({ pending_events: 2 })],
+        }),
+      },
     })
-    const list = await screen.findByRole('table', { name: 'Остановки за период' })
-    expect(list).toHaveTextContent('S01')
-    expect(list).toHaveTextContent('TPA-02')
-    expect(fetch.callsTo('GET', `${ORG}/events`)[0].search.has('shift')).toBe(false)
-    expect(location()).toBe('/events?source=training-01')
+    await waitFor(() => expect(location()).toBe('/events/S01-D0?source=training-01&shift=shift-s01&status=pending'))
+    expect(fetch.callsTo('GET', `${ORG}/shifts`)[0].search.get('source')).toBe('training-01')
+    await screen.findByRole('heading', { level: 2, name: 'Остановка 09:40–10:10' })
+    await screen.findByText('OEE')
+  })
+
+  it('нет смен с остановками на проверке — первая смена источника', async () => {
+    const { fetch } = renderApp('/events', {
+      caps: MASTER,
+      routes: {
+        ...pageRoutes(),
+        [`GET ${ORG}/shifts`]: reply({ data: [makeShiftSummary(), makeShiftSummary({ id: 'shift-s02' })] }),
+      },
+    })
+    await waitFor(() => expect(location()).toMatch(/^\/events\/S01-D0\?/))
+    // источник по умолчанию — первый из разрешений
+    expect(fetch.callsTo('GET', `${ORG}/events`)[0].search.get('shift')).toBe('shift-s01')
+    expect(location()).toBe('/events/S01-D0?source=training-01&shift=shift-s01&status=pending')
+    await screen.findByText('OEE')
   })
 
   it('по фильтру пусто — открывает первое событие смены с любым статусом, фильтр в адресе остаётся', async () => {
@@ -858,10 +877,10 @@ describe('EventsIndex: /events без выбранного события', () =
     expect(screen.getByText('В выбранной смене нет остановок.')).toBeInTheDocument()
   })
 
-  it('в пустой очереди источника остаются доступны фильтры', async () => {
-    const { fetch } = renderApp('/events', { caps: MASTER, routes: { [`GET ${ORG}/events`]: reply({ data: [] }) } })
+  it('у источника нет смен — «Событий нет», без запроса очереди', async () => {
+    const { fetch } = renderApp('/events', { caps: MASTER, routes: { [`GET ${ORG}/shifts`]: reply({ data: [] }) } })
     expect(await screen.findByRole('heading', { name: 'Событий нет' })).toBeInTheDocument()
-    expect(fetch.callsTo('GET', `${ORG}/shifts`)).toHaveLength(0)
+    expect(fetch.callsTo('GET', `${ORG}/events`)).toHaveLength(0)
   })
 
   it('ошибка загрузки — ErrorBox', async () => {
@@ -876,10 +895,10 @@ describe('EventsIndex: /events без выбранного события', () =
     renderApp('/', {
       // стартовый экран выбирается по роли (app/landing.ts): у мастера — очередь на проверке
       caps: { ...MASTER, roles: ['master'] },
-      routes: pageRoutes(),
+      routes: { ...pageRoutes(), [`GET ${ORG}/shifts`]: reply({ data: [makeShiftSummary()] }) },
     })
-    await screen.findByRole('table', { name: 'Остановки за период' })
-    expect(location()).toBe('/events?status=pending')
+    await waitFor(() => expect(location()).toBe('/events/S01-D0?source=training-01&shift=shift-s01&status=pending'))
+    await screen.findByText('OEE')
   })
 })
 
