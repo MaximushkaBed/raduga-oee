@@ -18,9 +18,9 @@ from app.db.crud.decisions import EventDecisions
 from app.db.models.accounts import User
 from app.db.models.demo import DemoSession
 from app.db.types import utcnow
-from app.demo.tours import datasets, workspace
+from app.demo.tours import datasets, forecast_example, workspace
 from app.demo.tours.cleanup import purge_expired
-from app.demo.tours.schemas import CompleteStep, StartTour
+from app.demo.tours.schemas import CompleteStep, ForecastExample, StartTour
 from app.observability import log_event
 from app.shifts.queries import get_shift, shift_input
 from app.sources.ingestion import ImportError_ as DatasetImportError
@@ -52,16 +52,16 @@ def _origin(db: Session, user: User, slug: str):
 
 def view(db: Session, tour: DemoSession) -> dict:
     """Текущий шаг и идентификаторы объектов, которые может открыть учебный адаптер."""
-    event = workspace.target(db, tour)
     dataset = datasets.BY_VERSION[tour.dataset_version]
+    event = workspace.target(db, tour) if isinstance(dataset, datasets.ShiftDataset) else None
     return {
         "id": tour.id,
         "tour": dataset.tour,
         "dataset_version": tour.dataset_version,
         "expires_at": tour.expires_at,
         "source_id": tour.source_id,
-        "shift_id": event.shift_id,
-        "event_id": event.id,
+        "shift_id": event.shift_id if event else None,
+        "event_id": event.id if event else None,
         "completed_steps": tour.completed_steps,
         "current_step": min(tour.completed_steps + 1, len(dataset.steps)),
         "steps": dataset.steps,
@@ -143,7 +143,6 @@ def start(db: Session, request: Request, body: StartTour) -> tuple[dict, str | N
         expires_at=utcnow() + TTL,
         replaces_id=body.restart_from,
     )
-    # Проверяем наличие целевой остановки до публикации всей копии.
     result = view(db, tour)
     db.commit()
     for retired_id in purged:
@@ -167,6 +166,33 @@ def owned(db: Session, request: Request, sid: str, *, check_origin: bool = True)
     return tour
 
 
+def forecast_material(db: Session, tour: DemoSession, step: int | None = None) -> ForecastExample:
+    """Возвращает снимок доступного шага. По ссылке на прошлый шаг факт будущей смены снова скрыт."""
+    if tour.dataset_version != datasets.DAYS21.version:
+        raise not_found("Учебный прогноз не найден.")
+    workspace.local_context(db, tour).require("production.read", datasets.DAYS21.machine)
+    current = min(tour.completed_steps + 1, len(datasets.DAYS21.steps))
+    if step is None:
+        step = current
+    if step > current:
+        raise HTTPException(409, {"code": "step_out_of_order", "message": "Сначала завершите текущий шаг."})
+    try:
+        material = ForecastExample.model_validate(forecast_example.example_for_step(step))
+        if (
+            material.step != step
+            or (step >= 2) != bool(material.history)
+            or (step >= 3) != (material.forecast is not None)
+            or (step == 4) != (material.evaluation is not None)
+        ):
+            raise datasets.DatasetUnavailable("Учебный пример не соответствует шагу.")
+    except (ValueError, datasets.DatasetUnavailable) as exc:
+        log_event(log, logging.ERROR, "tour.fixture_failed", exc=exc, tour=datasets.DAYS21.tour)
+        raise HTTPException(
+            503, {"code": "demo_dataset_unavailable", "message": "Учебный пример временно недоступен."}
+        ) from exc
+    return material
+
+
 def complete(db: Session, tour: DemoSession, step: int, body: CompleteStep) -> dict:
     """Завершает шаг по правилам версии тура и подтверждает результат по данным личной копии."""
     dataset = datasets.BY_VERSION[tour.dataset_version]
@@ -176,6 +202,8 @@ def complete(db: Session, tour: DemoSession, step: int, body: CompleteStep) -> d
         return view(db, tour)
     if step != tour.completed_steps + 1:
         raise HTTPException(409, {"code": "step_out_of_order", "message": "Сначала завершите текущий шаг."})
+    if dataset == datasets.DAYS21:
+        forecast_material(db, tour, step)
     if dataset == datasets.S01 and step == 3:
         revision = EventDecisions(db, workspace.target(db, tour).id).current_revision()
         if revision == 0 or revision != body.decision_revision:

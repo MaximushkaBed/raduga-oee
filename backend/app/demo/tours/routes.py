@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.config import API_PREFIX, get_settings
@@ -11,7 +11,15 @@ from app.db.crud.decisions import EventDecisions
 from app.db.models.demo import DemoSession
 from app.db.session import get_db
 from app.demo.tours import datasets, sessions, workspace
-from app.demo.tours.schemas import CompleteStep, Id, ReturnContext, SessionView, StartTour, TourOverview
+from app.demo.tours.schemas import (
+    CompleteStep,
+    ForecastExample,
+    Id,
+    ReturnContext,
+    SessionView,
+    StartTour,
+    TourOverview,
+)
 from app.investigations import decisions, events
 from app.investigations.http_errors import decision_http_error
 from app.investigations.policy import DecisionError
@@ -40,7 +48,7 @@ Owned = Annotated[DemoSession, Depends(own_session)]
     responses={200: {"model": SessionView, "description": "Возобновлена личная копия"}},
 )
 def start(body: StartTour, request: Request, response: Response, db: DB):
-    """Открыть собственную учебную смену. Гость получает отдельную HttpOnly cookie, сотруднику нужно demos.use."""
+    """Открыть или возобновить личный тур. Гость получает отдельную HttpOnly cookie, сотруднику нужно demos.use."""
     result, secret, created = sessions.start(db, request, body)
     if secret:
         response.set_cookie(
@@ -65,7 +73,7 @@ def read(tour: Owned, db: DB):
 
 @router.post("/{session_id}/steps/{step}/complete", response_model=SessionView)
 def complete(step: Annotated[int, Path(ge=1, le=4)], tour: Owned, db: DB, body: CompleteStep | None = None):
-    """Завершить шаг один раз. На третьем шаге S01 предъявляют версию решения, в S10 подтверждают область сводки ОТК."""
+    """Завершить шаг один раз по сохранённому решению S01, области сводки S10 или доступному материалу прогноза."""
     return sessions.complete(db, tour, step, body or CompleteStep())
 
 
@@ -74,6 +82,12 @@ def leave(session_id: Id, request: Request, db: DB):
     """Вернуть проверенный рабочий контекст с возможностью продолжить обучение до истечения срока."""
     tour = sessions.owned(db, request, session_id, check_origin=False)
     return sessions.return_context(db, request, tour)
+
+
+@router.get("/{session_id}/forecast-example", response_model=ForecastExample)
+def forecast_example(tour: Owned, db: DB, step: Annotated[int | None, Query(ge=1, le=4)] = None):
+    """Условия, история и прогноз учебного примера. Факт появляется на четвёртом шаге личной сессии."""
+    return sessions.forecast_material(db, tour, step)
 
 
 @router.get("/{session_id}/workspace/shifts/{shift_id}/analysis", response_model=TourOverview)

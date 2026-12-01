@@ -1,4 +1,4 @@
-"""Публичные контракты шагов учебных разборов S01 и S10."""
+"""Публичные контракты личных учебных сессий и доступных на каждом шаге материалов."""
 
 from datetime import datetime
 from typing import Annotated, Literal
@@ -6,13 +6,14 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Id = Annotated[str, StringConstraints(min_length=1, max_length=36, pattern=r"^[^\x00]+$")]
+TourKind = Literal["s01", "s10", "days21"]
 
 
 class StartTour(BaseModel):
     """Сотрудник указывает рабочую организацию и при необходимости смену для возврата."""
 
     model_config = ConfigDict(extra="forbid")
-    tour: Literal["s01", "s10"]
+    tour: TourKind
     organization: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^\x00]+$")] | None = None
     return_shift_id: Id | None = None
     restart_from: Id | None = None
@@ -22,12 +23,12 @@ class SessionView(BaseModel):
     """Данные для открытия текущего шага и адреса записей только из учебного источника."""
 
     id: str
-    tour: Literal["s01", "s10"]
+    tour: TourKind
     dataset_version: str
     expires_at: datetime
     source_id: str
-    shift_id: str
-    event_id: str
+    shift_id: str | None
+    event_id: str | None
     current_step: int
     completed_steps: int
     steps: list[str]
@@ -49,6 +50,56 @@ class CompleteStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision_revision: int | None = Field(default=None, ge=1)
     quality_scope: Literal["whole_shift", "observed_cycles_only"] | None = None
+
+
+class ExampleConditions(BaseModel):
+    """Закреплённые условия воспроизводимого учебного прогона."""
+
+    machine: str
+    days: int
+    seed: int
+    target_good: int
+    description: str
+
+
+class ExampleShift(BaseModel):
+    """В историю прогноза попадают только смены, завершённые к отсечке."""
+
+    shift: str
+    good: int
+    end: datetime
+
+
+class ExampleForecast(BaseModel):
+    """Выпущенный прогноз сохраняет отсечку и смены, послужившие основанием."""
+
+    target_shift: str
+    target_start: datetime
+    cutoff: datetime
+    predicted_good: int
+    range_low: int
+    range_high: int
+    model_version: str
+    input_shifts: list[str]
+
+
+class ExampleEvaluation(BaseModel):
+    """Проверка по выпуску доступна после завершения целевой смены."""
+
+    actual_good: int
+    abs_error: int
+    in_range: bool
+    evaluated_at: datetime
+
+
+class ForecastExample(BaseModel):
+    """Материал одного доступного шага тура «21 день» из закреплённого примера."""
+
+    step: int
+    conditions: ExampleConditions
+    history: list[ExampleShift]
+    forecast: ExampleForecast | None
+    evaluation: ExampleEvaluation | None
 
 
 class SignalGap(BaseModel):

@@ -7,8 +7,8 @@
  */
 import { api } from '../../shared/api'
 
-/** Два набора учебных данных имеют разные правила завершения. */
-export type TourKind = 's01' | 's10'
+/** У каждого учебного примера свои материалы и правила завершения. */
+export type TourKind = 's01' | 's10' | 'days21'
 export type QualityScope = 'observed_cycles_only' | 'whole_shift'
 export const DECISION_STEP = 3
 
@@ -19,8 +19,8 @@ export interface TourSession {
   dataset_version: string
   expires_at: string
   source_id: string
-  shift_id: string
-  event_id: string
+  shift_id: string | null
+  event_id: string | null
   /** Номер текущего шага в выбранном туре. */
   current_step: number
   /** Число шагов, засчитанных сервером. */
@@ -66,10 +66,10 @@ export const stepPath = (id: string, step: number) => `/demo/sessions/${encodeUR
  * Открыть выбранный тур от имени сотрудника выбранной организации. Повторный вызов возобновляет
  * действующую копию; `restartFrom` явно заменяет её чистой (прежний ID перестаёт работать).
  */
-export function startTour(organization: string, tour: TourKind, restartFrom?: string) {
+export function startTour(organization: string | null, tour: TourKind, restartFrom?: string) {
   return api.post<TourSession>(BASE, {
     tour,
-    organization,
+    ...(organization && { organization }),
     ...(restartFrom ? { restart_from: restartFrom } : {}),
   })
 }
@@ -136,7 +136,31 @@ const s10: Record<number, StepGuide> = {
   },
 }
 
+const days21: Record<number, StepGuide> = {
+  1: {
+    title: 'Проверьте задание',
+    text: 'Посмотрите условия, в которых станок будет работать три недели.',
+    next: 'Посмотреть ход смен',
+  },
+  2: {
+    title: 'Изучите историю выпуска',
+    text: 'Это смены, завершённые к моменту выпуска прогноза. Сравните последние значения с заданием.',
+    next: 'Открыть прогноз',
+  },
+  3: {
+    title: 'Посмотрите ожидаемый выпуск',
+    text: 'Дата выпуска показывает, какие смены были известны. Факт целевой смены откроется на следующем шаге.',
+    next: 'Открыть факт смены',
+  },
+  4: {
+    title: 'Сравните прогноз с фактом',
+    text: 'Проверьте, сколько годных изделий выпущено и попал ли результат в диапазон прогноза.',
+    next: 'Завершить демонстрацию',
+  },
+}
+
 export const TOURS = {
+  days21: { title: '21 день работы станка', guide: days21 },
   s01: { title: 'Разбор смены S01', guide: s01 },
   s10: { title: 'Когда не хватает данных', guide: s10 },
 } satisfies Record<TourKind, { title: string; guide: Record<number, StepGuide> }>

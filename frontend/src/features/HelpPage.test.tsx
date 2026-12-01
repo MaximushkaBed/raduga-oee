@@ -40,18 +40,13 @@ const article = (overrides: Partial<Article> = {}): Article => ({
 })
 
 describe('HelpPage: каталог', () => {
-  it('инструкции ведут в статьи; из демонстраций работают S01 и S10, без права — неактивен', async () => {
+  it('инструкции ведут в статьи; учебные сессии сотрудника без demos.use недоступны', async () => {
     renderApp('/help', { routes: { [`GET ${LIST}`]: reply({ data: [OEE, CSV], total: 2 }) } })
     const row = await screen.findByRole('link', { name: /Как считается OEE/ })
     expect(row).toHaveAttribute('href', '/help/oee')
     expect(screen.getByRole('link', { name: /Загрузить CSV/ })).toHaveAttribute('href', '/help/csv-import')
     const demos = screen.getByRole('region', { name: 'Попробовать на примере' })
-    // пример на 21 день — готовый прогон стенда: карточка ведёт на «Прогноз», а не висит «скоро»
-    expect(within(demos).queryByRole('button', { name: 'Скоро' })).toBeNull()
-    expect(within(demos).getByRole('link', { name: 'Смотреть: 21 день работы станка' })).toHaveAttribute(
-      'href',
-      '/forecasts',
-    )
+    expect(within(demos).getByRole('button', { name: 'Начать: 21 день работы станка' })).toBeDisabled()
     // по умолчанию в caps нет demos.use
     expect(within(demos).getByRole('button', { name: 'Начать: Разбор смены S01' })).toBeDisabled()
     expect(within(demos).getByRole('button', { name: 'Начать: Когда не хватает данных' })).toBeDisabled()
@@ -70,6 +65,19 @@ describe('HelpPage: каталог', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Начать: Разбор смены S01' }))
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/demo/sessions/tour-9/steps/3'))
     expect(fetch.callsTo('POST', '/api/v1/demo/sessions')[0].body).toEqual({ tour: 's01', organization: 'demo' })
+  })
+
+  it('гость открывает личный пример без организации и возвращается к текущему шагу', async () => {
+    const { fetch } = renderApp('/help', {
+      me: null,
+      routes: {
+        [`GET ${LIST}`]: reply({ data: [], total: 0 }),
+        'POST /api/v1/demo/sessions': reply({ id: 'tour-21', current_step: 3 }),
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Начать: 21 день работы станка' }))
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/demo/sessions/tour-21/steps/3'))
+    expect(fetch.callsTo('POST', '/api/v1/demo/sessions')[0].body).toEqual({ tour: 'days21' })
   })
 
   it('отказ сервера при старте тура — текст ошибки, кнопка снова доступна', async () => {

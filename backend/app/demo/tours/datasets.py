@@ -10,34 +10,46 @@ from app.core.config import PARTICIPANT_DIR
 
 @dataclass(frozen=True)
 class Dataset:
-    """Набор, станок и единственная остановка, доступная в учебном адаптере."""
+    """Версия и порядок шагов определяют, какие материалы видит владелец сессии."""
 
     tour: str
     version: str
     machine: str
-    event_record: str
     steps: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ShiftDataset(Dataset):
+    """Для личной смены закреплены исходный комплект CSV и разбираемая остановка."""
+
+    event_record: str
     checksum: str
 
 
-S01 = Dataset(
+S01 = ShiftDataset(
     "s01",
     "basic/S01-v1",
     "TPA-01",
-    "S01-D0",
     ("Обзор", "Источники", "Решение мастера", "Результат"),
+    "S01-D0",
     "7e6fafdb4b0ec7a8714abd8530450580015b72a144ae1b15bf6ba6fa911c8df4",
 )
-S10 = Dataset(
+S10 = ShiftDataset(
     "s10",
     "advanced/S10-v1",
     "TPA-02",
-    "S10-D2",
     ("Обзор", "Интервал без связи", "Свидетельства остановки"),
+    "S10-D2",
     "66dfdae95241646d76aeaf440230d2915f152a3300f52de0e72c157484638307",
 )
-BY_TOUR = {d.tour: d for d in (S01, S10)}
-BY_VERSION = {d.version: d for d in (S01, S10)}
+DAYS21 = Dataset(
+    "days21",
+    "forecast/21-days-v1",
+    "TPA-01",
+    ("Условия", "Ход смен", "Прогноз", "Проверка по факту"),
+)
+BY_TOUR = {d.tour: d for d in (S01, S10, DAYS21)}
+BY_VERSION = {d.version: d for d in BY_TOUR.values()}
 
 
 class DatasetUnavailable(Exception):
@@ -62,7 +74,7 @@ def _s10_file(path: Path) -> bytes:
         return output.getvalue().encode("utf-8-sig")
 
 
-def files(dataset: Dataset) -> list[tuple[str, bytes]]:
+def files(dataset: ShiftDataset) -> list[tuple[str, bytes]]:
     """S01 хранится отдельным комплектом. Из общего advanced берём только строки личной S10."""
     folder = PARTICIPANT_DIR / ("basic/S01" if dataset == S01 else "advanced")
     result = []

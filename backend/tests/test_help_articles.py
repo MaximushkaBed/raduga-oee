@@ -20,7 +20,8 @@ def test_public_article_catalog_filters_and_read(app_):
     members = api.get(url + "/members").json()["related_actions"][0]
     assert members["permission"] == "org.members.read" and members["roles"] == ["Владелец", "Администратор"]
     demos = api.get(url, params={"type": "demo"}).json()
-    assert {row["slug"] for row in demos["data"]} == {"s01-tour", "s10-tour"}
+    assert {row["slug"] for row in demos["data"]} == {"s01-tour", "s10-tour", "days21-tour"}
+    assert api.get(url + "/days21-tour").json()["tour"] == "days21"
     assert api.get(url + "/s10-tour").json()["tour"] == "s10"
     assert api.get(url + "/s01-tour").json()["tour"] == "s01"
     for params in ({"q": "несуществующее название"}, {"language": "en"}):

@@ -3,7 +3,7 @@
  * Данные: `GET /api/v1/help/articles?type=article&q=` — поиск по названию и описанию делает сервер;
  * без `type` каталог отдал бы и демонстрации. Запрос хранится в адресе (`?q=`), чтобы результат можно
  * было открыть по ссылке и вернуться к нему кнопкой «назад».
- * Из демонстраций работают туры S01 и S10 (экран 15, `TourPage`), остальные помечены «скоро».
+ * Учебные примеры открывают личные сессии на экране 15 (`TourPage`).
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -112,9 +112,9 @@ function Articles({ rows, query }: { rows: ArticleSummary[]; query: string }) {
  * не дублирует) и ведёт на её текущий шаг; без права `demos.use` кнопка неактивна.
  */
 function Demos() {
-  const { org, caps } = useSession()
+  const { org, caps, me, loading } = useSession()
   const navigate = useNavigate()
-  const canUse = !!caps?.permissions['demos.use']?.any
+  const canUse = !loading && (!me || !!caps?.permissions['demos.use']?.any)
   const [opening, setOpening] = useState<TourKind | null>(null)
   const [error, setError] = useState('')
 
@@ -122,7 +122,7 @@ function Demos() {
     setOpening(kind)
     setError('')
     try {
-      const tour = await startTour(org!, kind)
+      const tour = await startTour(org, kind)
       navigate(stepPath(tour.id, tour.current_step))
     } catch (e) {
       setError(errorText(e, 'Не удалось открыть демонстрацию.'))
@@ -133,7 +133,7 @@ function Demos() {
   return (
     <section aria-labelledby="help-demos">
       <h2 id="help-demos">Попробовать на примере</h2>
-      <p className="muted">Демонстрации работают на отдельной копии учебных данных — рабочие смены не меняются.</p>
+      <p className="muted">Прогресс каждого примера сохраняется в вашей учебной сессии.</p>
       {error && (
         <div className="alert alert-error" role="alert">
           {error}
@@ -149,29 +149,19 @@ function Demos() {
               <b>{d.title}</b>
               <span className="muted">
                 {d.text}
-                {d.steps !== undefined && ` · ${d.steps} ${plural(d.steps, 'шаг', 'шага', 'шагов')}`}
+                {` · ${d.steps} ${plural(d.steps, 'шаг', 'шага', 'шагов')}`}
               </span>
             </span>
-            {d.tour ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                aria-label={`Начать: ${d.title}`}
-                onClick={() => d.tour && void start(d.tour)}
-                disabled={opening !== null || !canUse}
-                title={canUse ? undefined : 'Нет права на учебные сессии в этой организации'}
-              >
-                {opening === d.tour ? 'Открываем…' : 'Начать'}
-              </button>
-            ) : d.to ? (
-              <Link className="btn btn-primary" to={d.to} aria-label={`Смотреть: ${d.title}`}>
-                Смотреть
-              </Link>
-            ) : (
-              <button type="button" className="btn btn-primary" disabled title="Этот пример — следующий этап">
-                Скоро
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-label={`Начать: ${d.title}`}
+              onClick={() => void start(d.tour)}
+              disabled={opening !== null || !canUse}
+              title={canUse ? undefined : 'Нет права на учебные сессии в этой организации'}
+            >
+              {opening === d.tour ? 'Открываем…' : 'Начать'}
+            </button>
           </li>
         ))}
       </ul>

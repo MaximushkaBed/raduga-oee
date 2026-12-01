@@ -199,6 +199,7 @@ def create_tour(
         replaces_id=replaces_id,
     )
     db.add(tour)
+    db.flush()
     return tour
 
 

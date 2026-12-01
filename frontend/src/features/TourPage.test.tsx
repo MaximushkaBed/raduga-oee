@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest'
 import type { EventDetail } from '../shared/types'
 import { makeDecision, makeEventDetail } from '../test/data/events'
 import { renderApp } from '../test/render-app'
-import { errorReply, makeCaps, reply, type MockRoutes, type RecordedRequest } from '../test/test-utils'
+import { errorReply, gated, makeCaps, reply, sequence, type MockRoutes, type RecordedRequest } from '../test/test-utils'
+import type { ForecastExample } from './tour/ForecastExampleStep'
 import type { TourOverview, TourSession } from './tour/tour'
 
 const ID = 'tour-1'
@@ -186,5 +187,77 @@ describe('TourPage: выход и ошибки', () => {
     open(1, { [`GET ${API}`]: errorReply(404, 'not_found', 'Учебная сессия не найдена.') })
     expect(await screen.findByRole('heading', { name: 'Учебная сессия не найдена' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Начните демонстрацию заново' })).toHaveAttribute('href', '/help')
+  })
+})
+
+describe('TourPage: подготовленный прогон на 21 день', () => {
+  const url = `${API}/forecast-example`
+  const forecastSession = (completed: number) =>
+    session(completed, {
+      tour: 'days21',
+      shift_id: null,
+      event_id: null,
+      can_complete_step: true,
+      steps: ['Условия', 'Ход смен', 'Прогноз', 'Проверка по факту'],
+    })
+  const conditions = { machine: 'ТПА-01', days: 21, seed: 42, target_good: 1500, description: 'Одна дневная смена.' }
+  const history = [{ shift: 'D20', good: 1194, end: '2026-11-20T16:00:00+05:00' }]
+  const forecast = {
+    target_shift: 'D21',
+    target_start: '2026-11-21T08:00:00+05:00',
+    cutoff: '2026-11-20T16:00:00+05:00',
+    predicted_good: 1158,
+    range_low: 1006,
+    range_high: 1309,
+    model_version: 'test',
+    input_shifts: ['D20'],
+  }
+  const evaluation = { actual_good: 1156, abs_error: 2, in_range: true, evaluated_at: '2026-11-21T16:00:00+05:00' }
+  const stepMaterial = (step: number): ForecastExample => ({
+    step,
+    conditions,
+    history: step >= 2 ? history : [],
+    forecast: step >= 3 ? forecast : null,
+    evaluation: step === 4 ? evaluation : null,
+  })
+
+  it('при возврате на шаг прогноза скрывает факт до ответа сервера и запрашивает снимок до целевой смены', async () => {
+    const issued = gated(reply(stepMaterial(3)))
+    const { fetch } = open(4, {
+      [`GET ${API}`]: reply(forecastSession(3)),
+      [`GET ${url}?step=4`]: reply(stepMaterial(4)),
+      [`GET ${url}?step=3`]: issued.handler,
+    })
+    expect(await screen.findByText('Фактический выпуск')).toBeVisible()
+    expect(screen.getByText('1 156 шт.')).toBeVisible()
+    await userEvent.click(within(side()).getByRole('link', { name: 'Назад' }))
+    expect(screen.queryByText('Фактический выпуск')).not.toBeInTheDocument()
+    expect(within(side()).getByRole('button', { name: 'Открыть факт смены' })).toBeDisabled()
+    issued.release()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Прогноз на смену D21' })).toBeVisible()
+    expect(screen.getByText('1 158 шт.')).toBeVisible()
+    expect(screen.queryByText('1 156 шт.')).not.toBeInTheDocument()
+    expect(fetch.calls.map((c) => c.path).some((url) => url.includes('/workspace/'))).toBe(false)
+  })
+
+  it('при недоступном материале ограничивает переход и позволяет повторить загрузку', async () => {
+    const { fetch } = open(1, {
+      [`GET ${API}`]: reply(forecastSession(0)),
+      [`GET ${url}?step=1`]: sequence(
+        errorReply(503, 'demo_dataset_unavailable', 'Учебный пример временно недоступен.'),
+        reply(stepMaterial(1)),
+      ),
+      [`GET ${url}?step=2`]: reply(stepMaterial(2)),
+      [`POST ${API}/steps/1/complete`]: reply(forecastSession(1)),
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Учебный пример временно недоступен.')
+    expect(within(side()).getByRole('button', { name: 'Посмотреть ход смен' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Условия прогона' })).toBeVisible()
+    await userEvent.click(within(side()).getByRole('button', { name: 'Посмотреть ход смен' }))
+    expect(await screen.findByRole('table', { name: 'Завершённые смены подготовленного прогона' })).toHaveTextContent(
+      'D20',
+    )
+    expect(fetch.callsTo('POST', `${API}/steps/1/complete`)).toHaveLength(1)
   })
 })

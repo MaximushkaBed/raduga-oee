@@ -1,5 +1,5 @@
 /**
- * Экран 15 «Учебные разборы S01 и S10» — `/demo/sessions/:sessionId/steps/:step`.
+ * Экран 15 «Учебные разборы» — `/demo/sessions/:sessionId/steps/:step`.
  *
  * Данные: `GET /demo/sessions/{id}` (прогресс), `…/workspace/shifts/{shift}/analysis` (показатели копии),
  * `…/workspace/events/{event}` (свидетельства выбранной остановки). Всё — в личной копии учебных
@@ -20,6 +20,7 @@ import type { EventDetail } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { Empty, PageState } from './common'
 import { EvidenceList } from './events/EvidenceList'
+import { ForecastExampleStep, type ForecastExample } from './tour/ForecastExampleStep'
 import { IncompleteShiftStep } from './tour/IncompleteShiftStep'
 import { TourDecision } from './tour/TourDecision'
 import { TourDecisionSummary, TourEventFacts, TourKpis, TourStepper } from './tour/TourParts'
@@ -84,16 +85,21 @@ function TourScreen({
 }) {
   const navigate = useNavigate()
   const { org, switchOrg } = useSession()
-  // Показатели и остановка нужны почти на каждом шаге — читаем вместе. Перечитываем при каждом
-  // засчитанном шаге: право решать (`permissions.decide`) сервер даёт только на шаге 3.
-  const work = useAsync(
-    () =>
-      Promise.all([
-        api.get<TourOverview>(tourUrl(s.id, `/workspace/shifts/${encodeURIComponent(s.shift_id)}/analysis`)),
-        api.get<EventDetail>(tourUrl(s.id, `/workspace/events/${encodeURIComponent(s.event_id)}`)),
-      ]),
-    [s.id, s.shift_id, s.event_id, s.completed_steps],
-  )
+  // У архива прогноза отдельные снимки для каждого шага. При возврате к отсечке заново читаем
+  // разрешённый снимок, чтобы факт целевой смены не просочился из предыдущего ответа.
+  const exampleStep = s.tour === 'days21' ? step : null
+  const work = useAsync(async () => {
+    if (exampleStep !== null) {
+      const example = await api.get<ForecastExample>(tourUrl(s.id, `/forecast-example?step=${exampleStep}`))
+      return { example }
+    }
+    if (!s.shift_id || !s.event_id) throw new Error('Учебная смена недоступна.')
+    const [overview, event] = await Promise.all([
+      api.get<TourOverview>(tourUrl(s.id, `/workspace/shifts/${encodeURIComponent(s.shift_id)}/analysis`)),
+      api.get<EventDetail>(tourUrl(s.id, `/workspace/events/${encodeURIComponent(s.event_id)}`)),
+    ])
+    return { overview, event }
+  }, [s.id, s.shift_id, s.event_id, s.completed_steps, exampleStep])
   const [scope, setScope] = useState<QualityScope | null>(null)
   const scenario = TOURS[s.tour]
   const guide = scenario.guide[step]
@@ -114,12 +120,21 @@ function TourScreen({
     }
   }
 
-  const event = work.data?.[1] ?? null
+  const event = work.data?.event
+  const overview = work.data?.overview
+  const example = work.data?.example?.step === step ? work.data.example : null
   const isCurrent = step === s.current_step && !s.completed
   // Шаг решения засчитывается с версией решения из карточки D0. Прогресс и карточка перечитываются
   // параллельно, и «можно завершить» может прийти раньше самой карточки с решением — тогда ждём её.
   const submission = guide.submission?.({ revision: event?.decision?.revision ?? null, scope })
-  const materialReady = !!work.data && !work.error && (s.tour !== 's10' || step !== 2 || !!work.data[0].signal_gap)
+  const materialReady =
+    !work.error &&
+    (s.tour === 'days21'
+      ? !!example &&
+        (step < 2 || example.history.length > 0) &&
+        (step < 3 || !!example.forecast) &&
+        (step < 4 || !!example.evaluation)
+      : !!event && !!overview && (s.tour !== 's10' || step !== 2 || !!overview.signal_gap))
   const canAdvance = materialReady && (!isCurrent || (s.can_complete_step && submission !== null))
 
   const next = () =>
@@ -142,7 +157,7 @@ function TourScreen({
 
   const restart = () =>
     run(async () => {
-      const fresh = await startTour(org!, s.tour, s.id)
+      const fresh = await startTour(org, s.tour, s.id)
       navigate(stepPath(fresh.id, fresh.current_step))
     }, 'Не удалось начать заново.')
 
@@ -157,7 +172,7 @@ function TourScreen({
           ▶
         </span>
         <b>Демонстрация · {scenario.title}</b>
-        <span className="tour-copy">Учебная копия</span>
+        <span className="tour-copy">{s.tour === 'days21' ? 'Подготовленный прогон' : 'Учебная копия'}</span>
         <button type="button" className="link" onClick={() => void exit()} disabled={busy}>
           Выйти из демо
         </button>
@@ -165,11 +180,13 @@ function TourScreen({
       <TourStepper session={s} step={step} />
       <div className="tour-layout">
         <div className="tour-main">
-          {work.data && event && !work.error ? (
+          {example && !work.error ? (
+            <ForecastExampleStep example={example} />
+          ) : overview && event && !work.error ? (
             s.tour === 's10' ? (
               <IncompleteShiftStep
                 step={step}
-                overview={work.data[0]}
+                overview={overview}
                 event={event}
                 completed={s.completed}
                 scope={scope}
@@ -179,7 +196,7 @@ function TourScreen({
                 }}
               />
             ) : (
-              <StepBody step={step} sessionId={s.id} overview={work.data[0]} event={event} onSaved={onDecisionSaved} />
+              <StepBody step={step} sessionId={s.id} overview={overview} event={event} onSaved={onDecisionSaved} />
             )
           ) : (
             <PageState error={work.error} onRetry={() => void work.reload()} />
@@ -191,7 +208,7 @@ function TourScreen({
           </span>
           <h2>{guide.title}</h2>
           <p>{guide.text}</p>
-          {decisionStep && work.data && !event?.decision && <Forecast overview={work.data[0]} />}
+          {decisionStep && overview && !event?.decision && <Forecast overview={overview} />}
           {actionError && (
             <div className="alert alert-error" role="alert">
               {actionError}
@@ -229,7 +246,11 @@ function TourScreen({
               <IconBack /> Назад
             </Link>
           )}
-          <p className="muted small">Изменения сохраняются только в учебной копии.</p>
+          <p className="muted small">
+            {s.tour === 'days21'
+              ? 'Шаги сохраняются в вашей учебной сессии.'
+              : 'Изменения сохраняются только в учебной копии.'}
+          </p>
         </aside>
       </div>
     </Shell>

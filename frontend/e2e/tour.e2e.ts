@@ -5,6 +5,41 @@
  */
 import { expect, test } from './fixtures'
 
+test('тур «21 день»: гость возобновляет выпущенный прогноз и сравнивает его с фактом', async ({ page }) => {
+  await page.goto('/help')
+  const start = page.getByRole('button', { name: 'Начать: 21 день работы станка' })
+  await start.click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Условия прогона' })).toBeVisible()
+  await page.getByRole('button', { name: 'Посмотреть ход смен' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Ход смен' })).toBeVisible()
+  await page.getByRole('button', { name: 'Открыть прогноз' }).click()
+
+  const issued = page.getByRole('heading', { level: 1, name: /Прогноз на смену D21/ })
+  await expect(issued).toBeVisible()
+  await expect(page.getByText('Прогноз годных', { exact: true })).toBeVisible()
+  await expect(page.getByText(/^1\s?158 шт\.$/)).toBeVisible()
+  const actual = page.getByText('Фактический выпуск', { exact: true })
+  await expect(actual).toHaveCount(0)
+  const issuedUrl = page.url()
+  const guide = page.getByRole('complementary', { name: 'Подсказка шага' })
+  await page.getByRole('button', { name: 'Выйти из демо' }).click()
+  await start.click()
+  await expect(page).toHaveURL(issuedUrl)
+  await expect(issued).toBeVisible()
+
+  await guide.getByRole('button', { name: 'Открыть факт смены' }).click()
+  await expect(actual).toBeVisible()
+  await expect(page.getByText('Абсолютная ошибка', { exact: true })).toBeVisible()
+  await expect(page.getByText(/^1\s?156 шт\.$/)).toBeVisible()
+  await expect(page.getByText('2 шт.', { exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(issued).toBeVisible()
+  await expect(actual).toHaveCount(0)
+  await guide.getByRole('button', { name: 'Открыть факт смены' }).click()
+  await guide.getByRole('button', { name: 'Завершить демонстрацию' }).click()
+  await expect(guide.getByRole('status')).toHaveText('Демонстрация пройдена.')
+})
+
 test('тур S01: от справки до результата и обратно', async ({ page, loginAs }) => {
   await loginAs('dmitry')
   await page.goto('/help')

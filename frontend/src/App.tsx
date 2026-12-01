@@ -1,6 +1,6 @@
 /**
  * Маршруты приложения; номера экранов — по `spec/docs/screens_and_copy.md`.
- * Без сессии доступны только `/login` и `/invite/:token`, остальное — под `RequireAuth`.
+ * Справка и учебные сессии доступны гостю. Производственные экраны защищены `RequireAuth`.
  * Меню строится по `/capabilities`, но доступ к данным всё равно решает сервер (ADR-0007).
  */
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
@@ -64,6 +64,10 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route path="/settings" element={<Navigate to="/settings/members" replace />} />
+      <Route path="/help" element={<HelpPage />} />
+      <Route path="/help/:slug" element={<HelpArticlePage />} />
+      <Route path="/demo/sessions/:sessionId" element={<TourPage />} />
+      <Route path="/demo/sessions/:sessionId/steps/:step" element={<TourPage />} />
       {/* один охранник на все разделы с сессией; страницы рендерятся в его Outlet */}
       <Route
         element={
@@ -91,10 +95,6 @@ export default function App() {
         <Route path="/scenarios/runs/:runId" element={<RunPage />} />
         <Route path="/sources" element={<SourcesPage />} />
         <Route path="/sources/:sourceSlug" element={<SourceDetailPage />} />
-        <Route path="/help" element={<HelpPage />} />
-        <Route path="/help/:slug" element={<HelpArticlePage />} />
-        <Route path="/demo/sessions/:sessionId" element={<TourPage />} />
-        <Route path="/demo/sessions/:sessionId/steps/:step" element={<TourPage />} />
         <Route
           path="*"
           element={

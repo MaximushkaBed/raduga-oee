@@ -5,7 +5,7 @@
  * (ADR-0007).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { type Membership, useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
 import { ProductionSearch } from '../features/search/ProductionSearch'
@@ -112,7 +112,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
           <IconLogo />
           <span>Радуга</span>
         </div>
-        <OrgSwitcher />
+        {me && <OrgSwitcher />}
         <nav className="nav" aria-label="Основная навигация">
           {MAIN.filter(allowed).map(renderItem)}
         </nav>
@@ -143,19 +143,25 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
                 {Array.from(new Set(membership.assignments.map((a) => a.role_title))).join(' · ')}
               </span>
             ) : null}
-            <button
-              type="button"
-              className="avatar"
-              onClick={() => setMenu((v) => !v)}
-              aria-haspopup="menu"
-              aria-expanded={menu}
-              title={me?.user.display_name}
-              // инициалы «СВ» экранный чтец прочёл бы буквами — называем кнопку по назначению
-              aria-label={`Меню профиля: ${me?.user.display_name ?? ''}`}
-            >
-              {initials}
-            </button>
-            {menu && (
+            {me ? (
+              <button
+                type="button"
+                className="avatar"
+                onClick={() => setMenu((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={menu}
+                title={me?.user.display_name}
+                // инициалы «СВ» экранный чтец прочёл бы буквами — называем кнопку по назначению
+                aria-label={`Меню профиля: ${me?.user.display_name ?? ''}`}
+              >
+                {initials}
+              </button>
+            ) : (
+              <Link to="/login" className="link">
+                Войти
+              </Link>
+            )}
+            {me && menu && (
               <div className="menu" role="menu">
                 <div className="menu-head">
                   <strong>{me?.user.display_name}</strong>

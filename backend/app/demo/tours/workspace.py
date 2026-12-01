@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts.auth import OrgContext
 from app.accounts.dependencies import org_context
+from app.core.errors import not_found
 from app.db.crud import accounts as accounts_crud
 from app.db.crud import demo as demo_crud
 from app.db.models.demo import DemoSession
@@ -16,14 +17,16 @@ from app.sources import ingestion
 def provision(db: Session, session_id: str, author: str, dataset: datasets.Dataset) -> tuple[str, str, str]:
     """Подготовить копию в транзакции вызывающего кода, включая оба шага штатного импорта."""
     org, actor, member, source = demo_crud.create_workspace(db, session_id, author, dataset.tour, dataset.machine)
-    files = datasets.files(dataset)
-    # Внешняя транзакция владеет всей копией. Штатные commit предпросмотра и приёма завершают
-    # только savepoint на том же соединении, поэтому сбой не оставляет бесхозного tenant.
-    with Session(bind=db.connection(), join_transaction_mode="create_savepoint", expire_on_commit=False) as importing:
-        batch = ingestion.create_preview(importing, org, source, files, actor.id)
-        if not batch.report["can_commit"] or batch.checksum != dataset.checksum:
-            raise datasets.DatasetUnavailable("Учебный набор не прошёл проверку.")
-        ingestion.commit_batch(importing, org, source, batch)
+    if isinstance(dataset, datasets.ShiftDataset):
+        files = datasets.files(dataset)
+        # Штатные commit импорта завершают только savepoint: сбой откатывает всю личную копию.
+        with Session(
+            bind=db.connection(), join_transaction_mode="create_savepoint", expire_on_commit=False
+        ) as importing:
+            batch = ingestion.create_preview(importing, org, source, files, actor.id)
+            if not batch.report["can_commit"] or batch.checksum != dataset.checksum:
+                raise datasets.DatasetUnavailable("Учебный набор не прошёл проверку.")
+            ingestion.commit_batch(importing, org, source, batch)
     source.kind = "demo"
     db.flush()
     return org.id, source.id, member.id
@@ -38,9 +41,10 @@ def local_context(db: Session, tour: DemoSession) -> OrgContext:
 
 def target(db: Session, tour: DemoSession) -> StopEvent:
     """Карточка показывает целевую остановку версии сценария в личной копии."""
-    return demo_crud.training_stop(
-        db, tour.workspace_id, tour.source_id, datasets.BY_VERSION[tour.dataset_version].event_record
-    )
+    dataset = datasets.BY_VERSION[tour.dataset_version]
+    if not isinstance(dataset, datasets.ShiftDataset):
+        raise not_found("Событие не найдено.")
+    return demo_crud.training_stop(db, tour.workspace_id, tour.source_id, dataset.event_record)
 
 
 def signal_gap(db: Session, tour: DemoSession) -> RawRecord:

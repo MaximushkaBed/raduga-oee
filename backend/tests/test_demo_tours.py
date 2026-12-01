@@ -290,3 +290,49 @@ def test_s10_damaged_dataset_preserves_guest_session(app_, monkeypatch):
     assert failed.json()["request_id"] == failed.headers["X-Request-ID"]
     assert start(guest, tour="s10") == s10
     assert start(guest) == s01
+
+
+def test_days21_forecast_precedes_target_fact_and_keeps_private_progress(app_, monkeypatch):
+    from app.demo.tours import forecast_example
+
+    guest, other = TestClient(app_), TestClient(app_)
+    prior = start(guest, tour="s10")
+    session = start(guest, tour="days21")
+    url = f"{TOURS}/{session['id']}"
+    example = url + "/forecast-example"
+    assert session["shift_id"] is None and session["event_id"] is None
+    assert session["source_id"] != prior["source_id"] and len(session["steps"]) == 4
+    assert other.get(example).status_code == 404
+    assert guest.get(f"{TOURS}/{prior['id']}/forecast-example").status_code == 404
+    assert guest.get(f"{url}/workspace/events/{prior['event_id']}").status_code == 404
+    assert guest.get(f"{url}/workspace/shifts/{prior['shift_id']}/analysis").status_code == 404
+    assert guest.get(example + "?step=5").status_code == 422
+    assert guest.post(url + "/steps/2/complete").status_code == 409
+    first = guest.get(example).json()
+    assert first["conditions"]["days"] == 21 and first["history"] == []
+    assert first["forecast"] is None and first["evaluation"] is None
+    guest.post(url + "/steps/1/complete").raise_for_status()
+    history = guest.get(example).json()
+    assert len(history["history"]) == 20 and history["forecast"] is None
+    guest.post(url + "/steps/2/complete").raise_for_status()
+    issued = guest.get(example).json()
+    assert issued["forecast"]["target_shift"] == "D21" and issued["evaluation"] is None
+    assert guest.get(example + "?step=4").status_code == 409
+    assert guest.post(url + "/exit").json()["screen"] == "help"
+    assert start(guest, tour="days21")["current_step"] == 3
+    with monkeypatch.context() as m:
+        m.setattr(forecast_example, "example_for_step", lambda step: {**issued, "forecast": None})
+        failure = guest.post(url + "/steps/3/complete")
+        assert failure.status_code == 503 and failure.json()["error"]["code"] == "demo_dataset_unavailable"
+    assert guest.get(url).json()["completed_steps"] == 2
+    for _ in range(2):
+        assert guest.post(url + "/steps/3/complete").json()["current_step"] == 4
+    verified = guest.get(example).json()
+    assert verified["forecast"] == issued["forecast"]
+    assert verified["evaluation"]["actual_good"] >= 0
+    assert guest.get(example + "?step=3").json() == issued
+    assert guest.post(url + "/steps/4/complete").json()["completed"]
+    replacement = start(guest, tour="days21", restart_from=session["id"])
+    assert replacement["current_step"] == 1
+    assert guest.get(example).status_code == 404
+    assert guest.get(f"{TOURS}/{replacement['id']}/forecast-example").json() == first

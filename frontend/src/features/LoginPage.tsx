@@ -4,7 +4,7 @@
  * На стенде жюри ниже формы — учебный вход «Мастер / Руководитель / Админ» без пароля (`app/DemoRoleSwitch.tsx`).
  */
 import { useState, type FormEvent } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
 import { DemoRoleSwitch } from '../app/DemoRoleSwitch'
 import { api, errorText } from '../shared/api'
@@ -75,6 +75,9 @@ export function LoginPage() {
           {pending ? 'Вход…' : 'Войти'}
         </button>
         <DemoRoleSwitch place="login" />
+        <Link to="/help" className="link">
+          Открыть учебные примеры
+        </Link>
       </form>
     </div>
   )
