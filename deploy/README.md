@@ -2,7 +2,7 @@
 
 После успешных backend-, frontend- и Compose-проверок push в `main` запускает job `deploy` из `.github/workflows/backend.yml`. GitHub Actions синхронизирует чистый checkout в `/root/platforms/raduga-oee`, а `server-deploy.sh` собирает образ с тегом SHA коммита, выполняет Alembic-миграции, ждёт healthcheck и проверяет публичный `/api/ready`.
 
-Серверный `.env` не передаётся и не удаляется при синхронизации. В нём должны быть `POSTGRES_PASSWORD` и `RADUGA_MASTER_PASSWORD`. Для GitHub Actions нужны secrets:
+Серверный `.env` не передаётся и не удаляется при синхронизации. В нём должны быть `POSTGRES_PASSWORD`, `RADUGA_MASTER_PASSWORD`, `AI_PROVIDER=openai` и `OPENAI_API_KEY`. Для GitHub Actions нужны secrets:
 
 - `RADUGA_DEPLOY_HOST` — адрес сервера;
 - `RADUGA_DEPLOY_USER` — SSH-пользователь;

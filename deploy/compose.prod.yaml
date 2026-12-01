@@ -19,7 +19,6 @@ services:
       DEMO_MODE: "on"
       DEMO_PASSWORD: ${RADUGA_MASTER_PASSWORD:?Set RADUGA_MASTER_PASSWORD}
       COOKIE_SECURE: "true"
-      AI_PROVIDER: disabled
       RELEASE: ${RELEASE:?Set RELEASE}
       MPLCONFIGDIR: /tmp/matplotlib
     networks:
@@ -32,7 +31,6 @@ services:
   assessment-worker:
     environment:
       PGHOST: raduga_db
-      AI_PROVIDER: disabled
       RELEASE: ${RELEASE:?Set RELEASE}
       MPLCONFIGDIR: /tmp/matplotlib
     mem_limit: 512m
