@@ -1,4 +1,8 @@
-/** Сводка следующей смены. Годные и разница с заданием приходят из GET /outlook, шкала задаёт только координаты. */
+/**
+ * GET /outlook возвращает forecast.predicted_good по линейному тренду годных изделий за полные
+ * сопоставимые смены. Выпуск годных в каждой смене равен produced − rejected из quality_summaries.
+ * Отклонение plan_delta_good — прогноз минус задание последней закрытой смены (shifts.target_good).
+ */
 import { Link } from 'react-router-dom'
 import { qs } from '../../shared/api'
 import { date, fulfillmentPercent, int } from '../../shared/format'

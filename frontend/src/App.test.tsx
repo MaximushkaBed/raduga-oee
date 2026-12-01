@@ -58,7 +58,7 @@ describe('вход и возврат', () => {
 
   async function signIn(user: ReturnType<typeof userEvent.setup>, password = 'secret-pass') {
     await screen.findByRole('heading', { name: 'Вход' })
-    await user.type(screen.getByLabelText('Логин'), 'manager')
+    await user.type(await screen.findByLabelText('Логин'), 'manager')
     await user.type(screen.getByLabelText('Пароль'), password)
     await user.click(screen.getByRole('button', { name: 'Войти' }))
   }

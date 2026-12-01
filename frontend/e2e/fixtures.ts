@@ -119,6 +119,8 @@ export class LoginScreen {
   }
 
   async login(username: string, password = demoPassword()) {
+    if (!(await this.username.isVisible()))
+      await this.page.getByRole('button', { name: 'Вход для сотрудников' }).click()
     await this.username.fill(username)
     await this.password.fill(password)
     await this.submit.click()

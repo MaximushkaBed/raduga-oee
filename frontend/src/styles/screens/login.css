@@ -40,15 +40,14 @@
   padding: 10px 12px;
 }
 
-/* Учебный вход «Мастер / Руководитель / Админ» (app/DemoRoleSwitch.tsx): под формой входа и в меню профиля. */
+.staff-login {
+  display: grid;
+  gap: 14px;
+}
+
 .demo-switch {
   display: grid;
   gap: 8px;
-}
-.demo-switch-login {
-  margin-top: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--divider);
 }
 .demo-switch-login h2 {
   margin: 0;

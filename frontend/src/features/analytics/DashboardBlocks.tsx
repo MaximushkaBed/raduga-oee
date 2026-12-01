@@ -34,7 +34,8 @@ export function DashboardKpis({ totals: t }: { totals: DashboardTotals }) {
   const excluded = t.shifts - t.complete_shifts
   return (
     <section className="kpis dash-kpis" aria-label="Итоги периода">
-      {/* totals.oee — OEE полных смен, взвешенный по плановому времени (app/shifts/analytics.py) */}
+      {/* totals.oee = сумма (OEE смены × её плановое время) / сумма планового времени полных смен.
+          Годные берутся из quality_summaries, плановое время и норматив цикла — из shifts. */}
       <div className="kpi">
         <span className="kpi-label">OEE</span>
         <b className="kpi-value">{pct(t.oee)}</b>
@@ -49,7 +50,8 @@ export function DashboardKpis({ totals: t }: { totals: DashboardTotals }) {
         <b className="kpi-value">{fulfillmentPercent(t.fulfillment)}</b>
         <span className="kpi-sub">годные к заданию</span>
       </div>
-      {/* totals.stop_seconds — STOP в плановое время всех смен; unreviewed — без решения и без предложения ИИ */}
+      {/* totals.stop_seconds суммирует длительности STOP из state_observations в пределах планового времени всех смен.
+          Сервер вычитает пересечения с перерывами из planned_breaks. */}
       <div className="kpi">
         <span className="kpi-label">Простой</span>
         <b className="kpi-value">{minutes(t.stop_seconds)}</b>

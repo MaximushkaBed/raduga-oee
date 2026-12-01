@@ -40,6 +40,7 @@ describe('учебный вход на экране входа', () => {
     })
     await screen.findByRole('heading', { name: 'Вход' })
     await waitFor(() => expect(fetch.callsTo('POST', '/api/v1/demo/session')).toHaveLength(1))
+    expect(await screen.findByLabelText('Логин')).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Учебный вход без пароля' })).toBeNull()
   })
 

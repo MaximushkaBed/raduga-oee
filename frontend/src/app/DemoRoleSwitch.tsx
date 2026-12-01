@@ -6,29 +6,16 @@
  * перечитываются `/me` и разрешения и открывается стартовый экран новой роли: адрес прежнего экрана
  * мог быть недоступен ей.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { saveOrg, useSession } from './session'
-import { DEMO_ROLES, demoErrorText, isDemoAvailable, startDemoSession, type DemoRole } from './demoSession'
+import { DEMO_ROLES, demoErrorText, startDemoSession, type DemoRole } from './demoSession'
 
 export function DemoRoleSwitch({ place, current }: { place: 'login' | 'menu'; current?: string[] }) {
   const { refresh } = useSession()
   const navigate = useNavigate()
-  // в меню переключатель показывают только внутри учебной сессии — режим заведомо включён
-  const [available, setAvailable] = useState(place === 'menu')
   const [busy, setBusy] = useState<DemoRole | null>(null)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (place !== 'login') return
-    let alive = true
-    void isDemoAvailable().then((ok) => alive && setAvailable(ok))
-    return () => {
-      alive = false
-    }
-  }, [place])
-
-  if (!available) return null
 
   const choose = async (role: DemoRole) => {
     setBusy(role)

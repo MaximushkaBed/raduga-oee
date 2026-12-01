@@ -7,6 +7,8 @@ import { AppShell, expect, LoginScreen, test } from './fixtures'
 test.describe('Вход и выход', () => {
   test('Руководитель видит производство, Админ управляет участниками, Мастер разбирает остановки', async ({ page }) => {
     await page.goto('/login')
+    await expect(page.getByRole('button', { name: 'Мастер', exact: true })).toBeVisible()
+    await expect(page.getByLabel('Логин')).toBeHidden()
     await page.getByRole('button', { name: 'Руководитель', exact: true }).click()
     await expect(page).toHaveURL(/\/overview$/)
     await expect(page.getByRole('heading', { name: 'Обзор производства за день' })).toBeVisible()
