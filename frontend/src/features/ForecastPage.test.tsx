@@ -230,6 +230,29 @@ describe('ForecastsPage: прогноз последнего прогона и �
     expect(screen.getByRole('heading', { name: 'Что если: сценарии' })).toBeInTheDocument()
   })
 
+  it('показывает причину при нехватке смен и историю станка', async () => {
+    const machine = { ...OUTLOOK.machines[0], forecast: null, reason: 'Мало полных смен.' }
+    renderList(reply({ data: [] }), { [`GET ${ORG}/outlook`]: reply({ machines: [machine] }) })
+    const card = await screen.findByRole('article', { name: 'Прогноз TPA-01' })
+    expect(card).toHaveTextContent('Мало полных смен.')
+    expect(within(card).queryByText('Ожидаемый выпуск годных')).toBeNull()
+    expect(within(card).getByRole('link', { name: /История станка/ })).toBeVisible()
+  })
+
+  it('показывает прогноз без сравнения, когда задание равно нулю', async () => {
+    const base = OUTLOOK.machines[0]
+    const machine = {
+      ...base,
+      next: { ...base.next, target_good: 0 },
+      forecast: { ...base.forecast, plan_delta_good: null, fulfillment: null },
+    }
+    renderList(reply({ data: [] }), { [`GET ${ORG}/outlook`]: reply({ machines: [machine] }) })
+    const card = await screen.findByRole('article', { name: 'Прогноз TPA-01' })
+    expect(card).toHaveTextContent('1 420 шт.')
+    expect(card).toHaveTextContent('План 0 шт. · сравнение недоступно')
+    expect(within(card).queryByText('По плану')).toBeNull()
+  })
+
   it('вверху — последний прогон: прогноз на следующую смену и счётчики проверки из summary API', async () => {
     const run = makeScenarioRun({ status: 'completed' })
     renderList(reply({ data: [{ run, forecasts: [fc15, fc16, fc17] }] }), {
