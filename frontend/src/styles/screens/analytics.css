@@ -151,6 +151,17 @@
 .dash-kpis {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   margin-bottom: 16px;
+  /* пять колонок и в окне отчёта (уже страницы): размер цифр — от ширины ряда, а не окна (общий .kpi-value — vw) */
+  container-type: inline-size;
+}
+.dash-kpis .kpi {
+  padding: 0 16px;
+}
+.dash-kpis .kpi:first-child {
+  padding-left: 0;
+}
+.dash-kpis .kpi-value {
+  font-size: clamp(24px, 3.4cqi, 48px);
 }
 .dash-kpis .kpi-warm .kpi-value {
   color: var(--warning-text);
@@ -403,6 +414,14 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: 14px;
   }
+  .dash-kpis .kpi-value {
+    font-size: clamp(26px, 5.4cqi, 48px);
+  }
+  /* первая во второй строке без левой черты и отступа, как первая в ряду */
+  .dash-kpis .kpi:nth-child(4) {
+    border-left: 0;
+    padding-left: 0;
+  }
   .dash-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -420,6 +439,9 @@
   .dash-kpis .kpi {
     border-left: 0;
     padding-left: 0;
+  }
+  .dash-kpis .kpi-value {
+    font-size: clamp(32px, 10cqi, 44px);
   }
   .dash-cause {
     grid-template-columns: minmax(0, 1fr) auto;
