@@ -50,6 +50,9 @@ test.describe('Источники: предпросмотр CSV', () => {
     // строка cycles: 720 строк, 0 новых, 720 повторов, 0 конфликтов (D01, D05)
     await expect(counts(page, 'cycles')).toHaveText(['cycles', '720', '0', '720', '0'])
     await expect(preview.getByRole('button', { name: /Принять пакет \(0 новых записей\)/ })).toBeDisabled()
+    await page.getByLabel('Выбрать CSV').setInputFiles(csv('notes.csv'))
+    await expect(preview).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Проверить' })).toBeEnabled()
   })
 
   test('новая строка в уже принятой смене S01 отклоняется: shift_already_imported', async ({ page, loginAs }) => {

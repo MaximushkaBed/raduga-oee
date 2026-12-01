@@ -77,42 +77,38 @@
 }
 
 .hour-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  height: 200px;
-  margin-top: 10px;
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin-top: 8px;
 }
-.hour-col {
-  flex: 1;
-  display: grid;
-  grid-template-rows: 1fr auto auto;
-  height: 100%;
-  text-align: center;
-  border-radius: 6px;
-  padding: 4px 2px;
+.hour-bars th,
+.hour-bars td {
+  padding: 5px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--divider);
 }
-.hour-col.is-finding {
-  background: var(--lime-soft);
+.hour-bars th:first-child {
+  width: 24%;
+  text-align: left;
 }
-.hour-stack {
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-start;
-  border-bottom: 1px solid var(--axis);
-}
-.hour-stack .seg {
-  display: block;
-  width: 70%;
-  margin: 0 auto;
-}
-.hour-value {
-  font-size: 12px;
-  font-weight: 650;
-}
-.hour-label {
-  font-size: 12px;
+.hour-bars thead {
   color: var(--muted);
+  font-size: 13px;
+}
+.hour-repeat {
+  font-weight: 700;
+  background: var(--surface-muted);
+}
+.hour-track {
+  display: block;
+  height: 4px;
+  margin-top: 2px;
+  background: var(--row-hover);
+}
+.hour-track .seg {
+  display: block;
+  height: 100%;
 }
 
 .cycle-overlay {

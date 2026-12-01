@@ -5,7 +5,7 @@
  * (ADR-0007).
  */
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, useMatch, useNavigate } from 'react-router-dom'
 import { type Membership, useSession } from './session'
 import { OrgSwitcher } from './OrgSwitcher'
 import { ProductionSearch } from '../features/search/ProductionSearch'
@@ -74,6 +74,7 @@ function scopeLabel(a: Membership['assignments'][number]): string {
 export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: ReactNode }) {
   const { me, org, membership, caps, logout } = useSession()
   const navigate = useNavigate()
+  const summary = useMatch('/overview')
   const [menu, setMenu] = useState(false)
   const profile = useRef<HTMLDivElement>(null)
   useDismiss(profile, menu, () => setMenu(false))
@@ -106,7 +107,7 @@ export function Shell({ crumbs, children }: { crumbs: ReactNode[]; children: Rea
     .toUpperCase()
 
   return (
-    <div className="shell">
+    <div className={summary ? 'shell' : 'shell shell-workspace'}>
       <aside
         className="sidebar"
         onKeyDown={(event) => {

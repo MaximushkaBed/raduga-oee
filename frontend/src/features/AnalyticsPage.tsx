@@ -16,7 +16,7 @@ import { api, orgUrl, qs } from '../shared/api'
 import { incompleteTitle } from '../shared/incomplete'
 import { plural } from '../shared/plural'
 import { useAsync } from '../shared/useAsync'
-import { PageState } from './common'
+import { Empty, PageState } from './common'
 import { ScreenExplain } from './ai/AiExplain'
 import { CorrelationLegend, CorrelationMatrix } from './analytics/CorrelationMatrix'
 import { CausePareto, DashboardKpis, MachineCards, ShiftTrend, StopHeatmap } from './analytics/DashboardBlocks'
@@ -102,44 +102,48 @@ export function AnalyticsPage() {
       </div>
       {/* ответ показываем только для текущего выбора: при смене станка старые числа не остаются на экране */}
       {!board.loading && !board.error && board.data?.source === source && board.data.machine === machine ? (
-        <>
-          <DashboardKpis totals={board.data.totals} />
-          <div className="dash-ai-bar">
-            {canExplainAny(caps) && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setReportOpen(true)}
-                disabled={!canReport}
-                title={canReport ? 'Подробный отчёт с графиками и цифрами; можно скачать в Word' : undefined}
-              >
-                Собрать отчёт ИИ (Word)
-              </button>
+        board.data.shifts.length === 0 ? (
+          <Empty title="Нет смен для анализа" text="Выберите другой источник или станок." />
+        ) : (
+          <>
+            <DashboardKpis totals={board.data.totals} />
+            <div className="dash-ai-bar">
+              {canExplainAny(caps) && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setReportOpen(true)}
+                  disabled={!canReport}
+                  title={canReport ? 'Подробный отчёт с графиками и цифрами; можно скачать в Word' : undefined}
+                >
+                  Собрать отчёт ИИ (Word)
+                </button>
+              )}
+              {/* ИИ пересказывает этот же дашборд словами и ведёт к сменам; числа подставляет сервер */}
+              <ScreenExplain
+                url={orgUrl(org!, `/analytics/explanation${qs({ source, machine })}`)}
+                source={source}
+                ariaLabel="Пояснение ИИ по аналитике"
+                machine={machine ?? undefined}
+              />
+            </div>
+            {reportOpen && (
+              <ReportDialog
+                org={org!}
+                source={source}
+                machine={machine}
+                board={board.data}
+                onClose={() => setReportOpen(false)}
+              />
             )}
-            {/* ИИ пересказывает этот же дашборд словами и ведёт к сменам; числа подставляет сервер */}
-            <ScreenExplain
-              url={orgUrl(org!, `/analytics/explanation${qs({ source, machine })}`)}
-              source={source}
-              ariaLabel="Пояснение ИИ по аналитике"
-              machine={machine ?? undefined}
-            />
-          </div>
-          {reportOpen && (
-            <ReportDialog
-              org={org!}
-              source={source}
-              machine={machine}
-              board={board.data}
-              onClose={() => setReportOpen(false)}
-            />
-          )}
-          <div className="dash-row">
-            <CausePareto machine={machine} items={board.data.pareto.items} source={source} />
-            <ShiftTrend shifts={board.data.shifts} />
-          </div>
-          <StopHeatmap board={board.data} source={source} />
-          <MachineCards cards={board.data.machine_cards} source={source} />
-        </>
+            <div className="dash-row">
+              <CausePareto machine={machine} items={board.data.pareto.items} source={source} />
+              <ShiftTrend shifts={board.data.shifts} />
+            </div>
+            <StopHeatmap board={board.data} source={source} />
+            <MachineCards cards={board.data.machine_cards} source={source} />
+          </>
+        )
       ) : (
         <PageState error={board.error} onRetry={() => void board.reload()} />
       )}
@@ -181,7 +185,9 @@ function Report({ report }: { report: CorrelationReport }) {
           ? `Не вошли ${excluded} ${plural(excluded, 'смена', 'смены', 'смен')}: их показатели неизвестны (${reasons
               .map(([code, n]) => `${incompleteTitle(code)} — ${n}`)
               .join(', ')}).`
-          : 'Все смены полные.'}
+          : used > 0
+            ? 'Все смены полные.'
+            : 'В выборке пока нет смен.'}
       </p>
       {report.shifts && (
         <section className="panel" aria-labelledby="sample-heading">

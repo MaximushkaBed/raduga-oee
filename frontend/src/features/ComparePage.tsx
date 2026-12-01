@@ -88,13 +88,17 @@ export function ComparePage() {
         <Link key="s" to="/scenarios">
           Сценарии
         </Link>,
-        'Без замедлений',
+        c.condition.target_cycle_s === c.condition.ideal_cycle_s ? 'Без замедлений' : 'Сравнение цикла',
       ]}
     >
       <Link className="btn btn-ghost back-btn" to={back}>
         <IconBack /> К смене {c.shift.external_id}
       </Link>
-      <h1>Что, если убрать замедления?</h1>
+      <h1>
+        {c.condition.target_cycle_s === c.condition.ideal_cycle_s
+          ? 'Что, если убрать замедления?'
+          : `Что, если сократить цикл до ${c.condition.target_cycle_s} с?`}
+      </h1>
       <div className="subtitle">
         Расчётный сценарий · {c.shift.external_id} · {c.shift.machine} ·{' '}
         <span className="source-chip inline">
@@ -131,7 +135,11 @@ export function ComparePage() {
               <tr>
                 <th />
                 <th className="col-a">Смена {c.shift.external_id}</th>
-                <th className="col-b">Без замедлений</th>
+                <th className="col-b">
+                  {c.condition.target_cycle_s === c.condition.ideal_cycle_s
+                    ? 'Без замедлений'
+                    : `Цикл ${c.condition.target_cycle_s} с`}
+                </th>
               </tr>
             </thead>
             <tbody>

@@ -56,7 +56,7 @@ function SignalWarningBox({ warning, source }: { warning: SignalWarning; source:
 
 export function SourceDetailPage() {
   const { sourceSlug } = useParams()
-  const { org } = useSession()
+  const { org, caps } = useSession()
   const card = useAsync(
     () => api.get<SourceDetail>(orgUrl(org!, `/sources/${encodeURIComponent(sourceSlug!)}`)),
     [org, sourceSlug],
@@ -132,7 +132,12 @@ export function SourceDetailPage() {
         {duplicates && <p className="muted small">{duplicates}</p>}
         {groups.length === 0 ? (
           <p className="muted">
-            Принятых файлов нет. Загрузите CSV на странице <Link to="/sources">«Источники»</Link>.
+            Принятых файлов нет.{' '}
+            {(src.kind === 'import' || src.kind === 'showcase') && caps?.permissions['sources.import']?.any && (
+              <>
+                Загрузите CSV на странице <Link to="/sources">«Источники»</Link>.
+              </>
+            )}
           </p>
         ) : (
           <>

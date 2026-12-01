@@ -56,7 +56,6 @@ export function HelpPage() {
       <div className="page-head">
         <div>
           <h1>Демонстрации и инструкции</h1>
-          <div className="subtitle">Разберитесь на примерах и настройте работу с данными</div>
         </div>
       </div>
       <label className="help-search">
@@ -65,7 +64,7 @@ export function HelpPage() {
           type="search"
           value={text}
           maxLength={QUERY_MAX}
-          placeholder="Что хотите узнать?"
+          placeholder="Поиск инструкций"
           onChange={(e) => setText(e.target.value)}
         />
       </label>
@@ -74,7 +73,11 @@ export function HelpPage() {
         {!q && <Demos />}
         <section aria-labelledby="help-articles">
           <h2 id="help-articles">Инструкции</h2>
-          {list.data ? <Articles rows={list.data.data} query={q} /> : <PageState error={list.error} />}
+          {list.data && !list.loading && !list.error ? (
+            <Articles rows={list.data.data} query={q} />
+          ) : (
+            <PageState error={list.error} onRetry={() => void list.reload()} />
+          )}
         </section>
       </div>
     </Shell>
@@ -86,14 +89,14 @@ function Articles({ rows, query }: { rows: ArticleSummary[]; query: string }) {
     return (
       <Empty
         title="Ничего не нашлось"
-        text={`По запросу «${query}» инструкций нет. Попробуйте другое слово, например «OEE» или «CSV».`}
+        text={query ? `По запросу «${query}» инструкций нет. Попробуйте «OEE» или «CSV».` : 'Инструкций пока нет.'}
       />
     )
   return (
     <ul className="help-list">
       {rows.map((a) => (
         <li key={a.id}>
-          <Link to={`/help/${encodeURIComponent(a.slug)}`} className="help-row">
+          <Link to={`/help/${encodeURIComponent(a.slug)}${qs({ q: query || null })}`} className="help-row">
             <span className="help-icon">{ARTICLE_ICON[a.slug] ?? <IconHelp />}</span>
             <span className="help-row-text">
               <b>{a.title}</b>

@@ -122,6 +122,21 @@ describe('SourcesPage: проверка пакета (preview)', () => {
     expect(req.headers['content-type']).toBeUndefined()
   })
 
+  it('смена источника сбрасывает проверенный пакет, в поток импорт недоступен', async () => {
+    const { user } = renderSources({
+      sources: [makeSource(), IMPORT_SOURCE, STREAM_SOURCE],
+      routes: { [PREVIEW]: reply({ batch_id: 'batch-7', report: makeReport() }) },
+    })
+    await loaded()
+    const source = screen.getByRole('combobox', { name: 'Источник' })
+    expect(within(source).getAllByRole('option')).toHaveLength(2)
+    await previewFiles(user)
+    expect(commitButton()).toBeEnabled()
+    await user.selectOptions(source, 'plant-import')
+    expect(screen.queryByRole('button', { name: /^Принять пакет/ })).toBeNull()
+    expect(checkButton()).toBeEnabled()
+  })
+
   it('выбранный источник попадает в запрос', async () => {
     const { user, fetch } = renderSources({
       routes: { [PREVIEW]: reply({ batch_id: 'batch-7', report: makeReport() }) },
@@ -158,17 +173,18 @@ describe('SourcesPage: проверка пакета (preview)', () => {
     expect((fetch.callsTo('POST', `${ORG}/imports/preview`)[0].body as FormData).get('source')).toBe('training-01')
   })
 
-  it('источника импорта нет — запасной вариант: первый в списке', async () => {
+  it('если доступен только поток, показывает причину и скрывает загрузку CSV', async () => {
     renderSources({ sources: [STREAM_SOURCE] })
     await screen.findByRole('heading', { name: 'Поток со станка (HTTP)' })
-    expect(screen.getByRole('combobox', { name: 'Источник' })).toHaveValue('stream-01')
+    expect(screen.queryByRole('combobox', { name: 'Источник' })).toBeNull()
+    expect(screen.getByText('Нет доступных источников для импорта CSV.')).toBeVisible()
   })
 
   it('ручной выбор источника сохраняется', async () => {
-    const { user } = renderSources({ sources: [STREAM_SOURCE, makeSource()] })
+    const { user } = renderSources({ sources: [IMPORT_SOURCE, makeSource()] })
     await loaded()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Источник' }), 'Поток со станка (HTTP)')
-    expect(screen.getByRole('combobox', { name: 'Источник' })).toHaveValue('stream-01')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Источник' }), 'Учебный набор')
+    expect(screen.getByRole('combobox', { name: 'Источник' })).toHaveValue('training-01')
   })
 
   it('предпросмотр: строки, новые, повторы и конфликты по типам; смены пакета; число новых на кнопке', async () => {

@@ -71,8 +71,13 @@ export function InvitePage() {
         {info.error && (
           <>
             <h1>Приглашение недоступно</h1>
-            <div className="alert alert-error">{info.error.message}</div>
+            <div className="alert alert-error" role="alert">
+              {info.error.message}
+            </div>
             <p className="muted">Попросите владельца или администратора организации прислать новую ссылку.</p>
+            <Link className="link" to={me ? '/' : '/login'}>
+              {me ? 'К рабочему экрану' : 'Ко входу'}
+            </Link>
           </>
         )}
         {!info.data && !info.error && <p className="muted">Проверка приглашения…</p>}
@@ -137,8 +142,8 @@ export function InvitePage() {
                   Уже есть учётная запись?{' '}
                   <Link to="/login" state={{ from: `/invite/${token}` }}>
                     Войдите
-                  </Link>{' '}
-                  и откройте ссылку снова.
+                  </Link>
+                  , чтобы принять приглашение.
                 </p>
               </form>
             )}

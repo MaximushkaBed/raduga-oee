@@ -332,5 +332,6 @@ describe('ForecastsPage: прогноз последнего прогона и �
   it('ошибка загрузки — текст сервера', async () => {
     renderList(errorReply(500, 'error', 'База недоступна.'))
     expect(await screen.findByRole('alert')).toHaveTextContent('База недоступна.')
+    expect(await screen.findByRole('article', { name: 'Прогноз TPA-01' })).toHaveTextContent('1 420 шт.')
   })
 })

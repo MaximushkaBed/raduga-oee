@@ -66,7 +66,9 @@ export function DashboardKpis({ totals: t }: { totals: DashboardTotals }) {
       <div className="kpi">
         <span className="kpi-label">Без связи</span>
         <b className="kpi-value">{minutes(t.no_signal_seconds)}</b>
-        <span className="kpi-sub">{t.no_signal_seconds > 0 ? 'что было — неизвестно' : 'данные полные'}</span>
+        <span className="kpi-sub">
+          {t.no_signal_seconds > 0 ? 'что было — неизвестно' : 'потерь связи не зарегистрировано'}
+        </span>
       </div>
     </section>
   )

@@ -95,7 +95,7 @@ function StopIndex() {
   if (error || !data)
     return (
       <Shell crumbs={['События']}>
-        <PageState error={error} />
+        <PageState error={error} onRetry={() => void reload()} />
       </Shell>
     )
   if (!data.events.length)
@@ -103,7 +103,16 @@ function StopIndex() {
       <Shell crumbs={['События']}>
         <Empty
           title="Событий нет"
-          text={day ? 'В выбранный день нет остановок.' : 'В выбранной смене нет остановок.'}
+          text={
+            <>
+              {day
+                ? 'В выбранный день нет остановок.'
+                : data.shift
+                  ? 'В выбранной смене нет остановок.'
+                  : 'В источнике пока нет остановок.'}{' '}
+              <Link to={`/shifts${qs({ source, machine, from: day, to: day })}`}>Открыть список смен</Link>.
+            </>
+          }
         />
       </Shell>
     )
@@ -206,7 +215,9 @@ export function EventsPage() {
           <h1>
             {isDay
               ? `Разбор остановок за ${fmtDate(scope.date)}`
-              : `Разбор остановок · смена ${e?.shift ?? ''} · ${e?.machine ?? ''}`}
+              : e
+                ? `Разбор остановок · смена ${e.shift} · ${e.machine}`
+                : 'Разбор остановок'}
           </h1>
           <div className="subtitle">
             Подтвердите причину каждой остановки: сверьте сообщение станка с записью мастера

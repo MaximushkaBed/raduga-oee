@@ -157,6 +157,7 @@ describe('ComparePage: изменение условия', () => {
     expect(await screen.findByText('+70 годных изделий')).toBeInTheDocument()
     expect(cmpRow('Годные изделия')).toEqual(['Годные изделия', '1 368', '1 438'])
     expect(screen.getByRole('combobox', { name: 'Целевой цикл' })).toHaveValue('35')
+    expect(screen.getByRole('columnheader', { name: 'Цикл 35 с' })).toBeVisible()
     // выбор переживает перезагрузку и «назад»: он в адресе, остальные параметры сохранены
     const loc = new URL(screen.getByTestId('location').textContent!, 'http://localhost')
     expect(Object.fromEntries(loc.searchParams)).toEqual({ source: 'training-01', shift: 'shift-s01', target: '35' })

@@ -8,6 +8,7 @@
 import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { STATE_TITLES, date, minutes } from '../../shared/format'
+import { useChartWidth } from '../charts/useChartWidth'
 import { shiftTone } from '../shifts/tone'
 import { TonePill } from '../shifts/cells'
 import { hourLabels, shiftShare, type Finding, type HistoryShift, type HourStats } from './history'
@@ -65,28 +66,40 @@ function clock(seconds: number): string {
   return `${Math.floor(m / 60)} ч ${m % 60} мин от начала`
 }
 
-/** Часы смены: столбик — минуты остановок и без связи за все смены; окна находок подсвечены. */
+/** Минуты STOP и NO_SIGNAL имеют общую шкалу, каждый вид наблюдений занимает свою колонку. */
 export function HourBars({ rows, findings }: { rows: HourStats[]; findings: Finding[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.stop_seconds + r.no_signal_seconds))
-  const inFinding = (hour: number) => findings.some((f) => hour >= f.from_hour && hour <= f.to_hour)
+  const max = Math.max(1, ...rows.flatMap((r) => [r.stop_seconds, r.no_signal_seconds]))
   return (
-    <div className="hour-bars" role="img" aria-label="Минуты остановок и без связи по часам смены">
-      {rows.map((r) => (
-        <div key={r.hour} className={`hour-col${inFinding(r.hour) ? ' is-finding' : ''}`}>
-          <div className="hour-stack" title={hourTitle(r)}>
-            <span className="seg seg-NO_SIGNAL" style={{ height: `${(r.no_signal_seconds / max) * 100}%` }} />
-            <span className="seg seg-STOP" style={{ height: `${(r.stop_seconds / max) * 100}%` }} />
-          </div>
-          <span className="hour-value">{minutes(r.stop_seconds + r.no_signal_seconds)}</span>
-          <span className="hour-label">{r.hour} ч</span>
-        </div>
-      ))}
-    </div>
+    <table className="hour-bars" aria-label="Минуты остановок и без связи по часам смены">
+      <thead>
+        <tr>
+          <th scope="col">Час смены</th>
+          <th scope="col">Остановки</th>
+          <th scope="col">Без связи</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.hour}>
+            <th scope="row">{r.hour} ч</th>
+            {(['STOP', 'NO_SIGNAL'] as const).map((state) => {
+              const seconds = state === 'STOP' ? r.stop_seconds : r.no_signal_seconds
+              const repeated = findings.some((f) => f.state === state && r.hour >= f.from_hour && r.hour <= f.to_hour)
+              return (
+                <td key={state} className={repeated ? 'hour-repeat' : undefined}>
+                  {minutes(seconds)}
+                  {repeated && <span className="sr-only"> · повторяется</span>}
+                  <span className="hour-track" aria-hidden="true">
+                    <i className={`seg seg-${state}`} style={{ width: `${(100 * seconds) / max}%` }} />
+                  </span>
+                </td>
+              )
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
-}
-
-function hourTitle(r: HourStats): string {
-  return `${r.hour}-й час: остановки ${minutes(r.stop_seconds)} (в ${r.stop_shifts} сменах), без связи ${minutes(r.no_signal_seconds)} (в ${r.no_signal_shifts} сменах)`
 }
 
 /**
@@ -102,14 +115,16 @@ export function CycleOverlay({
   profile: (number | null)[]
   hours: number
 }) {
-  const W = 800
+  const [chartRef, W] = useChartWidth(800)
   const H = 220
   const PAD = { l: 44, r: 10, t: 10, b: 24 }
   const all = [...shifts.flatMap((s) => s.cycle_bins), ...profile].filter((v): v is number => v !== null)
-  const ideal = shifts[0]?.ideal_cycle_s ?? 0
+  const ideal = shifts[0]?.ideal_cycle_s
+  const commonIdeal = ideal > 0 && shifts.every((s) => s.ideal_cycle_s === ideal) ? ideal : null
   if (all.length === 0) return <p className="muted">Циклов в этих сменах нет.</p>
-  const lo = Math.min(ideal, ...all) * 0.95
-  const hi = Math.max(...all) * 1.05
+  if (commonIdeal !== null) all.push(commonIdeal)
+  const lo = Math.min(...all) * 0.95
+  const hi = Math.max(...all, lo + 0.1) * 1.05
   const bins = profile.length || 1
   const x = (i: number) => PAD.l + ((i + 0.5) / bins) * (W - PAD.l - PAD.r)
   const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b)
@@ -119,7 +134,13 @@ export function CycleOverlay({
       .filter(Boolean)
       .join(' ')
   return (
-    <svg className="cycle-overlay" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Средний цикл по сменам">
+    <svg
+      ref={chartRef}
+      className="cycle-overlay"
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label="Средний цикл по сменам"
+    >
       {[lo, (lo + hi) / 2, hi].map((v) => (
         <g key={v}>
           <line className="co-grid" x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} />
@@ -139,7 +160,9 @@ export function CycleOverlay({
           {h}
         </text>
       ))}
-      {ideal > 0 && <line className="co-ideal" x1={PAD.l} x2={W - PAD.r} y1={y(ideal)} y2={y(ideal)} />}
+      {commonIdeal !== null && (
+        <line className="co-ideal" x1={PAD.l} x2={W - PAD.r} y1={y(commonIdeal)} y2={y(commonIdeal)} />
+      )}
       {shifts.map((s) => (
         <path key={s.shift_id} className="co-shift" d={path(s.cycle_bins)}>
           <title>{s.shift}</title>

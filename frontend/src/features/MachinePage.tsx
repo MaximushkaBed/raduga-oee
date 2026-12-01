@@ -148,14 +148,15 @@ export function MachinePage() {
 
           <div className="grid-2">
             <section className="panel" aria-labelledby="machine-hours">
-              <h2 id="machine-hours">Когда случается</h2>
-              <p className="muted small">Минуты остановок и без связи на каждом часу смены, все смены вместе.</p>
+              <h2 id="machine-hours">Остановки и потеря связи по часам</h2>
+              <p className="muted small">Минуты за все выбранные смены. Часы отсчитываются от начала каждой смены.</p>
               <HourBars rows={d.by_hour} findings={d.findings} />
             </section>
             <section className="panel" aria-labelledby="machine-cycles">
               <h2 id="machine-cycles">Цикл по ходу смены</h2>
               <p className="muted small">
-                Тонкие линии — смены, толстая — медиана, пунктир — норматив. Средний цикл за {d.cycle_bin_minutes} мин.
+                Тонкие линии — смены, толстая — медиана. Пунктир виден при общем нормативе. Средний цикл за{' '}
+                {d.cycle_bin_minutes} мин.
               </p>
               <CycleOverlay shifts={d.shifts} profile={d.cycle_profile} hours={d.hours} />
             </section>

@@ -48,6 +48,14 @@
   gap: 6px;
   align-items: center;
 }
+@media (max-width: 760px) {
+  .members-layout .tabs {
+    flex-wrap: wrap;
+  }
+  .members-layout .tab {
+    padding-inline: 8px;
+  }
+}
 .tab .soon {
   font-size: 11px;
   border: 1px solid var(--divider);

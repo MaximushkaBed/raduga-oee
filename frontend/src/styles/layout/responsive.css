@@ -49,6 +49,14 @@
   .shell {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Короткое содержимое не должно растягивать строку мобильного меню на половину окна. */
+  .shell-workspace {
+    grid-template-rows: auto 1fr;
+  }
+  .shell-workspace .crumbs > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .sidebar {
     position: static;
     height: auto;
