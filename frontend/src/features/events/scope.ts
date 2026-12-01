@@ -20,10 +20,3 @@ export function queueScope(search: URLSearchParams, eventShiftId: string | null)
 export function scopeParams(scope: QueueScope): { shift?: string; date?: string } {
   return scope.kind === 'shift' ? { shift: scope.shift } : scope.kind === 'day' ? { date: scope.date } : {}
 }
-
-/** При листании карточек сохраняем адрес исходного списка отдельно от фильтра очереди смены. */
-export function listContext(search: URLSearchParams) {
-  const from = search.get('from')
-  if (from === 'unreviewed') return { from, machine: search.get('machine') }
-  return {}
-}

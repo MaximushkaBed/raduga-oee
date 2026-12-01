@@ -11,7 +11,6 @@ import { Shell } from '../app/Shell'
 import { useSession, useSourceParam } from '../app/session'
 import { api, orgUrl, qs } from '../shared/api'
 import { date as fmtDate, minutes, pct } from '../shared/format'
-import { IconBack } from '../shared/icons'
 import type { Analysis, EventDetail, EventRow, ShiftSummary } from '../shared/types'
 import { useAsync } from '../shared/useAsync'
 import { useLiveUpdates } from '../shared/useLiveUpdates'
@@ -20,12 +19,11 @@ import { EventDetailView } from './events/EventDetailView'
 import { RepairQueue } from './events/RepairQueue'
 import { EventQueue } from './events/EventQueue'
 import { HowTo } from './events/HowTo'
-import { PeriodStops } from './events/PeriodStops'
 import { ShiftSwitcher } from './events/ShiftSwitcher'
 import { DayKpis, DaySwitcher } from './events/DayBoard'
 import type { Summary } from './summary/types'
 import { DEFAULT_FILTER } from './events/labels'
-import { listContext, queueScope, scopeParams } from './events/scope'
+import { queueScope, scopeParams } from './events/scope'
 
 /** «Назад»: из очереди дня — в сводку этого дня, из очереди смены — в обзор смены. */
 function backUrl(day: string | null, shiftId: string | null, source: string): string {
@@ -62,8 +60,6 @@ export function EventsIndex() {
     !search.has('status')
   )
     return <RepairQueue key={org + source} org={org} source={source} />
-  if (org && search.get('view') === 'unreviewed' && !search.get('date') && !search.get('shift'))
-    return <PeriodStops key={JSON.stringify([org, source, search.toString()])} org={org} source={source} />
   return <StopIndex />
 }
 
@@ -72,6 +68,7 @@ function StopIndex() {
   const [search] = useSearchParams()
   const source = useSourceParam(search)
   const shiftParam = search.get('shift')
+  const machine = search.get('machine')
   const day = search.get('date')
   const status = search.get('status') ?? DEFAULT_FILTER
   const { data, error, reload } = useAsync(async () => {
@@ -79,12 +76,12 @@ function StopIndex() {
     if (day) return { shift: null, events: await queueOrAll(org!, { source, date: day }, status) }
     let shift = shiftParam
     if (!shift) {
-      const shifts = await api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source })}`))
+      const shifts = await api.get<{ data: ShiftSummary[] }>(orgUrl(org!, `/shifts${qs({ source, machine })}`))
       shift = (shifts.data.find((s) => s.pending_events > 0) ?? shifts.data[0])?.id ?? null
     }
     if (!shift) return { shift: null, events: [] as EventRow[] }
     return { shift, events: await queueOrAll(org!, { source, shift }, status) }
-  }, [org, source, shiftParam, day, status])
+  }, [org, source, machine, shiftParam, day, status])
   const isStream = caps?.sources.some((s) => s.slug === source && s.kind === 'stream')
   // Без явной смены подписываемся на весь источник: первая остановка может появиться в следующей смене.
   const explicitScope = scopeParams(queueScope(search, null))
@@ -111,9 +108,7 @@ function StopIndex() {
       </Shell>
     )
   const scope = day ? { date: day } : { shift: data.shift }
-  return (
-    <Navigate to={`/events/${data.events[0].id}${qs({ source, ...scope, status, ...listContext(search) })}`} replace />
-  )
+  return <Navigate to={`/events/${data.events[0].id}${qs({ source, ...scope, status })}`} replace />
 }
 
 /** Сколько остановок смены ещё ждут решения мастера: всё, что не подтверждено. */
@@ -189,9 +184,6 @@ export function EventsPage() {
 
   const e = detail.data
   const isDay = scope.kind === 'day'
-  const origin = listContext(search)
-  const listUrl =
-    origin.from === 'unreviewed' ? `/events${qs({ source, machine: origin.machine, view: 'unreviewed' })}` : null
   const back = backUrl(isDay ? scope.date : null, shiftId, source)
   const crumbs = [
     <Link key="s" to={back}>
@@ -203,11 +195,6 @@ export function EventsPage() {
 
   return (
     <Shell crumbs={crumbs}>
-      {listUrl && (
-        <Link className="back" to={listUrl}>
-          <IconBack /> К списку остановок
-        </Link>
-      )}
       {caps?.permissions['repairs.execute']?.any && (
         <Link className="back" to={`/events${qs({ source })}`}>
           К поручениям ремонтной службы
@@ -282,7 +269,7 @@ export function EventsPage() {
           rows={queue.data?.data ?? null}
           error={queue.error}
           source={source}
-          scope={{ ...scopeQs, ...origin }}
+          scope={scopeQs}
           showShift={isDay}
           eventId={eventId}
         />
@@ -299,7 +286,7 @@ export function EventsPage() {
               onChanged={refreshAll}
               refreshAssessment={() => detail.reload(true)}
               queue={queue.data?.data ?? []}
-              onNext={(id) => navigate(`/events/${id}${qs({ source, ...scopeQs, status: 'pending', ...origin })}`)}
+              onNext={(id) => navigate(`/events/${id}${qs({ source, ...scopeQs, status: 'pending' })}`)}
             />
           )}
         </section>

@@ -113,7 +113,7 @@ export function CausePareto({
       )}
       {/* неразобранный простой — повод к действию: ведём в очередь мастера */}
       {items.some((c) => c.origin === 'unreviewed') && (
-        <Link className="btn btn-primary dash-cta" to={`/events${qs({ source, machine, view: 'unreviewed' })}`}>
+        <Link className="btn btn-primary dash-cta" to={`/events${qs({ source, machine, status: 'pending' })}`}>
           Разобрать остановки
         </Link>
       )}
